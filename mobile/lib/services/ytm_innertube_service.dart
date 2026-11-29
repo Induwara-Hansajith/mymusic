@@ -47,7 +47,7 @@ class YtmInnertubeService {
             },
             body: jsonEncode({'context': _context, ...body}),
           )
-          .timeout(const Duration(seconds: 10));
+          .timeout(const Duration(seconds: 5));
       if (resp.statusCode == 200) {
         final decoded = jsonDecode(resp.body);
         if (decoded is Map<String, dynamic>) return decoded;
@@ -407,7 +407,109 @@ class YtmInnertubeService {
       );
       if (!out.isEmpty) shelves.add(out);
     }
-    return shelves.take(6).toList();
+    return shelves.take(10).toList();
+  }
+
+  /// Fetches YouTube Music's real Up Next radio queue (`RDAMVM<id>`) for [videoId].
+  Future<List<Track>> getRadioMix(String videoId, {int limit = 35}) async {
+    final cleanId = videoId.replaceFirst('yt:', '');
+    if (cleanId.isEmpty || cleanId.startsWith('saavn:')) return const [];
+
+    final data = await _post('next', {
+      'videoId': cleanId,
+      'playlistId': 'RDAMVM$cleanId',
+      'isAudioOnly': true,
+    });
+    if (data == null) return const [];
+
+    final tabs = data['contents']?['singleColumnMusicWatchNextResultsRenderer']
+            ?['tabbedRenderer']?['watchNextTabbedResultsRenderer']?['tabs']
+        as List?;
+    if (tabs == null || tabs.isEmpty) return const [];
+
+    final panelContents = (tabs[0] as Map?)?['tabRenderer']?['content']
+            ?['musicQueueRenderer']?['content']?['playlistPanelRenderer']
+        ?['contents'] as List?;
+    if (panelContents == null || panelContents.isEmpty) return const [];
+
+    final out = <Track>[];
+    final seenIds = <String>{cleanId};
+    for (final node in panelContents) {
+      if (node is! Map) continue;
+      final Map<String, dynamic>? raw =
+          node['playlistPanelVideoRenderer'] is Map
+              ? Map<String, dynamic>.from(
+                  node['playlistPanelVideoRenderer'] as Map,
+                )
+              : (node['playlistPanelVideoWrapperRenderer']?['primaryRenderer']
+                      ?['playlistPanelVideoRenderer'] is Map
+                  ? Map<String, dynamic>.from(
+                      node['playlistPanelVideoWrapperRenderer']
+                              ['primaryRenderer']['playlistPanelVideoRenderer']
+                          as Map,
+                    )
+                  : null);
+      if (raw == null) continue;
+
+      final vid = raw['videoId'] as String? ?? '';
+      if (vid.isEmpty || seenIds.contains(vid)) continue;
+      final title = _runsText(raw['title']).trim();
+      if (title.isEmpty) continue;
+
+      String artist = '';
+      String? artistId;
+      String? album;
+      String? albumId;
+
+      final longRuns = (raw['longBylineText'] as Map?)?['runs'] as List? ?? [];
+      final artistParts = <String>[];
+      bool pastArtistSection = false;
+      for (final run in longRuns) {
+        if (run is! Map) continue;
+        final txt = (run['text'] as String? ?? '').trim();
+        if (txt.isEmpty) continue;
+        if (txt == '•') {
+          pastArtistSection = true;
+          continue;
+        }
+        final browseId =
+            run['navigationEndpoint']?['browseEndpoint']?['browseId'] as String?;
+        if (browseId != null && browseId.startsWith('UC')) {
+          artistId ??= browseId;
+          artistParts.add(txt);
+        } else if (browseId != null && browseId.startsWith('MPRE')) {
+          albumId ??= browseId;
+          album ??= txt;
+        } else if (!pastArtistSection && txt != '&' && txt != ',') {
+          artistParts.add(txt);
+        }
+      }
+      if (artistParts.isNotEmpty) {
+        artist = artistParts.join(', ');
+      } else {
+        artist = _runsText(raw['shortBylineText']).trim();
+      }
+      if (artist.isEmpty) artist = 'Unknown Artist';
+
+      final dur = _parseDuration(_runsText(raw['lengthText']));
+      final thumb = _extractThumb(raw);
+
+      seenIds.add(vid);
+      out.add(Track(
+        id: vid,
+        title: title,
+        artist: artist,
+        artistId: artistId,
+        durationSec: dur > 0 ? dur : 180,
+        thumb: thumb.isNotEmpty
+            ? thumb
+            : 'https://i.ytimg.com/vi/$vid/hqdefault.jpg',
+        album: album,
+        albumId: albumId,
+      ));
+      if (out.length >= limit) break;
+    }
+    return out;
   }
 
   Future<YtmSearchResult> search(String query, String filter) async {

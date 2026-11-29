@@ -5,6 +5,7 @@ import 'package:mymusic_mobile/main.dart';
 import 'package:mymusic_mobile/models/track.dart';
 import 'package:mymusic_mobile/models/ytm_models.dart';
 import 'package:mymusic_mobile/services/app_update_service.dart';
+import 'package:mymusic_mobile/services/audio_player_service.dart';
 import 'package:mymusic_mobile/services/storage_service.dart';
 import 'package:mymusic_mobile/services/ytm_innertube_service.dart';
 import 'package:flutter/widgets.dart';
@@ -85,6 +86,49 @@ void main() {
     expect(cachedShelves.first.title, 'Quick Picks');
     expect(cachedShelves.first.songs.first.id, 'yt:t1');
     expect(cachedShelves.first.albums.first.id, 'MPREb_1');
+
+    await storage.saveCachedHomeFeed({
+      'Quick Picks': [track],
+    });
+    final cachedFeed = storage.getCachedHomeFeed();
+    expect(cachedFeed['Quick Picks']?.first.id, 'yt:t1');
+
+    const second = Track(
+      id: 'yt:t2',
+      title: 'Second Track',
+      artist: 'Second Artist',
+      durationSec: 210,
+      thumb: '',
+    );
+    await storage.savePlaybackSession(
+      const PlaybackSession(
+        track: second,
+        queue: [track, second],
+        currentIndex: 1,
+        contextTitle: 'Late Night',
+        positionMs: 75000,
+        durationMs: 210000,
+      ),
+    );
+    final restoredSession = storage.getPlaybackSession();
+    expect(restoredSession, isNotNull);
+    expect(restoredSession!.track.id, 'yt:t2');
+    expect(restoredSession.currentIndex, 1);
+    expect(restoredSession.contextTitle, 'Late Night');
+    expect(restoredSession.positionMs, 75000);
+
+    await storage.savePlaybackSession(
+      const PlaybackSession(
+        track: second,
+        queue: [second],
+        currentIndex: 0,
+        contextTitle: 'Queue',
+        positionMs: 209500,
+        durationMs: 210000,
+      ),
+    );
+    expect(storage.getPlaybackSession()?.positionMs, 0);
+    await storage.clearPlaybackSession();
   });
 
   test('AppUpdateService compares versions and parses GitHub APK releases', () {
@@ -93,6 +137,7 @@ void main() {
     expect(AppUpdateService.isNewerVersion('1.1.9.1', '1.1.9'), isTrue);
     expect(AppUpdateService.isNewerVersion('1.1.9.2', '1.1.9.1'), isTrue);
     expect(AppUpdateService.isNewerVersion('1.1.9.3', '1.1.9.2'), isTrue);
+    expect(AppUpdateService.isNewerVersion('1.1.9.4', '1.1.9.3'), isTrue);
     expect(AppUpdateService.isNewerVersion('1.1.9', '1.1.9.1'), isFalse);
     expect(AppUpdateService.isNewerVersion('1.1.9', '1.1.9'), isFalse);
     expect(AppUpdateService.isNewerVersion('1.1.8', '1.1.9'), isFalse);
@@ -232,6 +277,47 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 350));
     expect(find.text('Sync'), findsOneWidget);
+  });
+
+  testWidgets('Startup restores saved listening timestamp and shows Home discovery songs immediately', (WidgetTester tester) async {
+    const savedTrack = Track(
+      id: 'yt:resume_1',
+      title: 'Midnight Drive',
+      artist: 'Klang Artist',
+      durationSec: 200,
+      thumb: '',
+    );
+    await StorageService().savePlaybackSession(
+      const PlaybackSession(
+        track: savedTrack,
+        queue: [savedTrack],
+        currentIndex: 0,
+        contextTitle: 'Search: Midnight',
+        positionMs: 84000,
+        durationMs: 200000,
+      ),
+    );
+
+    await tester.pumpWidget(const MyMusicApp());
+    await tester.pump();
+
+    expect(AudioPlayerService().currentTrack?.id, 'yt:resume_1');
+    expect(AudioPlayerService().pendingResumePosition, const Duration(seconds: 84));
+    expect(find.text('Midnight Drive'), findsOneWidget);
+
+    await tester.scrollUntilVisible(
+      find.text('Quick Picks'),
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
+    expect(find.text('Quick Picks'), findsWidgets);
+
+    await tester.tap(find.byType(MiniPlayer));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(find.text('1:24'), findsOneWidget);
+
+    await StorageService().clearPlaybackSession();
   });
 
 }

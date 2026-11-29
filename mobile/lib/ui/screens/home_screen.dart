@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../../models/track.dart';
@@ -33,42 +34,54 @@ class _HomeScreenState extends State<HomeScreen> {
   final StorageService _storage = StorageService();
   final YoutubeService _yt = YoutubeService();
   List<YtmHomeShelf> _ytmShelves = [];
-  Map<String, List<Track>> _fallbackFeed = {};
+  Map<String, List<Track>> _songFeed = {};
   final Map<String, String> _resolvedArtistThumbs = {};
-  bool _loadingFeed = true;
+  bool _loadingFeed = false;
 
   @override
   void initState() {
     super.initState();
-    final cached = _storage.getCachedHomeShelves();
-    if (cached.isNotEmpty) {
-      _ytmShelves = cached;
-      _loadingFeed = false;
+    final cachedShelves = _storage.getCachedHomeShelves();
+    final cachedFeed = _storage.getCachedHomeFeed();
+    if (cachedShelves.isNotEmpty) {
+      _ytmShelves = cachedShelves;
     }
+    if (cachedFeed.isNotEmpty) {
+      _songFeed = cachedFeed;
+    } else if (cachedShelves.every((s) => s.songs.isEmpty && s.videos.isEmpty)) {
+      // Seed immediately with verified curated shelves so first-run Home has playable songs with zero spinner wait.
+      _songFeed = YoutubeService.getInstantHomeFeed();
+    }
+    _loadingFeed = _ytmShelves.isEmpty && _songFeed.isEmpty;
     _loadFeed();
   }
 
   Future<void> _loadFeed() async {
-    if (_ytmShelves.isEmpty && _fallbackFeed.isEmpty && mounted) {
+    if (_ytmShelves.isEmpty && _songFeed.isEmpty && mounted) {
       setState(() => _loadingFeed = true);
     }
-    // Kick off top-artist art fetches concurrently alongside the home browse call.
+    // Fetch YTM home shelves, curated song shelves, and artist artwork concurrently.
     final artistArtFuture = _resolveTopArtistThumbs();
-    final shelves = await _yt.getYtmHomeShelves();
+    final results = await Future.wait([
+      _yt.getYtmHomeShelves().catchError((_) => <YtmHomeShelf>[]),
+      _yt.getHomeFeed().catchError((_) => <String, List<Track>>{}),
+    ]);
+    final shelves = results[0] as List<YtmHomeShelf>;
+    final feed = results[1] as Map<String, List<Track>>;
+
     if (shelves.isNotEmpty) {
-      _storage.saveCachedHomeShelves(shelves);
+      unawaited(_storage.saveCachedHomeShelves(shelves));
     }
-    Map<String, List<Track>> fallback = {};
-    if (shelves.isEmpty && _ytmShelves.isEmpty) {
-      fallback = await _yt.getHomeFeed();
+    if (feed.isNotEmpty) {
+      unawaited(_storage.saveCachedHomeFeed(feed));
     }
     if (mounted) {
       setState(() {
         if (shelves.isNotEmpty) {
           _ytmShelves = shelves;
         }
-        if (fallback.isNotEmpty) {
-          _fallbackFeed = fallback;
+        if (feed.isNotEmpty) {
+          _songFeed = feed;
         }
         _loadingFeed = false;
       });
@@ -113,8 +126,12 @@ class _HomeScreenState extends State<HomeScreen> {
     final library = context.watch<LibraryProvider>();
     final theme = context.watch<ThemeProvider>();
 
-    final rec = library.recentTracks.take(8).toList();
-    final fav = library.favorites.take(8).toList();
+    final rec = library.recentTracks.take(4).toList();
+    final fav = library.favorites.take(5).toList();
+    final feedEntries = _songFeed.entries.where((e) => e.value.isNotEmpty).toList();
+    final leadFeedEntry = feedEntries.isNotEmpty ? feedEntries.first : null;
+    final remainingFeedEntries =
+        feedEntries.length > 1 ? feedEntries.sublist(1) : const <MapEntry<String, List<Track>>>[];
     final stats = library.playStats;
 
     final rawArtists = Map<String, dynamic>.from(stats['artists'] as Map? ?? {});
@@ -223,6 +240,11 @@ class _HomeScreenState extends State<HomeScreen> {
               ),
             ),
 
+          // Playable discovery songs right at the top of Home
+          if (!_loadingFeed && leadFeedEntry != null)
+            ..._buildSongShelf(leadFeedEntry.key, leadFeedEntry.value.take(8).toList(), player,
+                fullQueue: leadFeedEntry.value),
+
           // Recently played
           if (rec.isNotEmpty) ...[
             _sectionHeader('Recently played', actionLabel: 'Show all', onAction: () => widget.onNavigate('recent')),
@@ -238,6 +260,84 @@ class _HomeScreenState extends State<HomeScreen> {
                     contextTitle: 'Recently Played',
                   ),
                 )),
+          ],
+
+          // YouTube Music Live Home Shelves & Playable Discovery Song Feed
+          if (_loadingFeed)
+            const Padding(
+              padding: EdgeInsets.symmetric(vertical: 28),
+              child: Center(child: CircularProgressIndicator()),
+            )
+          else ...[
+            if (_ytmShelves.isNotEmpty)
+              ..._ytmShelves.map((sh) {
+                final hasCards = sh.albums.isNotEmpty ||
+                    sh.playlists.isNotEmpty ||
+                    sh.artists.isNotEmpty;
+                final playableSongs =
+                    sh.songs.isNotEmpty ? sh.songs : sh.videos;
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    _sectionHeader(sh.title),
+                    if (hasCards)
+                      SizedBox(
+                        height: 204,
+                        child: ListView(
+                          scrollDirection: Axis.horizontal,
+                          children: [
+                            ...sh.albums.map((al) => Padding(
+                                  padding: const EdgeInsets.only(right: 12),
+                                  child: DesktopMediaCard(
+                                    title: al.title,
+                                    subtitle: al.artist.isNotEmpty ? al.artist : 'Album',
+                                    thumb: al.thumb,
+                                    onTap: () => widget.onOpenAlbum(al.id),
+                                  ),
+                                )),
+                            ...sh.playlists.map((pl) => Padding(
+                                  padding: const EdgeInsets.only(right: 12),
+                                  child: DesktopMediaCard(
+                                    title: pl.title,
+                                    subtitle: pl.owner.isNotEmpty ? pl.owner : 'Playlist',
+                                    thumb: pl.thumb,
+                                    onTap: () => widget.onOpenYtPlaylist(pl.id),
+                                  ),
+                                )),
+                            ...sh.artists.map((ar) => Padding(
+                                  padding: const EdgeInsets.only(right: 12),
+                                  child: DesktopMediaCard(
+                                    title: ar.name,
+                                    subtitle: 'Artist',
+                                    thumb: ar.thumb,
+                                    round: true,
+                                    onTap: () => widget.onOpenArtist(ar.id, ar.name),
+                                  ),
+                                )),
+                          ],
+                        ),
+                      ),
+                    if (playableSongs.isNotEmpty) ...[
+                      if (hasCards) const SizedBox(height: 8),
+                      ...playableSongs.take(10).toList().asMap().entries.map((e) => TrackTile(
+                            track: e.value,
+                            index: e.key,
+                            onOpenAlbum: widget.onOpenAlbum,
+                            onOpenArtist: widget.onOpenArtist,
+                            onTap: () => player.playTrack(
+                              e.value,
+                              queue: playableSongs,
+                              index: e.key,
+                              contextTitle: sh.title,
+                            ),
+                          )),
+                    ],
+                  ],
+                );
+              }),
+            for (final entry in remainingFeedEntries)
+              ..._buildSongShelf(entry.key, entry.value.take(8).toList(), player,
+                  fullQueue: entry.value),
           ],
 
           // Liked songs
@@ -301,95 +401,33 @@ class _HomeScreenState extends State<HomeScreen> {
               ),
             ),
           ],
-
-          // YouTube Music Live Home Shelves
-          if (_loadingFeed)
-            const Padding(
-              padding: EdgeInsets.symmetric(vertical: 28),
-              child: Center(child: CircularProgressIndicator()),
-            )
-          else if (_ytmShelves.isNotEmpty)
-            ..._ytmShelves.map((sh) {
-              final hasCards = sh.albums.isNotEmpty || sh.playlists.isNotEmpty || sh.artists.isNotEmpty;
-              return Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  _sectionHeader(sh.title),
-                  if (hasCards)
-                    SizedBox(
-                      height: 204,
-                      child: ListView(
-                        scrollDirection: Axis.horizontal,
-                        children: [
-                          ...sh.albums.map((al) => Padding(
-                                padding: const EdgeInsets.only(right: 12),
-                                child: DesktopMediaCard(
-                                  title: al.title,
-                                  subtitle: al.artist.isNotEmpty ? al.artist : 'Album',
-                                  thumb: al.thumb,
-                                  onTap: () => widget.onOpenAlbum(al.id),
-                                ),
-                              )),
-                          ...sh.playlists.map((pl) => Padding(
-                                padding: const EdgeInsets.only(right: 12),
-                                child: DesktopMediaCard(
-                                  title: pl.title,
-                                  subtitle: pl.owner.isNotEmpty ? pl.owner : 'Playlist',
-                                  thumb: pl.thumb,
-                                  onTap: () => widget.onOpenYtPlaylist(pl.id),
-                                ),
-                              )),
-                          ...sh.artists.map((ar) => Padding(
-                                padding: const EdgeInsets.only(right: 12),
-                                child: DesktopMediaCard(
-                                  title: ar.name,
-                                  subtitle: 'Artist',
-                                  thumb: ar.thumb,
-                                  round: true,
-                                  onTap: () => widget.onOpenArtist(ar.id, ar.name),
-                                ),
-                              )),
-                        ],
-                      ),
-                    )
-                  else
-                    ...sh.songs.take(8).toList().asMap().entries.map((e) => TrackTile(
-                          track: e.value,
-                          index: e.key,
-                          onOpenAlbum: widget.onOpenAlbum,
-                          onOpenArtist: widget.onOpenArtist,
-                          onTap: () => player.playTrack(
-                            e.value,
-                            queue: sh.songs,
-                            index: e.key,
-                            contextTitle: sh.title,
-                          ),
-                        )),
-                ],
-              );
-            })
-          else
-            ..._fallbackFeed.entries.map((entry) => Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    _sectionHeader(entry.key),
-                    ...entry.value.take(6).toList().asMap().entries.map((e) => TrackTile(
-                          track: e.value,
-                          index: e.key,
-                          onOpenAlbum: widget.onOpenAlbum,
-                          onOpenArtist: widget.onOpenArtist,
-                          onTap: () => player.playTrack(
-                            e.value,
-                            queue: entry.value,
-                            index: e.key,
-                            contextTitle: entry.key,
-                          ),
-                        )),
-                  ],
-                )),
         ],
       ),
     );
+  }
+
+  List<Widget> _buildSongShelf(
+    String title,
+    List<Track> visibleTracks,
+    PlayerProvider player, {
+    List<Track>? fullQueue,
+  }) {
+    final queue = fullQueue ?? visibleTracks;
+    return [
+      _sectionHeader(title),
+      ...visibleTracks.asMap().entries.map((e) => TrackTile(
+            track: e.value,
+            index: e.key,
+            onOpenAlbum: widget.onOpenAlbum,
+            onOpenArtist: widget.onOpenArtist,
+            onTap: () => player.playTrack(
+              e.value,
+              queue: queue,
+              index: e.key,
+              contextTitle: title,
+            ),
+          )),
+    ];
   }
 
   Widget _sectionHeader(String title, {String? actionLabel, VoidCallback? onAction}) {

@@ -1,3 +1,4 @@
+import 'dart:math' as math;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:just_audio/just_audio.dart';
 import 'package:audio_service/audio_service.dart';
@@ -164,6 +165,74 @@ void main() {
     expect(item.album, 'Night Drive');
     expect(item.duration, const Duration(seconds: 200));
     expect(item.artUri.toString(), 'https://i.ytimg.com/vi/abc/hqdefault.jpg');
+  });
+
+  test('normalizeTitleKey strips version/remix suffixes so same-song duplicates are detected', () {
+    expect(YoutubeService.normalizeTitleKey('Blinding Lights'), 'blinding lights');
+    expect(
+      YoutubeService.normalizeTitleKey('Blinding Lights (Slowed + Reverb)'),
+      'blinding lights',
+    );
+    expect(
+      YoutubeService.normalizeTitleKey('Blinding Lights [Official Audio]'),
+      'blinding lights',
+    );
+    expect(
+      YoutubeService.normalizeTitleKey('Blinding Lights - Remix'),
+      'blinding lights',
+    );
+  });
+
+  test('mixRadioTracks excludes same-title variants, recent IDs, and Liked Songs while shuffling', () {
+    const seed = Track(
+      id: 'seed1',
+      title: 'Starboy',
+      artist: 'The Weeknd',
+      durationSec: 230,
+      thumb: '',
+    );
+    final candidates = [
+      const Track(id: 'dup1', title: 'Starboy (Slowed + Reverb)', artist: 'MixChannel', durationSec: 200, thumb: ''),
+      const Track(id: 'dup2', title: 'Starboy [Official Video]', artist: 'The Weeknd', durationSec: 210, thumb: ''),
+      const Track(id: 'recent1', title: 'Already Played', artist: 'Artist R', durationSec: 180, thumb: ''),
+      const Track(id: 'liked1', title: 'Liked Song One', artist: 'Artist L1', durationSec: 180, thumb: ''),
+      const Track(id: 'liked2', title: 'Liked Song Two', artist: 'Artist L2', durationSec: 180, thumb: ''),
+      const Track(id: 'f1', title: 'After Hours', artist: 'The Weeknd', durationSec: 190, thumb: ''),
+      const Track(id: 'f2', title: 'Save Your Tears', artist: 'The Weeknd', durationSec: 195, thumb: ''),
+      const Track(id: 'f3', title: 'Midnight City', artist: 'M83', durationSec: 205, thumb: ''),
+      const Track(id: 'f4', title: 'Resonance', artist: 'HOME', durationSec: 215, thumb: ''),
+      const Track(id: 'f5', title: 'Nightcall', artist: 'Kavinsky', durationSec: 225, thumb: ''),
+      const Track(id: 'f6', title: 'Instant Crush', artist: 'Daft Punk', durationSec: 235, thumb: ''),
+    ];
+
+    final outA = YoutubeService.mixRadioTracks(
+      candidates: candidates,
+      seedTrack: seed,
+      excludeIds: const {'recent1'},
+      likedIds: const {'liked1'},
+      likedTitleKeys: const {'liked song two'},
+      limit: 10,
+      random: math.Random(1),
+    );
+    final outB = YoutubeService.mixRadioTracks(
+      candidates: candidates,
+      seedTrack: seed,
+      excludeIds: const {'recent1'},
+      likedIds: const {'liked1'},
+      likedTitleKeys: const {'liked song two'},
+      limit: 10,
+      random: math.Random(42),
+    );
+
+    final idsA = outA.map((t) => t.cleanId).toList();
+    expect(idsA, isNot(contains('seed1')));
+    expect(idsA, isNot(contains('dup1')));
+    expect(idsA, isNot(contains('dup2')));
+    expect(idsA, isNot(contains('recent1')));
+    expect(idsA, isNot(contains('liked1')));
+    expect(idsA, isNot(contains('liked2')));
+    expect(idsA.toSet(), {'f1', 'f2', 'f3', 'f4', 'f5', 'f6'});
+    expect(outA.map((t) => t.id).toList(), isNot(equals(outB.map((t) => t.id).toList())));
   });
 
 }

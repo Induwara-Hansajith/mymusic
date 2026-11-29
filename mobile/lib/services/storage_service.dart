@@ -1,8 +1,80 @@
 import 'dart:convert';
+import 'dart:math' as math;
 import 'package:shared_preferences/shared_preferences.dart';
 import '../models/track.dart';
 import '../models/playlist.dart';
 import '../models/ytm_models.dart';
+
+class PlaybackSession {
+  final Track track;
+  final List<Track> queue;
+  final int currentIndex;
+  final String contextTitle;
+  final int positionMs;
+  final int durationMs;
+  final int savedAtMs;
+
+  const PlaybackSession({
+    required this.track,
+    required this.queue,
+    required this.currentIndex,
+    required this.contextTitle,
+    required this.positionMs,
+    this.durationMs = 0,
+    this.savedAtMs = 0,
+  });
+
+  Map<String, dynamic> toJson() {
+    final start = math.max(0, currentIndex - 10);
+    final end = math.min(queue.length, start + 40);
+    final bounded = queue.isEmpty ? <Track>[track] : queue.sublist(start, end);
+    final boundedIdx = bounded.indexWhere((t) => t.id == track.id);
+    return {
+      'track': track.toJson(),
+      'queue': bounded.map((t) => t.toJson()).toList(),
+      'currentIndex': boundedIdx >= 0 ? boundedIdx : 0,
+      'contextTitle': contextTitle,
+      'positionMs': positionMs < 0 ? 0 : positionMs,
+      'durationMs': durationMs < 0 ? 0 : durationMs,
+      'savedAtMs': savedAtMs > 0 ? savedAtMs : DateTime.now().millisecondsSinceEpoch,
+    };
+  }
+
+  static PlaybackSession? fromJson(Map<String, dynamic> json) {
+    final trackRaw = json['track'];
+    if (trackRaw is! Map) return null;
+    final track = Track.fromJson(Map<String, dynamic>.from(trackRaw));
+    if (track.id.isEmpty) return null;
+
+    final queueList = (json['queue'] as List? ?? [])
+        .whereType<Map>()
+        .map((m) => Track.fromJson(Map<String, dynamic>.from(m)))
+        .where((t) => t.id.isNotEmpty)
+        .toList();
+    if (queueList.isEmpty) queueList.add(track);
+
+    final rawIdx = (json['currentIndex'] as num?)?.toInt() ?? 0;
+    final idx = rawIdx.clamp(0, queueList.length - 1);
+    final rawPos = (json['positionMs'] as num?)?.toInt() ?? 0;
+    final rawDur = (json['durationMs'] as num?)?.toInt() ?? 0;
+    final durMs = rawDur > 0 ? rawDur : track.durationSec * 1000;
+    final clampedPos = (durMs > 2000 && rawPos >= durMs - 2000)
+        ? 0
+        : (rawPos < 0 ? 0 : rawPos);
+
+    return PlaybackSession(
+      track: track,
+      queue: queueList,
+      currentIndex: idx,
+      contextTitle: (json['contextTitle'] as String?)?.trim().isNotEmpty == true
+          ? json['contextTitle'] as String
+          : 'Queue',
+      positionMs: clampedPos,
+      durationMs: durMs,
+      savedAtMs: (json['savedAtMs'] as num?)?.toInt() ?? 0,
+    );
+  }
+}
 
 class StorageService {
   static final StorageService _instance = StorageService._internal();
@@ -442,6 +514,7 @@ class StorageService {
 
   // ---------------- Home Shelves Disk Cache (instant cold start) ----------------
   List<YtmHomeShelf> getCachedHomeShelves() {
+    if (_prefs == null) return const [];
     final raw = prefs.getString('mymusic_home_shelves_cache');
     if (raw == null || raw.isEmpty) return const [];
     try {
@@ -458,12 +531,78 @@ class StorageService {
   }
 
   Future<void> saveCachedHomeShelves(List<YtmHomeShelf> shelves) async {
-    if (shelves.isEmpty) return;
+    if (_prefs == null || shelves.isEmpty) return;
     try {
       await prefs.setString(
         'mymusic_home_shelves_cache',
         jsonEncode(shelves.map((s) => s.toJson()).toList()),
       );
     } catch (_) {}
+  }
+
+  // ---------------- Home Song Feed Disk Cache ----------------
+  Map<String, List<Track>> getCachedHomeFeed() {
+    if (_prefs == null) return const {};
+    final raw = prefs.getString('mymusic_home_feed_cache');
+    if (raw == null || raw.isEmpty) return const {};
+    try {
+      final decoded = jsonDecode(raw);
+      if (decoded is Map) {
+        final out = <String, List<Track>>{};
+        for (final entry in decoded.entries) {
+          if (entry.value is List) {
+            final tracks = (entry.value as List)
+                .whereType<Map>()
+                .map((m) => Track.fromJson(Map<String, dynamic>.from(m)))
+                .where((t) => t.id.isNotEmpty)
+                .toList();
+            if (tracks.isNotEmpty) {
+              out[entry.key.toString()] = tracks;
+            }
+          }
+        }
+        return out;
+      }
+    } catch (_) {}
+    return const {};
+  }
+
+  Future<void> saveCachedHomeFeed(Map<String, List<Track>> feed) async {
+    if (_prefs == null || feed.isEmpty) return;
+    try {
+      final payload = feed.map(
+        (key, list) => MapEntry(key, list.map((t) => t.toJson()).toList()),
+      );
+      await prefs.setString('mymusic_home_feed_cache', jsonEncode(payload));
+    } catch (_) {}
+  }
+
+  // ---------------- Last Playback Session (resume where user left off) ----------------
+  PlaybackSession? getPlaybackSession() {
+    if (_prefs == null) return null;
+    final raw = prefs.getString('mymusic_last_playback');
+    if (raw == null || raw.isEmpty) return null;
+    try {
+      final decoded = jsonDecode(raw);
+      if (decoded is Map) {
+        return PlaybackSession.fromJson(Map<String, dynamic>.from(decoded));
+      }
+    } catch (_) {}
+    return null;
+  }
+
+  Future<void> savePlaybackSession(PlaybackSession session) async {
+    if (_prefs == null || session.track.id.isEmpty) return;
+    try {
+      await prefs.setString(
+        'mymusic_last_playback',
+        jsonEncode(session.toJson()),
+      );
+    } catch (_) {}
+  }
+
+  Future<void> clearPlaybackSession() async {
+    if (_prefs == null) return;
+    await prefs.remove('mymusic_last_playback');
   }
 }

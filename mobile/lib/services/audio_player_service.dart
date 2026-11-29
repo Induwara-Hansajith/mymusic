@@ -126,6 +126,10 @@ class AudioPlayerService {
   String? _statsRecordedForTrackId;
   bool _initialized = false;
   Duration? _lastNotifiedDuration;
+  Duration _pendingResumePosition = Duration.zero;
+  Duration _pendingResumeDuration = Duration.zero;
+  DateTime _lastSessionSaveAt = DateTime.fromMillisecondsSinceEpoch(0);
+  final List<String> _recentAutoPlayedIds = [];
 
   final _trackChangeController = StreamController<Track?>.broadcast();
   Stream<Track?> get currentTrackStream => _trackChangeController.stream;
@@ -144,6 +148,8 @@ class AudioPlayerService {
   String get contextTitle => _contextTitle;
   List<Track> get queue => List.unmodifiable(_queue);
   int get currentIndex => _currentIndex;
+  Duration get pendingResumePosition => _pendingResumePosition;
+  Duration get pendingResumeDuration => _pendingResumeDuration;
   bool get isLoading => _isLoading;
   String? get lastError => _lastError;
   double get volume => _volume;
@@ -252,17 +258,92 @@ class AudioPlayerService {
   }
 
   void _syncNotificationState({bool forceIdle = false}) {
+    final effectivePosition =
+        _player.audioSource != null ? _player.position : _pendingResumePosition;
     MediaNotificationBridge.updatePlaybackState(
       playing: _isLoading ? true : _player.playing,
       processingState: _player.processingState,
       isLoading: _isLoading,
-      position: _player.position,
+      position: effectivePosition,
       bufferedPosition: _player.bufferedPosition,
       speed: _speed,
       loopMode: _player.loopMode,
       shuffleEnabled: _player.shuffleModeEnabled,
       queueIndex: _currentIndex >= 0 ? _currentIndex : null,
       forceIdle: forceIdle,
+    );
+  }
+
+  void _recordRecentAutoPlay(String cleanId) {
+    final id = cleanId.replaceFirst('yt:', '');
+    if (id.isEmpty) return;
+    _recentAutoPlayedIds.remove(id);
+    _recentAutoPlayedIds.add(id);
+    if (_recentAutoPlayedIds.length > 60) {
+      _recentAutoPlayedIds.removeRange(0, _recentAutoPlayedIds.length - 60);
+    }
+  }
+
+  Set<String> _likedTrackIds() {
+    try {
+      return _storage.getFavorites().map((t) => t.cleanId).toSet();
+    } catch (_) {
+      return const {};
+    }
+  }
+
+  Set<String> _likedTitleKeys() {
+    try {
+      return _storage
+          .getFavorites()
+          .map((t) => YoutubeService.normalizeTitleKey(t.title))
+          .where((k) => k.isNotEmpty)
+          .toSet();
+    } catch (_) {
+      return const {};
+    }
+  }
+
+  PlaybackSession? restoreLastSession() {
+    final session = _storage.getPlaybackSession();
+    if (session == null) return null;
+    final dur = session.durationMs > 0
+        ? Duration(milliseconds: session.durationMs)
+        : Duration(seconds: session.track.durationSec);
+    setInitialTrack(
+      session.track,
+      session.queue,
+      context: session.contextTitle,
+      initialPosition: Duration(milliseconds: session.positionMs),
+      initialDuration: dur,
+    );
+    _recordRecentAutoPlay(session.track.cleanId);
+    return session;
+  }
+
+  Future<void> saveSessionNow() async {
+    final track = _currentTrack;
+    if (track == null || track.id.isEmpty) return;
+    _lastSessionSaveAt = DateTime.now();
+    final hasSource = _player.audioSource != null;
+    final posMs = hasSource
+        ? _player.position.inMilliseconds
+        : _pendingResumePosition.inMilliseconds;
+    final dur = _player.duration;
+    final durMs = (dur != null && dur > Duration.zero)
+        ? dur.inMilliseconds
+        : (_pendingResumeDuration > Duration.zero
+            ? _pendingResumeDuration.inMilliseconds
+            : track.durationSec * 1000);
+    await _storage.savePlaybackSession(
+      PlaybackSession(
+        track: track,
+        queue: _queue.isEmpty ? [track] : _queue,
+        currentIndex: _currentIndex >= 0 ? _currentIndex : 0,
+        contextTitle: _contextTitle,
+        positionMs: posMs,
+        durationMs: durMs,
+      ),
     );
   }
 
@@ -305,6 +386,12 @@ class AudioPlayerService {
     if (track == null) return;
 
     final sec = pos.inSeconds;
+    final now = DateTime.now();
+    if (_player.playing &&
+        _player.audioSource != null &&
+        now.difference(_lastSessionSaveAt).inSeconds >= 4) {
+      unawaited(saveSessionNow());
+    }
     if (sec >= 25 && _statsRecordedForTrackId != track.id && _player.playing) {
       _statsRecordedForTrackId = track.id;
       final listenSec = dur != null && dur.inSeconds > 0 ? dur.inSeconds : track.durationSec;
@@ -380,12 +467,24 @@ class AudioPlayerService {
     _dspStateController.add(null);
   }
 
-  void setInitialTrack(Track track, List<Track> queue, {String context = 'Queue'}) {
+  void setInitialTrack(
+    Track track,
+    List<Track> queue, {
+    String context = 'Queue',
+    Duration initialPosition = Duration.zero,
+    Duration? initialDuration,
+  }) {
     _currentTrack = track;
     _contextTitle = context;
     _queue = List.from(queue);
     _currentIndex = _queue.indexOf(track);
     if (_currentIndex == -1) _currentIndex = 0;
+    _pendingResumePosition =
+        initialPosition > Duration.zero ? initialPosition : Duration.zero;
+    _pendingResumeDuration = (initialDuration != null && initialDuration > Duration.zero)
+        ? initialDuration
+        : Duration(seconds: track.durationSec);
+    _lastNotifiedDuration = _pendingResumeDuration;
     _trackChangeController.add(_currentTrack);
     _queueChangeController.add(_queue);
     MediaNotificationBridge.updateNowPlaying(
@@ -393,7 +492,9 @@ class AudioPlayerService {
       contextTitle: _contextTitle,
       queue: _queue,
       currentIndex: _currentIndex,
+      duration: _pendingResumeDuration,
     );
+    _syncNotificationState();
   }
 
   Future<void> setVolume(double v) async {
@@ -639,15 +740,34 @@ class AudioPlayerService {
     AudioSource audioSource,
     bool fadeIn,
     int reqId,
-    String debugLabel,
-  ) async {
+    String debugLabel, {
+    Duration? initialPosition,
+  }) async {
     if (reqId != _playRequestId) return false;
     try {
+      final effectiveInitialPos =
+          (initialPosition != null && initialPosition > Duration.zero)
+              ? initialPosition
+              : null;
       await _player.setVolume(fadeIn ? 0.05 : _volume);
       await _player
-          .setAudioSource(audioSource, preload: true)
+          .setAudioSource(
+            audioSource,
+            initialPosition: effectiveInitialPos,
+            preload: true,
+          )
           .timeout(const Duration(seconds: 12));
       if (reqId != _playRequestId) return false;
+
+      _pendingResumePosition = Duration.zero;
+      _pendingResumeDuration = Duration.zero;
+      if (effectiveInitialPos != null &&
+          (_player.position - effectiveInitialPos).abs() >
+              const Duration(seconds: 2)) {
+        try {
+          await _player.seek(effectiveInitialPos);
+        } catch (_) {}
+      }
 
       if (_speed != 1.0 || !_pitchLock) {
         await _applySpeedAndPitch();
@@ -668,6 +788,7 @@ class AudioPlayerService {
         unawaited(_fadeInPlayer());
       }
       _storage.addRecent(track).catchError((_) {});
+      unawaited(saveSessionNow());
       return true;
     } catch (err) {
       debugPrint('[AudioPlayerService] Candidate failed ($err): $debugLabel');
@@ -685,8 +806,9 @@ class AudioPlayerService {
     String streamUrl,
     MediaItem mediaItem,
     bool fadeIn,
-    int reqId,
-  ) async {
+    int reqId, {
+    Duration? initialPosition,
+  }) async {
     if (reqId != _playRequestId) return false;
     return _startAudioSource(
       track,
@@ -694,6 +816,7 @@ class AudioPlayerService {
       fadeIn,
       reqId,
       streamUrl,
+      initialPosition: initialPosition,
     );
   }
 
@@ -704,11 +827,17 @@ class AudioPlayerService {
     String? contextTitle,
     bool fadeIn = false,
     bool isAutoAdvance = false,
+    Duration? initialPosition,
   }) async {
     final reqId = ++_playRequestId;
     _mixTimer?.cancel();
     _autoMixTriggeredForTrack = false;
     _statsRecordedForTrackId = null;
+    if (initialPosition == null || initialPosition <= Duration.zero) {
+      _pendingResumePosition = Duration.zero;
+      _pendingResumeDuration = Duration.zero;
+    }
+    _recordRecentAutoPlay(track.cleanId);
     if (!isAutoAdvance) {
       _consecutiveErrors = 0;
     }
@@ -758,7 +887,14 @@ class AudioPlayerService {
       // 1. Instant offline downloaded playback if present
       final offlinePath = track.localPath ?? _storage.getDownloadedPath(track.id);
       if (offlinePath != null && offlinePath.isNotEmpty && File(offlinePath).existsSync()) {
-        if (await _tryStartCandidate(track, offlinePath, mediaItem, fadeIn, reqId)) {
+        if (await _tryStartCandidate(
+          track,
+          offlinePath,
+          mediaItem,
+          fadeIn,
+          reqId,
+          initialPosition: initialPosition,
+        )) {
           return;
         }
       }
@@ -770,25 +906,39 @@ class AudioPlayerService {
       if (track.id.startsWith('saavn:')) {
         final saavnStream = await _saavn
             .resolveStream(track.title, track.artist, directSongId: track.id)
-            .timeout(const Duration(seconds: 5), onTimeout: () => null);
+            .timeout(const Duration(seconds: 4), onTimeout: () => null);
         if (reqId != _playRequestId) return;
         if (saavnStream != null && saavnStream.url.isNotEmpty) {
           tried.add(saavnStream.url);
-          if (await _tryStartCandidate(track, saavnStream.url, mediaItem, fadeIn, reqId)) {
+          if (await _tryStartCandidate(
+            track,
+            saavnStream.url,
+            mediaItem,
+            fadeIn,
+            reqId,
+            initialPosition: initialPosition,
+          )) {
             return;
           }
         }
       } else {
-        // Resolve Saavn (strict match) & YouTube (verified 200/206 candidates) concurrently
+        // Resolve Saavn (strict match, capped fast) & YouTube concurrently
         final ytFuture = _yt.resolveStreamCandidates(track.cleanId);
         final saavnStream = await _saavn
             .resolveStream(track.title, track.artist)
-            .timeout(const Duration(milliseconds: 2600), onTimeout: () => null);
+            .timeout(const Duration(milliseconds: 1600), onTimeout: () => null);
         if (reqId != _playRequestId) return;
 
         if (saavnStream != null && saavnStream.url.isNotEmpty) {
           tried.add(saavnStream.url);
-          if (await _tryStartCandidate(track, saavnStream.url, mediaItem, fadeIn, reqId)) {
+          if (await _tryStartCandidate(
+            track,
+            saavnStream.url,
+            mediaItem,
+            fadeIn,
+            reqId,
+            initialPosition: initialPosition,
+          )) {
             return;
           }
         }
@@ -798,22 +948,27 @@ class AudioPlayerService {
         for (final url in ytCandidates) {
           if (tried.contains(url)) continue;
           tried.add(url);
-          if (await _tryStartCandidate(track, url, mediaItem, fadeIn, reqId)) {
+          if (await _tryStartCandidate(
+            track,
+            url,
+            mediaItem,
+            fadeIn,
+            reqId,
+            initialPosition: initialPosition,
+          )) {
             return;
           }
         }
         if (ytCandidates.isNotEmpty) {
           _yt.invalidateStream(track.id);
         }
-
-
       }
 
       // Final fallback: search alternate YouTube video by title + artist
       if (reqId != _playRequestId) return;
       final searchCandidates = await _yt
           .search('${track.title} ${track.artist}', limit: 3)
-          .timeout(const Duration(seconds: 6), onTimeout: () => const []);
+          .timeout(const Duration(seconds: 5), onTimeout: () => const []);
       for (final sc in searchCandidates) {
         if (reqId != _playRequestId) return;
         if (sc.cleanId == track.cleanId) continue;
@@ -821,7 +976,14 @@ class AudioPlayerService {
         for (final u in urls) {
           if (tried.contains(u)) continue;
           tried.add(u);
-          if (await _tryStartCandidate(track, u, mediaItem, fadeIn, reqId)) {
+          if (await _tryStartCandidate(
+            track,
+            u,
+            mediaItem,
+            fadeIn,
+            reqId,
+            initialPosition: initialPosition,
+          )) {
             return;
           }
         }
@@ -842,6 +1004,71 @@ class AudioPlayerService {
       _errorController.add(_lastError);
       _syncNotificationState(forceIdle: true);
     }
+  }
+
+  /// Plays a song picked from search with a 1-track initial queue, then populates
+  /// randomized related radio asynchronously while excluding same-title variants and Liked Songs.
+  Future<void> playFromSearch(
+    Track track, {
+    String? contextTitle,
+    List<Track>? searchPool,
+  }) async {
+    final likedIds = _likedTrackIds();
+    final likedTitles = _likedTitleKeys();
+    final exclude = <String>{..._recentAutoPlayedIds, track.cleanId};
+
+    final playFuture = playTrack(
+      track,
+      newQueue: [track],
+      index: 0,
+      contextTitle: contextTitle ?? 'Search',
+    );
+    final reqId = _playRequestId;
+
+    unawaited(() async {
+      try {
+        var radio = await _yt.getRadio(
+          track.cleanId,
+          title: track.title,
+          artist: track.artist,
+          excludeIds: exclude,
+          likedIds: likedIds,
+          likedTitleKeys: likedTitles,
+          limit: 25,
+        );
+        if (radio.isEmpty && searchPool != null && searchPool.length > 1) {
+          radio = YoutubeService.mixRadioTracks(
+            candidates: searchPool,
+            seedTrack: track,
+            excludeIds: exclude,
+            likedIds: likedIds,
+            likedTitleKeys: likedTitles,
+            limit: 20,
+          );
+        }
+        if (reqId != _playRequestId ||
+            _currentTrack?.cleanId != track.cleanId ||
+            radio.isEmpty) {
+          return;
+        }
+        final toAdd = radio
+            .where((r) => !_queue.any((q) => q.cleanId == r.cleanId))
+            .toList();
+        if (toAdd.isEmpty) return;
+        _queue.addAll(toAdd);
+        _queueChangeController.add(_queue);
+        MediaNotificationBridge.updateNowPlaying(
+          track: _currentTrack!,
+          contextTitle: _contextTitle,
+          queue: _queue,
+          currentIndex: _currentIndex >= 0 ? _currentIndex : 0,
+          duration: _player.duration,
+        );
+        unawaited(saveSessionNow());
+      } catch (_) {}
+    }());
+
+    await playFuture;
   }
 
   void playNextInQueue(Track track) {
@@ -884,7 +1111,11 @@ class AudioPlayerService {
 
   Future<void> resume() async {
     if (_player.audioSource == null && _currentTrack != null) {
-      await playTrack(_currentTrack!);
+      final resumePos = _pendingResumePosition;
+      await playTrack(
+        _currentTrack!,
+        initialPosition: resumePos > Duration.zero ? resumePos : null,
+      );
     } else {
       unawaited(
         _player.play().catchError((Object e) {
@@ -894,8 +1125,13 @@ class AudioPlayerService {
     }
   }
 
-  Future<void> pause() async => _player.pause();
+  Future<void> pause() async {
+    await _player.pause();
+    await saveSessionNow();
+  }
+
   Future<void> stop() async {
+    await saveSessionNow();
     _playRequestId++;
     _mixTimer?.cancel();
     _isLoading = false;
@@ -913,8 +1149,16 @@ class AudioPlayerService {
   }
 
   Future<void> seek(Duration position) async {
+    if (_player.audioSource == null && _currentTrack != null) {
+      _pendingResumePosition =
+          position < Duration.zero ? Duration.zero : position;
+      _syncNotificationState();
+      await saveSessionNow();
+      return;
+    }
     await _player.seek(position);
     _syncNotificationState();
+    unawaited(saveSessionNow());
   }
 
   Future<void> next({bool auto = false, bool fadeInAfter = false}) async {
@@ -936,10 +1180,19 @@ class AudioPlayerService {
     if (nextIdx >= _queue.length) {
       if (_radioEnabled && _currentTrack != null) {
         try {
+          final excludeIds = <String>{
+            ..._recentAutoPlayedIds,
+            ..._queue.map((q) => q.cleanId),
+            _currentTrack!.cleanId,
+          };
           final radioTracks = await _yt.getRadio(
             _currentTrack!.cleanId,
             title: _currentTrack!.title,
             artist: _currentTrack!.artist,
+            excludeIds: excludeIds,
+            likedIds: _likedTrackIds(),
+            likedTitleKeys: _likedTitleKeys(),
+            limit: 25,
           );
           final newTracks = radioTracks
               .where((r) => !_queue.any((q) => q.cleanId == r.cleanId))

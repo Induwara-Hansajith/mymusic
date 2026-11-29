@@ -83,9 +83,13 @@ class SearchProvider extends ChangeNotifier {
     notifyListeners();
 
     try {
-      final ytmRes = await _yt.searchYtm(_query, targetFilter);
       if (targetFilter == 'songs') {
-        final saavn = await _saavn.search(_query, limit: 10);
+        final results = await Future.wait([
+          _yt.searchYtm(_query, targetFilter),
+          _saavn.search(_query, limit: 10).catchError((_) => <Track>[]),
+        ]);
+        final ytmRes = results[0] as YtmSearchResult;
+        final saavn = results[1] as List<Track>;
         final mergedSongs = <Track>[...ytmRes.songs];
         for (final s in saavn) {
           if (!mergedSongs.any((t) =>
@@ -96,7 +100,7 @@ class SearchProvider extends ChangeNotifier {
         }
         _ytmResult = YtmSearchResult(songs: mergedSongs);
       } else {
-        _ytmResult = ytmRes;
+        _ytmResult = await _yt.searchYtm(_query, targetFilter);
       }
       _cache[cacheKey] = _ytmResult;
     } catch (_) {

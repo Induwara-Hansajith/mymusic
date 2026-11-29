@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:math' as math;
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 import 'package:youtube_explode_dart/youtube_explode_dart.dart';
@@ -33,7 +34,7 @@ class YoutubeService {
   static final YoutubeService _instance = YoutubeService._internal();
   factory YoutubeService() => _instance;
   YoutubeService._internal() {
-    _probeClient.connectionTimeout = const Duration(seconds: 4);
+    _probeClient.connectionTimeout = const Duration(seconds: 3);
   }
 
   static const String androidClientUserAgent =
@@ -294,12 +295,21 @@ class YoutubeService {
     return [];
   }
 
+  static Map<String, List<Track>> getInstantHomeFeed() => {
+        'Quick Picks': getCuratedTopHits(),
+        'Late Night Drive': getCuratedAfterHours(),
+        'Chill & Relax': getCuratedChill(),
+        'Discovery Mix': getCuratedLateNight(),
+        'Focus & Energy': getCuratedDeepFocus(),
+      };
+
   Future<Map<String, List<Track>>> getHomeFeed() async {
     final saavn = SaavnService();
     try {
       final results = await Future.wait([
         saavn.search('top english songs hits 2026', limit: 12),
         saavn.search('trending viral hits', limit: 12),
+        saavn.search('top pop synthwave indie hits', limit: 12),
         saavn.search('chill lofi beats', limit: 12),
         saavn.search('late night vibes', limit: 12),
         saavn.search('workout motivation edm', limit: 12),
@@ -308,18 +318,13 @@ class YoutubeService {
       return {
         'Quick Picks': results[0].isNotEmpty ? results[0] : getCuratedTopHits(),
         'Trending Now': results[1].isNotEmpty ? results[1] : getCuratedLateNight(),
-        'Chill & Relax': results[2].isNotEmpty ? results[2] : getCuratedChill(),
-        'Late Night': results[3].isNotEmpty ? results[3] : getCuratedAfterHours(),
-        'Workout Energy': results[4].isNotEmpty ? results[4] : getCuratedDeepFocus(),
+        'Discovery Mix': results[2].isNotEmpty ? results[2] : getCuratedSlowBurn(),
+        'Chill & Relax': results[3].isNotEmpty ? results[3] : getCuratedChill(),
+        'Late Night': results[4].isNotEmpty ? results[4] : getCuratedAfterHours(),
+        'Workout Energy': results[5].isNotEmpty ? results[5] : getCuratedDeepFocus(),
       };
     } catch (_) {
-      return {
-        'Quick Picks': getCuratedTopHits(),
-        'Trending Now': getCuratedLateNight(),
-        'Chill & Relax': getCuratedChill(),
-        'Late Night': getCuratedAfterHours(),
-        'Workout Energy': getCuratedDeepFocus(),
-      };
+      return getInstantHomeFeed();
     }
   }
 
@@ -352,7 +357,7 @@ class YoutubeService {
               ytClients: [client],
               requireWatchPage: false,
             )
-            .timeout(const Duration(seconds: 7));
+            .timeout(const Duration(seconds: 5));
         if (manifest.muxed.isNotEmpty || manifest.audioOnly.isNotEmpty) {
           return manifest;
         }
@@ -509,11 +514,11 @@ class YoutubeService {
     try {
       final req = await _probeClient
           .getUrl(Uri.parse(url))
-          .timeout(const Duration(seconds: 3));
+          .timeout(const Duration(milliseconds: 2200));
       req.headers.set('User-Agent', androidClientUserAgent);
-      final resp = await req.close().timeout(const Duration(seconds: 3));
+      final resp = await req.close().timeout(const Duration(milliseconds: 2200));
       if (resp.statusCode != 200 && resp.statusCode != 206) {
-        await resp.drain<void>();
+        unawaited(resp.drain<void>().catchError((_) {}));
         return false;
       }
       final completer = Completer<bool>();
@@ -524,7 +529,7 @@ class YoutubeService {
           received += chunk.length;
           if (received >= 1024 && !completer.isCompleted) {
             completer.complete(true);
-            sub.cancel();
+            unawaited(sub.cancel().catchError((_) {}));
           }
         },
         onDone: () {
@@ -536,7 +541,7 @@ class YoutubeService {
         cancelOnError: true,
       );
       return await completer.future
-          .timeout(const Duration(seconds: 3), onTimeout: () => false);
+          .timeout(const Duration(milliseconds: 2200), onTimeout: () => false);
     } catch (_) {
       return false;
     }
@@ -556,35 +561,145 @@ class YoutubeService {
     }
   }
 
+  static String normalizeTitleKey(String title) {
+    var s = title.toLowerCase();
+    s = s.replaceAll(RegExp(r'\([^)]*\)|\[[^\]]*\]'), ' ');
+    s = s.split(RegExp(r'\s+[-|]\s+')).first;
+    s = s.replaceAll(
+      RegExp(
+        r'\b(?:feat|ft|official|lyrics?|lyric video|audio|video|remix|slowed|reverb|sped up|nightcore|cover|live|acoustic|version|8d)\b',
+        caseSensitive: false,
+      ),
+      ' ',
+    );
+    s = s.replaceAll(RegExp(r'[^a-z0-9\s]'), ' ');
+    return s.replaceAll(RegExp(r'\s+'), ' ').trim();
+  }
+
+  /// Filters out seed/same-title variants and already-excluded IDs, suppresses
+  /// Liked Songs when enough unliked alternatives exist, and shuffles order.
+  static List<Track> mixRadioTracks({
+    required List<Track> candidates,
+    Track? seedTrack,
+    String? seedId,
+    String? seedTitle,
+    Set<String> excludeIds = const {},
+    Set<String> likedIds = const {},
+    Set<String> likedTitleKeys = const {},
+    int limit = 25,
+    math.Random? random,
+  }) {
+    final effectiveSeedId = (seedId ?? seedTrack?.cleanId ?? '').replaceFirst('yt:', '');
+    final rawSeedTitle = seedTitle ?? seedTrack?.title ?? '';
+    final seedTitleKey = normalizeTitleKey(rawSeedTitle);
+
+    final seenIds = <String>{
+      if (effectiveSeedId.isNotEmpty) effectiveSeedId,
+      ...excludeIds.map((e) => e.replaceFirst('yt:', '')),
+    };
+    final seenTitleArtist = <String>{};
+
+    final fresh = <Track>[];
+    final likedFallback = <Track>[];
+
+    for (final c in candidates) {
+      final cid = c.cleanId;
+      if (cid.isEmpty || seenIds.contains(cid)) continue;
+
+      final tKey = normalizeTitleKey(c.title);
+      if (seedTitleKey.isNotEmpty && tKey.isNotEmpty && tKey == seedTitleKey) {
+        continue;
+      }
+
+      final pairKey = '${tKey.isNotEmpty ? tKey : c.title.toLowerCase()}::${c.artist.toLowerCase()}';
+      if (seenTitleArtist.contains(pairKey)) continue;
+
+      seenIds.add(cid);
+      seenTitleArtist.add(pairKey);
+
+      final isLiked = likedIds.contains(cid) ||
+          likedIds.contains(c.id) ||
+          (tKey.isNotEmpty && likedTitleKeys.contains(tKey));
+      if (isLiked) {
+        likedFallback.add(c);
+      } else {
+        fresh.add(c);
+      }
+    }
+
+    final rng = random ?? math.Random();
+    fresh.shuffle(rng);
+    likedFallback.shuffle(rng);
+
+    if (fresh.length >= 5) {
+      return fresh.take(limit).toList();
+    }
+    return [...fresh, ...likedFallback].take(limit).toList();
+  }
+
   Future<List<Track>> getRadio(
     String videoId, {
     String? title,
     String? artist,
-    int limit = 20,
+    Set<String> excludeIds = const {},
+    Set<String> likedIds = const {},
+    Set<String> likedTitleKeys = const {},
+    int limit = 25,
+    math.Random? random,
   }) async {
     final cleanId = videoId.replaceFirst('yt:', '');
-    final tracks = <Track>[];
+    final pool = <Track>[];
 
-    try {
-      final related = await getRelatedTracks(cleanId, limit: limit);
-      tracks.addAll(related);
-    } catch (_) {}
-
-    if (tracks.length < 5 && (title != null || artist != null)) {
+    if (!cleanId.startsWith('saavn:')) {
       try {
-        final query = [artist, title].where((s) => s != null && s.isNotEmpty).join(' ');
-        if (query.isNotEmpty) {
-          final searchFallback = await search(query, filter: 'songs', limit: limit);
-          for (final t in searchFallback) {
-            if (t.cleanId != cleanId && !tracks.any((x) => x.cleanId == t.cleanId)) {
-              tracks.add(t);
-            }
-          }
+        final ytmMix = await _innertube.getRadioMix(cleanId, limit: 45);
+        pool.addAll(ytmMix);
+      } catch (_) {}
+
+      if (pool.length < 10) {
+        try {
+          final related = await getRelatedTracks(cleanId, limit: limit);
+          pool.addAll(related);
+        } catch (_) {}
+      }
+    }
+
+    if (pool.length < 12) {
+      final saavn = SaavnService();
+      final queries = <String>[];
+      final cleanArtist = (artist ?? '').trim();
+      if (cleanArtist.isNotEmpty && cleanArtist.toLowerCase() != 'unknown artist') {
+        queries.add('$cleanArtist popular songs');
+      }
+      const discoveryPool = [
+        'top english hits 2026',
+        'trending viral pop songs',
+        'indie electronic chill mix',
+        'midnight synthwave r&b',
+      ];
+      final rng = random ?? math.Random();
+      queries.add(discoveryPool[rng.nextInt(discoveryPool.length)]);
+
+      try {
+        final fallbackLists = await Future.wait(
+          queries.map((q) => saavn.search(q, limit: 15)),
+        );
+        for (final list in fallbackLists) {
+          pool.addAll(list);
         }
       } catch (_) {}
     }
 
-    return tracks.take(limit).toList();
+    return mixRadioTracks(
+      candidates: pool,
+      seedId: cleanId,
+      seedTitle: title,
+      excludeIds: excludeIds,
+      likedIds: likedIds,
+      likedTitleKeys: likedTitleKeys,
+      limit: limit,
+      random: random,
+    );
   }
 
   Future<List<Track>> getRelatedTracks(String videoId, {int limit = 15}) async {

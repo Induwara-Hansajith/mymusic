@@ -70,7 +70,7 @@ class SaavnService {
     try {
       final res = await _http
           .get(Uri.parse(url), headers: const {'Range': 'bytes=0-1'})
-          .timeout(const Duration(seconds: 3));
+          .timeout(const Duration(seconds: 2));
       return res.statusCode == 200 || res.statusCode == 206;
     } catch (_) {
       return false;
@@ -136,7 +136,7 @@ class SaavnService {
       final uri = Uri.parse(
         '$_baseUrl?__call=search.getResults&_format=json&_marker=0&api_version=4&ctx=android&q=${Uri.encodeComponent(q)}&p=1&n=$limit',
       );
-      final res = await _http.get(uri, headers: _headers).timeout(const Duration(seconds: 5));
+      final res = await _http.get(uri, headers: _headers).timeout(const Duration(seconds: 3));
       if (res.statusCode != 200) return [];
 
       final data = jsonDecode(res.body) as Map<String, dynamic>;
@@ -206,7 +206,7 @@ class SaavnService {
       final uri = Uri.parse(
         '$_baseUrl?__call=search.getResults&_format=json&_marker=0&api_version=4&ctx=android&q=${Uri.encodeComponent(query)}&p=1&n=5',
       );
-      final res = await _http.get(uri, headers: _headers).timeout(const Duration(seconds: 4));
+      final res = await _http.get(uri, headers: _headers).timeout(const Duration(seconds: 3));
       if (res.statusCode != 200) return null;
 
       final data = jsonDecode(res.body) as Map<String, dynamic>;
@@ -238,7 +238,7 @@ class SaavnService {
       final uri = Uri.parse(
         '$_baseUrl?__call=song.getDetails&_format=json&_marker=0&api_version=4&ctx=android&pids=$songId',
       );
-      final res = await _http.get(uri, headers: _headers).timeout(const Duration(seconds: 4));
+      final res = await _http.get(uri, headers: _headers).timeout(const Duration(seconds: 3));
       if (res.statusCode != 200) return null;
 
       final data = jsonDecode(res.body);

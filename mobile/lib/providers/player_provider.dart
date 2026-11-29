@@ -89,10 +89,23 @@ class PlayerProvider extends ChangeNotifier {
 
   void _init() {
     _playerService.init();
-    _playerService.setInitialTrack(
-      YoutubeService.trackVioletHour,
-      YoutubeService.getCuratedAfterHours(),
-    );
+    final restored = _playerService.restoreLastSession();
+    if (restored != null) {
+      _currentTrack = restored.track;
+      _position = _playerService.pendingResumePosition;
+      _duration = _playerService.pendingResumeDuration > Duration.zero
+          ? _playerService.pendingResumeDuration
+          : Duration(seconds: restored.track.durationSec);
+    } else {
+      _currentTrack = YoutubeService.trackVioletHour;
+      _position = Duration.zero;
+      _duration = Duration(seconds: YoutubeService.trackVioletHour.durationSec);
+      _playerService.setInitialTrack(
+        YoutubeService.trackVioletHour,
+        YoutubeService.getCuratedAfterHours(),
+        initialDuration: _duration,
+      );
+    }
 
     _trackSub = _playerService.currentTrackStream.listen((track) {
       _currentTrack = track;
@@ -117,11 +130,21 @@ class PlayerProvider extends ChangeNotifier {
     });
 
     _posSub = _playerService.player.positionStream.listen((pos) {
+      if (_playerService.player.audioSource == null &&
+          _playerService.pendingResumePosition > Duration.zero &&
+          pos == Duration.zero) {
+        return;
+      }
       _position = pos;
       notifyListeners();
     });
 
     _durSub = _playerService.player.durationStream.listen((dur) {
+      if (dur == null &&
+          _playerService.player.audioSource == null &&
+          _currentTrack != null) {
+        return;
+      }
       _duration = dur ?? Duration.zero;
       notifyListeners();
     });
@@ -195,11 +218,27 @@ class PlayerProvider extends ChangeNotifier {
     String? contextTitle,
   }) async {
     _errorMessage = null;
+    _position = Duration.zero;
     notifyListeners();
     await _playerService.playTrack(
       track,
       newQueue: queue,
       index: index,
+      contextTitle: contextTitle,
+    );
+  }
+
+  Future<void> playFromSearch(
+    Track track, {
+    List<Track>? searchPool,
+    String? contextTitle,
+  }) async {
+    _errorMessage = null;
+    _position = Duration.zero;
+    notifyListeners();
+    await _playerService.playFromSearch(
+      track,
+      searchPool: searchPool,
       contextTitle: contextTitle,
     );
   }
@@ -225,7 +264,15 @@ class PlayerProvider extends ChangeNotifier {
   Future<void> setVolume(double v) => _playerService.setVolume(v);
   Future<void> next() async => _playerService.next();
   Future<void> previous() async => _playerService.previous();
-  Future<void> seek(Duration pos) async => _playerService.seek(pos);
+  Future<void> seek(Duration pos) async {
+    if (_playerService.player.audioSource == null && _currentTrack != null) {
+      final capped =
+          (_duration > Duration.zero && pos > _duration) ? _duration : pos;
+      _position = capped < Duration.zero ? Duration.zero : capped;
+      notifyListeners();
+    }
+    await _playerService.seek(pos);
+  }
 
   Future<void> cycleLoopMode() async {
     await _playerService.cycleLoopMode();

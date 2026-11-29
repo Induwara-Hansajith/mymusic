@@ -12,6 +12,9 @@ import 'ytm_innertube_service.dart';
 class MediaNotificationBridge {
   static MyMusicAudioHandler? _handler;
   static bool _initializing = false;
+  static List<MediaItem>? _pendingQueueItems;
+  static MediaItem? _pendingActiveItem;
+  static PlaybackState? _pendingPlaybackState;
 
   static VoidCallback? onPlay;
   static VoidCallback? onPause;
@@ -30,7 +33,7 @@ class MediaNotificationBridge {
     if (_handler != null || _initializing) return;
     _initializing = true;
     try {
-      _handler = await AudioService.init(
+      final h = await AudioService.init(
         builder: () => MyMusicAudioHandler(),
         config: const AudioServiceConfig(
           androidNotificationChannelId: 'com.induw.mymusic.channel.audio',
@@ -49,6 +52,19 @@ class MediaNotificationBridge {
         ),
         cacheManager: ThumbCacheManager(),
       );
+      _handler = h;
+      if (_pendingQueueItems != null && _pendingQueueItems!.isNotEmpty) {
+        h.setQueueItems(_pendingQueueItems!);
+      }
+      if (_pendingActiveItem != null) {
+        h.setActiveMediaItem(_pendingActiveItem!);
+      }
+      if (_pendingPlaybackState != null) {
+        h.publishState(_pendingPlaybackState!);
+      }
+      _pendingQueueItems = null;
+      _pendingActiveItem = null;
+      _pendingPlaybackState = null;
     } catch (e) {
       debugPrint('[MediaNotificationBridge] AudioService.init warning: $e');
     } finally {
@@ -89,8 +105,6 @@ class MediaNotificationBridge {
     required int currentIndex,
     Duration? duration,
   }) {
-    final h = _handler;
-    if (h == null) return;
     final items = queue
         .map((t) => toMediaItem(
               t,
@@ -98,12 +112,18 @@ class MediaNotificationBridge {
               duration: t.id == track.id ? duration : null,
             ))
         .toList();
-    if (items.isNotEmpty) {
-      h.setQueueItems(items);
-    }
     final activeItem = (currentIndex >= 0 && currentIndex < items.length)
         ? items[currentIndex]
         : toMediaItem(track, contextTitle: contextTitle, duration: duration);
+    final h = _handler;
+    if (h == null) {
+      if (items.isNotEmpty) _pendingQueueItems = items;
+      _pendingActiveItem = activeItem;
+      return;
+    }
+    if (items.isNotEmpty) {
+      h.setQueueItems(items);
+    }
     h.setActiveMediaItem(activeItem);
   }
 
@@ -112,11 +132,13 @@ class MediaNotificationBridge {
     Duration duration, {
     String contextTitle = 'My Music',
   }) {
+    final item = toMediaItem(track, contextTitle: contextTitle, duration: duration);
     final h = _handler;
-    if (h == null) return;
-    h.setActiveMediaItem(
-      toMediaItem(track, contextTitle: contextTitle, duration: duration),
-    );
+    if (h == null) {
+      _pendingActiveItem = item;
+      return;
+    }
+    h.setActiveMediaItem(item);
   }
 
   @visibleForTesting
@@ -210,22 +232,24 @@ class MediaNotificationBridge {
     int? queueIndex,
     bool forceIdle = false,
   }) {
-    final h = _handler;
-    if (h == null) return;
-    h.publishState(
-      buildPlaybackState(
-        playing: playing,
-        processingState: processingState,
-        isLoading: isLoading,
-        position: position,
-        bufferedPosition: bufferedPosition,
-        speed: speed,
-        loopMode: loopMode,
-        shuffleEnabled: shuffleEnabled,
-        queueIndex: queueIndex,
-        forceIdle: forceIdle,
-      ),
+    final state = buildPlaybackState(
+      playing: playing,
+      processingState: processingState,
+      isLoading: isLoading,
+      position: position,
+      bufferedPosition: bufferedPosition,
+      speed: speed,
+      loopMode: loopMode,
+      shuffleEnabled: shuffleEnabled,
+      queueIndex: queueIndex,
+      forceIdle: forceIdle,
     );
+    final h = _handler;
+    if (h == null) {
+      _pendingPlaybackState = state;
+      return;
+    }
+    h.publishState(state);
   }
 }
 

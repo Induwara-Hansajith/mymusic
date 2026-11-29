@@ -52,7 +52,7 @@ class MainActivity : AudioServiceActivity() {
                             }
                             result.success(
                                 mapOf(
-                                    "versionName" to (pkgInfo.versionName ?: "1.1.9.3"),
+                                    "versionName" to (pkgInfo.versionName ?: "1.1.9.4"),
                                     "versionCode" to code
                                 )
                             )

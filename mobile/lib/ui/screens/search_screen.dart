@@ -144,10 +144,9 @@ class SearchScreen extends StatelessWidget {
                 index: e.key,
                 onOpenAlbum: onOpenAlbum,
                 onOpenArtist: onOpenArtist,
-                onTap: () => player.playTrack(
+                onTap: () => player.playFromSearch(
                   e.value,
-                  queue: list,
-                  index: e.key,
+                  searchPool: list,
                   contextTitle: 'Search: $q',
                 ),
               );

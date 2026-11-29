@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 import 'services/media_handler.dart';
+import 'services/audio_player_service.dart';
 import 'services/storage_service.dart';
 import 'services/auth_sync_service.dart';
 import 'services/app_update_service.dart';
@@ -24,14 +25,14 @@ Future<void> main() async {
     systemNavigationBarIconBrightness: Brightness.light,
   ));
 
-  await MediaNotificationBridge.init();
+  await StorageService().init();
+  unawaited(MediaNotificationBridge.init());
   unawaited(
     const MethodChannel('com.induw.mymusic/native')
         .invokeMethod('requestNotificationPermission')
         .catchError((_) => null),
   );
 
-  await StorageService().init();
   unawaited(AuthSyncService().init());
   unawaited(DownloadService().init());
   unawaited(AppUpdateService().init());
@@ -46,7 +47,7 @@ class MyMusicApp extends StatefulWidget {
   State<MyMusicApp> createState() => _MyMusicAppState();
 }
 
-class _MyMusicAppState extends State<MyMusicApp> {
+class _MyMusicAppState extends State<MyMusicApp> with WidgetsBindingObserver {
   final ThemeProvider _themeProvider = ThemeProvider();
   final LibraryProvider _libraryProvider = LibraryProvider();
   final PlayerProvider _playerProvider = PlayerProvider();
@@ -56,6 +57,7 @@ class _MyMusicAppState extends State<MyMusicApp> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     DownloadService().onDownloadCompleted = () {
       _libraryProvider.refreshDownloaded();
     };
@@ -70,6 +72,15 @@ class _MyMusicAppState extends State<MyMusicApp> {
     });
   }
 
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.inactive ||
+        state == AppLifecycleState.detached) {
+      unawaited(AudioPlayerService().saveSessionNow());
+    }
+  }
+
   void _onPlayerChanged() {
     final t = _playerProvider.currentTrack;
     if (t != null && t.id != _lastAccentedTrackId) {
@@ -80,6 +91,7 @@ class _MyMusicAppState extends State<MyMusicApp> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _playerProvider.removeListener(_onPlayerChanged);
     _themeProvider.dispose();
     _libraryProvider.dispose();
