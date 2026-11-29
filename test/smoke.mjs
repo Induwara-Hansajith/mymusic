@@ -24,9 +24,30 @@ try {
   const pl = await ytm.playlist('VLRDCLAK5uy_nCz51lvimQoR1Iedu0zDkh5HVJRVr2sYA');
   c('playlist', pl.tracks.length > 0, `"${pl.title}" — ${pl.tracks.length} tracks`);
 
-  const st = await ytm.stream(s0.id);
-  const head = await fetch(st.urls[0], { method: 'HEAD' });
-  c('stream', head.status === 200, `${st.urls.length} urls; HEAD=${head.status}; bitrate-url ok`);
+  const st = await ytm.stream(s0.id, { title: s0.title, artist: s0.artist });
+  const https = require('https');
+  const http = require('http');
+  const firstUrl = st.urls[0];
+  const parsed = new URL(firstUrl);
+  const mod = parsed.protocol === 'https:' ? https : http;
+  const isIpv4Bound = /[?&]ip=\d+\.\d+\.\d+\.\d+/i.test(firstUrl);
+  const streamStatus = await new Promise((resolve) => {
+    const req = mod.request({
+      hostname: parsed.hostname,
+      port: parsed.port || (parsed.protocol === 'https:' ? 443 : 80),
+      path: parsed.pathname + parsed.search,
+      method: 'GET',
+      family: isIpv4Bound ? 4 : 0,
+      headers: {
+        'Range': 'bytes=0-1023',
+        ...(parsed.hostname.includes('googlevideo.com') ? { 'User-Agent': 'com.google.android.youtube/20.10.38 (Linux; U; Android 11) gzip' } : {}),
+      },
+      timeout: 5000,
+    }, (r) => { r.resume(); resolve(r.statusCode); });
+    req.on('error', () => resolve(0));
+    req.end();
+  });
+  c('stream', streamStatus === 200 || streamStatus === 206, `${st.urls.length} urls; GET=${streamStatus}; bitrate-url ok`);
 
   const sugg = await ytm.suggestions('blinding');
   c('suggestions', sugg.length > 0, sugg.slice(0, 3).join(' | '));

@@ -6,7 +6,7 @@ import '../../providers/theme_provider.dart';
 import '../../services/download_service.dart';
 import '../theme.dart';
 import '../widgets/desktop_widgets.dart';
-import '../widgets/track_tile.dart';
+import '../widgets/track_card.dart';
 
 class LikedSongsView extends StatelessWidget {
   final void Function(String albumId) onOpenAlbum;
@@ -100,18 +100,17 @@ class LikedSongsView extends StatelessWidget {
             ),
           )
         else
-          ...list.asMap().entries.map((e) => TrackTile(
-                track: e.value,
-                index: e.key,
-                onOpenAlbum: onOpenAlbum,
-                onOpenArtist: onOpenArtist,
-                onTap: () => player.playTrack(
-                  e.value,
-                  queue: list,
-                  index: e.key,
-                  contextTitle: 'Liked Songs',
-                ),
-              )),
+          TrackCardGrid(
+            tracks: list,
+            onOpenAlbum: onOpenAlbum,
+            onOpenArtist: onOpenArtist,
+            onTapTrack: (i, track) => player.playTrack(
+              track,
+              queue: list,
+              index: i,
+              contextTitle: 'Liked Songs',
+            ),
+          ),
       ],
     );
   }
@@ -171,18 +170,17 @@ class RecentlyPlayedView extends StatelessWidget {
             ),
           )
         else
-          ...list.asMap().entries.map((e) => TrackTile(
-                track: e.value,
-                index: e.key,
-                onOpenAlbum: onOpenAlbum,
-                onOpenArtist: onOpenArtist,
-                onTap: () => player.playTrack(
-                  e.value,
-                  queue: list,
-                  index: e.key,
-                  contextTitle: 'Recently Played',
-                ),
-              )),
+          TrackCardGrid(
+            tracks: list,
+            onOpenAlbum: onOpenAlbum,
+            onOpenArtist: onOpenArtist,
+            onTapTrack: (i, track) => player.playTrack(
+              track,
+              queue: list,
+              index: i,
+              contextTitle: 'Recently Played',
+            ),
+          ),
       ],
     );
   }
@@ -343,32 +341,33 @@ class DownloadsView extends StatelessWidget {
                 ),
               )
             else if (list.isNotEmpty)
-              ...list.asMap().entries.map((e) => Row(
-                    children: [
-                      Expanded(
-                        child: TrackTile(
-                          track: e.value,
-                          index: e.key,
-                          showOfflineTag: true,
-                          onOpenAlbum: onOpenAlbum,
-                          onOpenArtist: onOpenArtist,
-                          onTap: () => player.playTrack(
-                            e.value,
-                            queue: list,
-                            index: e.key,
-                            contextTitle: 'Downloads',
-                          ),
-                        ),
-                      ),
-                      IconButton(
-                        icon: const Icon(Icons.delete_outline_rounded, color: Colors.redAccent, size: 20),
-                        onPressed: () async {
-                          await DownloadService().deleteDownload(e.value.id);
-                          if (context.mounted) library.refreshDownloaded();
-                        },
-                      ),
-                    ],
-                  )),
+              TrackCardGrid(
+                tracks: list,
+                showOfflineTag: true,
+                onOpenAlbum: onOpenAlbum,
+                onOpenArtist: onOpenArtist,
+                onTapTrack: (i, track) => player.playTrack(
+                  track,
+                  queue: list,
+                  index: i,
+                  contextTitle: 'Downloads',
+                ),
+                trailingBuilder: (_, track) => GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTap: () async {
+                    await DownloadService().deleteDownload(track.id);
+                    if (context.mounted) library.refreshDownloaded();
+                  },
+                  child: const Padding(
+                    padding: EdgeInsets.all(2),
+                    child: Icon(
+                      Icons.delete_outline_rounded,
+                      color: Colors.redAccent,
+                      size: 17,
+                    ),
+                  ),
+                ),
+              ),
           ],
         );
       },

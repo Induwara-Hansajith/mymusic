@@ -5,7 +5,7 @@ import '../../providers/player_provider.dart';
 import '../../services/youtube_service.dart';
 import '../theme.dart';
 import '../widgets/desktop_widgets.dart';
-import '../widgets/track_tile.dart';
+import '../widgets/track_card.dart';
 
 class AlbumDetailView extends StatefulWidget {
   final String albumId;
@@ -88,18 +88,17 @@ class _AlbumDetailViewState extends State<AlbumDetailView> {
                   ),
         ),
         const SizedBox(height: 6),
-        ...a.tracks.asMap().entries.map((e) => TrackTile(
-              track: e.value,
-              index: e.key,
-              onOpenAlbum: widget.onOpenAlbum,
-              onOpenArtist: widget.onOpenArtist,
-              onTap: () => player.playTrack(
-                e.value,
-                queue: a.tracks,
-                index: e.key,
-                contextTitle: a.title,
-              ),
-            )),
+        TrackCardGrid(
+          tracks: a.tracks,
+          onOpenAlbum: widget.onOpenAlbum,
+          onOpenArtist: widget.onOpenArtist,
+          onTapTrack: (i, track) => player.playTrack(
+            track,
+            queue: a.tracks,
+            index: i,
+            contextTitle: a.title,
+          ),
+        ),
       ],
     );
   }
@@ -204,18 +203,17 @@ class _ArtistDetailViewState extends State<ArtistDetailView> {
             padding: EdgeInsets.symmetric(vertical: 10),
             child: Text('Songs', style: TextStyle(color: AppTheme.text, fontSize: 17, fontWeight: FontWeight.bold)),
           ),
-          ...a.songs.asMap().entries.map((e) => TrackTile(
-                track: e.value,
-                index: e.key,
-                onOpenAlbum: widget.onOpenAlbum,
-                onOpenArtist: widget.onOpenArtist,
-                onTap: () => player.playTrack(
-                  e.value,
-                  queue: a.songs,
-                  index: e.key,
-                  contextTitle: a.name,
-                ),
-              )),
+          TrackCardGrid(
+            tracks: a.songs,
+            onOpenAlbum: widget.onOpenAlbum,
+            onOpenArtist: widget.onOpenArtist,
+            onTapTrack: (i, track) => player.playTrack(
+              track,
+              queue: a.songs,
+              index: i,
+              contextTitle: a.name,
+            ),
+          ),
         ],
         if (a.albums.isNotEmpty) ...[
           const Padding(
@@ -268,18 +266,17 @@ class _ArtistDetailViewState extends State<ArtistDetailView> {
             padding: EdgeInsets.only(top: 18, bottom: 10),
             child: Text('Videos', style: TextStyle(color: AppTheme.text, fontSize: 17, fontWeight: FontWeight.bold)),
           ),
-          ...a.videos.asMap().entries.map((e) => TrackTile(
-                track: e.value,
-                index: e.key,
-                onOpenAlbum: widget.onOpenAlbum,
-                onOpenArtist: widget.onOpenArtist,
-                onTap: () => player.playTrack(
-                  e.value,
-                  queue: a.videos,
-                  index: e.key,
-                  contextTitle: a.name,
-                ),
-              )),
+          TrackCardGrid(
+            tracks: a.videos,
+            onOpenAlbum: widget.onOpenAlbum,
+            onOpenArtist: widget.onOpenArtist,
+            onTapTrack: (i, track) => player.playTrack(
+              track,
+              queue: a.videos,
+              index: i,
+              contextTitle: a.name,
+            ),
+          ),
         ],
       ],
     );
@@ -366,18 +363,17 @@ class _YtPlaylistDetailViewState extends State<YtPlaylistDetailView> {
                   ),
         ),
         const SizedBox(height: 6),
-        ...p.tracks.asMap().entries.map((e) => TrackTile(
-              track: e.value,
-              index: e.key,
-              onOpenAlbum: widget.onOpenAlbum,
-              onOpenArtist: widget.onOpenArtist,
-              onTap: () => player.playTrack(
-                e.value,
-                queue: p.tracks,
-                index: e.key,
-                contextTitle: p.title,
-              ),
-            )),
+        TrackCardGrid(
+          tracks: p.tracks,
+          onOpenAlbum: widget.onOpenAlbum,
+          onOpenArtist: widget.onOpenArtist,
+          onTapTrack: (i, track) => player.playTrack(
+            track,
+            queue: p.tracks,
+            index: i,
+            contextTitle: p.title,
+          ),
+        ),
       ],
     );
   }

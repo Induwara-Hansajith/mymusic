@@ -1,14 +1,13 @@
 import 'package:flutter/material.dart';
-import 'package:cached_network_image/cached_network_image.dart';
 import 'package:provider/provider.dart';
 import '../../models/track.dart';
 import '../../providers/library_provider.dart';
 import '../../providers/player_provider.dart';
 import '../../providers/theme_provider.dart';
-import '../../services/thumb_cache_manager.dart';
 import '../../services/youtube_service.dart';
 import '../theme.dart';
 import '../widgets/desktop_widgets.dart';
+import '../widgets/track_card.dart';
 
 class WrappedScreen extends StatefulWidget {
   final void Function(String artistId, String artistName)? onOpenArtist;
@@ -148,88 +147,20 @@ class _WrappedScreenState extends State<WrappedScreen> {
                   ),
                 )
               else
-                ...topTracks.take(10).toList().asMap().entries.map((entry) {
-                  final i = entry.key;
-                  final m = Map<String, dynamic>.from(entry.value.value as Map);
-                  final track = topTrackQueue[i];
-                  return Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 6),
-                    child: Row(
-                      children: [
-                        SizedBox(
-                          width: 24,
-                          child: Text(
-                            '${i + 1}',
-                            style: TextStyle(
-                              color: i == 0
-                                  ? const Color(0xFFFBBF24)
-                                  : (i == 1
-                                      ? const Color(0xFFE5E7EB)
-                                      : (i == 2 ? const Color(0xFFD97706) : AppTheme.muted)),
-                              fontWeight: FontWeight.w800,
-                              fontSize: 14,
-                            ),
-                          ),
-                        ),
-                        ClipRRect(
-                          borderRadius: BorderRadius.circular(8),
-                          child: track.thumb.isNotEmpty
-                              ? CachedNetworkImage(
-                                  imageUrl: track.thumb,
-                                  cacheManager: ThumbCacheManager(),
-                                  width: 40,
-                                  height: 40,
-                                  fit: BoxFit.cover,
-                                  placeholder: (_, __) => Container(width: 40, height: 40, color: AppTheme.bg3),
-                                  errorWidget: (_, __, ___) => Container(
-                                    width: 40, height: 40, color: AppTheme.bg3,
-                                    child: const Icon(Icons.music_note, color: AppTheme.muted, size: 18),
-                                  ),
-                                )
-                              : Container(
-                                  width: 40,
-                                  height: 40,
-                                  color: AppTheme.bg3,
-                                  child: const Icon(Icons.music_note, color: AppTheme.muted, size: 18),
-                                ),
-                        ),
-                        const SizedBox(width: 10),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                track.title,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: const TextStyle(color: AppTheme.text, fontWeight: FontWeight.w600, fontSize: 13.5),
-                              ),
-                              Text(
-                                track.artist,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: const TextStyle(color: AppTheme.muted, fontSize: 11.5),
-                              ),
-                            ],
-                          ),
-                        ),
-                        Text(
-                          '${m['plays'] ?? 0} plays',
-                          style: const TextStyle(color: AppTheme.muted, fontSize: 11.5, fontWeight: FontWeight.w600),
-                        ),
-                        IconButton(
-                          icon: Icon(Icons.play_arrow_rounded, color: accent),
-                          onPressed: () => player.playTrack(
-                            track,
-                            queue: topTrackQueue,
-                            index: i,
-                            contextTitle: 'Top Songs',
-                          ),
-                        ),
-                      ],
-                    ),
-                  );
-                }),
+                TrackCardGrid(
+                  tracks: topTrackQueue,
+                  badgeBuilder: (i, _) => '#${i + 1}',
+                  subtitleBuilder: (i, t) {
+                    final m = Map<String, dynamic>.from(topTracks[i].value as Map);
+                    return '${t.artist} · ${m['plays'] ?? 0} plays';
+                  },
+                  onTapTrack: (i, track) => player.playTrack(
+                    track,
+                    queue: topTrackQueue,
+                    index: i,
+                    contextTitle: 'Top Songs',
+                  ),
+                ),
             ],
           ),
         ),
@@ -255,95 +186,30 @@ class _WrappedScreenState extends State<WrappedScreen> {
                   ),
                 )
               else
-                ...topArtists.take(10).toList().asMap().entries.map((entry) {
-                  final i = entry.key;
-                  final name = entry.value.key;
-                  final m = Map<String, dynamic>.from(entry.value.value as Map);
-                  final thumb = _artistThumbs[name] ?? (m['thumb'] as String? ?? '');
-                  final secs = (m['seconds'] as num?)?.toInt() ?? 0;
-                  final mins = (secs / 60).round();
-                  final artistId = m['id'] as String? ?? '';
-
-                  return InkWell(
-                    onTap: () => widget.onOpenArtist?.call(artistId, name),
-                    borderRadius: BorderRadius.circular(10),
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 2),
-                      child: Row(
-                        children: [
-                          SizedBox(
-                            width: 24,
-                            child: Text(
-                              '${i + 1}',
-                              style: TextStyle(
-                                color: i == 0
-                                    ? const Color(0xFFFBBF24)
-                                    : (i == 1
-                                        ? const Color(0xFFE5E7EB)
-                                        : (i == 2 ? const Color(0xFFD97706) : AppTheme.muted)),
-                                fontWeight: FontWeight.w800,
-                                fontSize: 14,
-                              ),
-                            ),
-                          ),
-                          ClipRRect(
-                            borderRadius: BorderRadius.circular(20),
-                            child: thumb.isNotEmpty
-                                ? CachedNetworkImage(
-                                    imageUrl: thumb,
-                                    cacheManager: ThumbCacheManager(),
-                                    width: 40,
-                                    height: 40,
-                                    fit: BoxFit.cover,
-                                    placeholder: (_, __) => CircleAvatar(
-                                      radius: 20,
-                                      backgroundColor: accent.withValues(alpha: 0.25),
-                                    ),
-                                    errorWidget: (_, __, ___) => CircleAvatar(
-                                      radius: 20,
-                                      backgroundColor: accent.withValues(alpha: 0.25),
-                                      child: Text(
-                                        name.isNotEmpty ? name[0].toUpperCase() : 'A',
-                                        style: const TextStyle(color: AppTheme.text, fontWeight: FontWeight.bold),
-                                      ),
-                                    ),
-                                  )
-                                : CircleAvatar(
-                                    radius: 20,
-                                    backgroundColor: accent.withValues(alpha: 0.25),
-                                    child: Text(
-                                      name.isNotEmpty ? name[0].toUpperCase() : 'A',
-                                      style: const TextStyle(color: AppTheme.text, fontWeight: FontWeight.bold),
-                                    ),
-                                  ),
-                          ),
-                          const SizedBox(width: 10),
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(
-                                  name,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: const TextStyle(color: AppTheme.text, fontWeight: FontWeight.w600, fontSize: 13.5),
-                                ),
-                                Text(
-                                  '$mins minutes listened',
-                                  style: const TextStyle(color: AppTheme.muted, fontSize: 11.5),
-                                ),
-                              ],
-                            ),
-                          ),
-                          Text(
-                            '${m['plays'] ?? 0} plays',
-                            style: const TextStyle(color: AppTheme.muted, fontSize: 11.5, fontWeight: FontWeight.w600),
-                          ),
-                        ],
-                      ),
-                    ),
-                  );
-                }),
+                SizedBox(
+                  height: 204,
+                  child: ListView.separated(
+                    scrollDirection: Axis.horizontal,
+                    itemCount: topArtists.take(10).length,
+                    separatorBuilder: (_, _) => const SizedBox(width: 12),
+                    itemBuilder: (_, i) {
+                      final entry = topArtists[i];
+                      final name = entry.key;
+                      final m = Map<String, dynamic>.from(entry.value as Map);
+                      final thumb =
+                          _artistThumbs[name] ?? (m['thumb'] as String? ?? '');
+                      final mins = (((m['seconds'] as num?)?.toInt() ?? 0) / 60).round();
+                      final artistId = m['id'] as String? ?? '';
+                      return DesktopMediaCard(
+                        title: '#${i + 1} · $name',
+                        subtitle: '${m['plays'] ?? 0} plays · $mins min',
+                        thumb: thumb,
+                        round: true,
+                        onTap: () => widget.onOpenArtist?.call(artistId, name),
+                      );
+                    },
+                  ),
+                ),
             ],
           ),
         ),

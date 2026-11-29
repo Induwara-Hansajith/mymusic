@@ -10,7 +10,7 @@ import '../../providers/library_provider.dart';
 import '../../providers/theme_provider.dart';
 import '../theme.dart';
 import '../widgets/desktop_widgets.dart';
-import '../widgets/track_tile.dart';
+import '../widgets/track_card.dart';
 
 class HomeScreen extends StatefulWidget {
   final void Function(String view) onNavigate;
@@ -248,18 +248,7 @@ class _HomeScreenState extends State<HomeScreen> {
           // Recently played
           if (rec.isNotEmpty) ...[
             _sectionHeader('Recently played', actionLabel: 'Show all', onAction: () => widget.onNavigate('recent')),
-            ...rec.asMap().entries.map((e) => TrackTile(
-                  track: e.value,
-                  index: e.key,
-                  onOpenAlbum: widget.onOpenAlbum,
-                  onOpenArtist: widget.onOpenArtist,
-                  onTap: () => player.playTrack(
-                    e.value,
-                    queue: library.recentTracks,
-                    index: e.key,
-                    contextTitle: 'Recently Played',
-                  ),
-                )),
+            _buildTrackCarousel(rec, 'Recently Played', library.recentTracks, player),
           ],
 
           // YouTube Music Live Home Shelves & Playable Discovery Song Feed
@@ -318,60 +307,32 @@ class _HomeScreenState extends State<HomeScreen> {
                         ),
                       ),
                     if (playableSongs.isNotEmpty) ...[
-                      if (hasCards) const SizedBox(height: 8),
-                      ...playableSongs.take(10).toList().asMap().entries.map((e) => TrackTile(
-                            track: e.value,
-                            index: e.key,
-                            onOpenAlbum: widget.onOpenAlbum,
-                            onOpenArtist: widget.onOpenArtist,
-                            onTap: () => player.playTrack(
-                              e.value,
-                              queue: playableSongs,
-                              index: e.key,
-                              contextTitle: sh.title,
-                            ),
-                          )),
+                      if (hasCards) const SizedBox(height: 10),
+                      _buildTrackCarousel(
+                        playableSongs.take(10).toList(),
+                        sh.title,
+                        playableSongs,
+                        player,
+                      ),
                     ],
                   ],
                 );
               }),
             for (final entry in remainingFeedEntries)
-              ..._buildSongShelf(entry.key, entry.value.take(8).toList(), player,
+              ..._buildSongShelf(entry.key, entry.value.take(10).toList(), player,
                   fullQueue: entry.value),
           ],
 
           // Liked songs
           if (fav.isNotEmpty) ...[
             _sectionHeader('Liked songs', actionLabel: 'Show all', onAction: () => widget.onNavigate('liked')),
-            ...fav.asMap().entries.map((e) => TrackTile(
-                  track: e.value,
-                  index: e.key,
-                  onOpenAlbum: widget.onOpenAlbum,
-                  onOpenArtist: widget.onOpenArtist,
-                  onTap: () => player.playTrack(
-                    e.value,
-                    queue: library.favorites,
-                    index: e.key,
-                    contextTitle: 'Liked Songs',
-                  ),
-                )),
+            _buildTrackCarousel(fav, 'Liked Songs', library.favorites, player),
           ],
 
           // Your top tracks
           if (topTracks.isNotEmpty) ...[
             _sectionHeader('Your top tracks', actionLabel: 'See stats', onAction: () => widget.onNavigate('stats')),
-            ...topTracks.asMap().entries.map((e) => TrackTile(
-                  track: e.value,
-                  index: e.key,
-                  onOpenAlbum: widget.onOpenAlbum,
-                  onOpenArtist: widget.onOpenArtist,
-                  onTap: () => player.playTrack(
-                    e.value,
-                    queue: topTracks,
-                    index: e.key,
-                    contextTitle: 'Top Tracks',
-                  ),
-                )),
+            _buildTrackCarousel(topTracks, 'Top Tracks', topTracks, player),
           ],
 
           // Your top artists
@@ -406,6 +367,38 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
+  Widget _buildTrackCarousel(
+    List<Track> visibleTracks,
+    String contextTitle,
+    List<Track> fullQueue,
+    PlayerProvider player,
+  ) {
+    return SizedBox(
+      height: 224,
+      child: ListView.separated(
+        scrollDirection: Axis.horizontal,
+        itemCount: visibleTracks.length,
+        separatorBuilder: (_, _) => const SizedBox(width: 11),
+        itemBuilder: (_, i) {
+          final track = visibleTracks[i];
+          return TrackCard(
+            track: track,
+            index: i,
+            width: 156,
+            onOpenAlbum: widget.onOpenAlbum,
+            onOpenArtist: widget.onOpenArtist,
+            onTap: () => player.playTrack(
+              track,
+              queue: fullQueue,
+              index: i,
+              contextTitle: contextTitle,
+            ),
+          );
+        },
+      ),
+    );
+  }
+
   List<Widget> _buildSongShelf(
     String title,
     List<Track> visibleTracks,
@@ -415,18 +408,7 @@ class _HomeScreenState extends State<HomeScreen> {
     final queue = fullQueue ?? visibleTracks;
     return [
       _sectionHeader(title),
-      ...visibleTracks.asMap().entries.map((e) => TrackTile(
-            track: e.value,
-            index: e.key,
-            onOpenAlbum: widget.onOpenAlbum,
-            onOpenArtist: widget.onOpenArtist,
-            onTap: () => player.playTrack(
-              e.value,
-              queue: queue,
-              index: e.key,
-              contextTitle: title,
-            ),
-          )),
+      _buildTrackCarousel(visibleTracks, title, queue, player),
     ];
   }
 

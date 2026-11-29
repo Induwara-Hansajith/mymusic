@@ -31,7 +31,7 @@ class LyricsService {
         'q': '$cleanTitle $cleanArtist'.trim(),
       });
       final searchResp = await _http
-          .get(searchUri, headers: const {'User-Agent': 'MyMusic/1.1.9 (Android)'})
+          .get(searchUri, headers: const {'User-Agent': 'MyMusic/1.2.0 (Android)'})
           .timeout(const Duration(seconds: 6));
       if (searchResp.statusCode == 200) {
         final list = jsonDecode(searchResp.body);
@@ -59,7 +59,7 @@ class LyricsService {
           'duration': durationSec.toString(),
       });
       final resp = await _http
-          .get(uri, headers: const {'User-Agent': 'MyMusic/1.1.9 (Android)'})
+          .get(uri, headers: const {'User-Agent': 'MyMusic/1.2.0 (Android)'})
           .timeout(const Duration(seconds: 5));
       if (resp.statusCode == 200) {
         final json = jsonDecode(resp.body) as Map<String, dynamic>;

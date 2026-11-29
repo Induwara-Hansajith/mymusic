@@ -1,13 +1,12 @@
 import 'package:flutter/material.dart';
-import 'package:cached_network_image/cached_network_image.dart';
 import 'package:provider/provider.dart';
 import '../../models/track.dart';
 import '../../providers/library_provider.dart';
 import '../../providers/player_provider.dart';
 import '../../providers/theme_provider.dart';
 import '../../services/download_service.dart';
-import '../../services/thumb_cache_manager.dart';
 import '../theme.dart';
+import 'thumb_image.dart';
 
 /// Frosted glass container matching Desktop `.card` and `.settings-card`.
 class GlassContainer extends StatelessWidget {
@@ -83,23 +82,15 @@ class DesktopContextHeader extends StatelessWidget {
           if (thumb != null && thumb!.isNotEmpty) ...[
             ClipRRect(
               borderRadius: BorderRadius.circular(roundThumb ? 56 : 12),
-              child: CachedNetworkImage(
-                imageUrl: thumb!,
-                cacheManager: ThumbCacheManager(),
+              child: ThumbImage(
+                url: thumb!,
                 width: 108,
                 height: 108,
-                fit: BoxFit.cover,
-                placeholder: (_, __) => Container(width: 108, height: 108, color: AppTheme.bg3),
-                errorWidget: (_, __, ___) => Container(
-                  width: 108,
-                  height: 108,
-                  color: AppTheme.bg3,
-                  child: Icon(
+                round: roundThumb,
+                preferMaxRes: true,
+                cropLetterbox: !roundThumb,
+                fallbackIcon:
                     roundThumb ? Icons.person_rounded : Icons.album_rounded,
-                    color: AppTheme.muted,
-                    size: 38,
-                  ),
-                ),
               ),
             ),
             const SizedBox(width: 16),
@@ -223,19 +214,15 @@ class DesktopMediaCard extends StatelessWidget {
               child: ClipRRect(
                 borderRadius: BorderRadius.circular(round ? 90 : 9),
                 child: thumb.isNotEmpty
-                    ? CachedNetworkImage(
-                        imageUrl: thumb,
-                        cacheManager: ThumbCacheManager(),
-                        fit: BoxFit.cover,
-                        placeholder: (_, __) => Container(color: AppTheme.bg3),
-                        errorWidget: (_, __, ___) => Container(
-                          color: AppTheme.bg3,
-                          child: Icon(
-                            round ? Icons.person_rounded : Icons.music_note_rounded,
-                            color: AppTheme.muted,
-                            size: 32,
-                          ),
-                        ),
+                    ? ThumbImage(
+                        url: thumb,
+                        size: 140,
+                        round: round,
+                        preferMaxRes: true,
+                        cropLetterbox: !round,
+                        fallbackIcon: round
+                            ? Icons.person_rounded
+                            : Icons.music_note_rounded,
                       )
                     : Container(
                         color: AppTheme.bg3,
@@ -328,27 +315,13 @@ Future<void> showTrackContextSheet(
               children: [
                 ClipRRect(
                   borderRadius: BorderRadius.circular(8),
-                  child: track.thumb.isNotEmpty
-                      ? CachedNetworkImage(
-                          imageUrl: track.thumb,
-                          cacheManager: ThumbCacheManager(),
-                          width: 46,
-                          height: 46,
-                          fit: BoxFit.cover,
-                          placeholder: (_, __) => Container(width: 46, height: 46, color: AppTheme.bg3),
-                          errorWidget: (_, __, ___) => Container(
-                            width: 46,
-                            height: 46,
-                            color: AppTheme.bg3,
-                            child: const Icon(Icons.music_note, color: AppTheme.muted),
-                          ),
-                        )
-                      : Container(
-                          width: 46,
-                          height: 46,
-                          color: AppTheme.bg3,
-                          child: const Icon(Icons.music_note, color: AppTheme.muted),
-                        ),
+                  child: ThumbImage(
+                    url: track.thumb,
+                    width: 46,
+                    height: 46,
+                    preferMaxRes: true,
+                    cropLetterbox: true,
+                  ),
                 ),
                 const SizedBox(width: 12),
                 Expanded(

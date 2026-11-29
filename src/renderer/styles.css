@@ -230,6 +230,186 @@ input { font: inherit; color: inherit; }
 .card-title { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .card-sub { color: var(--muted); font-size: 12px; margin-top: 3px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
+/* ---------- music track cards ---------- */
+.track-grid {
+  display: grid;
+  gap: 14px;
+  grid-template-columns: repeat(auto-fill, minmax(172px, 1fr));
+  margin-bottom: 18px;
+}
+.tcard {
+  background:
+    linear-gradient(145deg, rgba(255, 255, 255, 0.08) 0%, rgba(255, 255, 255, 0.015) 60%),
+    var(--panel-card, rgba(14, 18, 28, 0.56));
+  border: 1px solid var(--glass-brd);
+  border-radius: 14px;
+  padding: 11px;
+  box-shadow: inset 0 1px 1px 0 rgba(255, 255, 255, 0.12), 0 8px 24px rgba(0, 0, 0, 0.25);
+  backdrop-filter: blur(20px);
+  -webkit-backdrop-filter: blur(20px);
+  transition: background .2s, transform .2s cubic-bezier(0.2, 0.8, 0.2, 1), box-shadow .2s, border-color .2s;
+  cursor: pointer;
+  user-select: none;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  position: relative;
+  overflow: hidden;
+  contain: layout style;
+}
+.tcard:hover {
+  background:
+    linear-gradient(145deg, rgba(255, 255, 255, 0.12) 0%, rgba(255, 255, 255, 0.03) 60%),
+    rgba(18, 23, 36, 0.68);
+  transform: translateY(-4px) scale(1.012);
+  border-color: var(--glass-brd-hover);
+  box-shadow:
+    inset 0 1px 1px 0 rgba(255, 255, 255, 0.22),
+    0 16px 34px rgba(0, 0, 0, 0.42),
+    0 0 22px var(--accent-soft);
+}
+.tcard.playing {
+  border-color: var(--accent);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.35), 0 0 18px var(--accent-soft);
+}
+.tcard.playing .rtitle { color: var(--playing); }
+.tcard-thumb {
+  width: 100%;
+  aspect-ratio: 1;
+  border-radius: 10px;
+  overflow: hidden;
+  background: var(--bg3);
+  margin-bottom: 10px;
+  position: relative;
+}
+.tcard-thumb img.rthumb,
+.card-thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+  transition: transform 0.28s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+.tcard:hover .tcard-thumb img.rthumb:not(.yt-box-crop) { transform: scale(1.04); }
+img.yt-box-crop { transform: scale(1.34); }
+.tcard:hover img.yt-box-crop { transform: scale(1.38); }
+.tcard-badge {
+  position: absolute;
+  top: 7px;
+  left: 7px;
+  min-width: 24px;
+  height: 24px;
+  padding: 0 7px;
+  border-radius: 999px;
+  background: rgba(8, 10, 16, 0.72);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  backdrop-filter: blur(8px);
+  color: #fff;
+  font-size: 11px;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-variant-numeric: tabular-nums;
+}
+.tcard.playing .tcard-badge { color: transparent; border-color: var(--accent); }
+.tcard.playing .tcard-badge::after {
+  content: "";
+  display: inline-block;
+  width: 12px;
+  height: 11px;
+  background:
+    linear-gradient(var(--playing), var(--playing)) 0 100%/2.5px 6px no-repeat,
+    linear-gradient(var(--playing), var(--playing)) 50% 100%/2.5px 11px no-repeat,
+    linear-gradient(var(--playing), var(--playing)) 100% 100%/2.5px 7px no-repeat;
+  animation: eq 1s ease-in-out infinite;
+}
+.tcard-actions-top {
+  position: absolute;
+  top: 7px;
+  right: 7px;
+  display: flex;
+  gap: 5px;
+  opacity: 0;
+  transition: opacity .18s ease;
+}
+.tcard:hover .tcard-actions-top,
+.tcard-actions-top.has-liked {
+  opacity: 1;
+}
+.tcard-actions-top .rheart,
+.tcard-actions-top .rmenu,
+.tcard-actions-top .iconbtn {
+  visibility: visible;
+  width: 28px;
+  height: 28px;
+  padding: 5px;
+  border-radius: 50%;
+  background: rgba(8, 10, 16, 0.74);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  backdrop-filter: blur(8px);
+  color: #fff;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.tcard-actions-top .rheart.liked { color: var(--accent); }
+.tcard-play {
+  position: absolute;
+  right: 8px;
+  bottom: 8px;
+  width: 38px;
+  height: 38px;
+  border-radius: 50%;
+  background: var(--accent);
+  color: #fff;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.45), 0 0 16px var(--accent-glow);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  opacity: 0;
+  transform: translateY(6px) scale(0.92);
+  transition: opacity .2s ease, transform .2s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+.tcard-play .ic { width: 17px; height: 17px; margin-left: 2px; }
+.tcard:hover .tcard-play,
+.tcard.playing .tcard-play {
+  opacity: 1;
+  transform: translateY(0) scale(1);
+}
+.tcard-dur {
+  position: absolute;
+  left: 7px;
+  bottom: 7px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: rgba(8, 10, 16, 0.72);
+  color: rgba(255, 255, 255, 0.9);
+  font-size: 10.5px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.tcard-body { min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.tcard-body .rtitle {
+  font-size: 13.5px;
+  font-weight: 600;
+  line-height: 1.25;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.tcard-body .rartist,
+.tcard-sub {
+  font-size: 12px;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.tcard-body .rartist a { color: var(--muted); }
+.tcard-body .rartist a:hover { color: var(--text); text-decoration: underline; }
+.tcard .dl-tag { margin-left: 5px; font-size: 9.5px; }
+
 /* big context header (album/artist/playlist) */
 .ctx-head { display: flex; gap: 22px; align-items: flex-end; padding: 26px 0 18px; }
 .ctx-head img.ctximg {

@@ -1,7 +1,6 @@
 import 'dart:async';
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
-import 'package:cached_network_image/cached_network_image.dart';
 import 'package:provider/provider.dart';
 import 'package:just_audio/just_audio.dart';
 import '../../models/track.dart';
@@ -11,11 +10,11 @@ import '../../providers/theme_provider.dart';
 import '../../services/download_service.dart';
 import '../../services/lyrics_service.dart';
 import '../../services/storage_service.dart';
-import '../../services/thumb_cache_manager.dart';
 import '../theme.dart';
 import '../screens/equalizer_screen.dart';
 import '../screens/settings_screen.dart';
 import 'desktop_widgets.dart';
+import 'thumb_image.dart';
 
 /// Complete Desktop `#nowPlayingOverlay` Stage with 3 tabs (`Now Playing`, `Lyrics`, `Up Next`),
 /// 4 ambient visualizers (`bokeh`, `stardust`, `bubbles`, `waves`), 11 lyrics animation styles,
@@ -413,21 +412,13 @@ class _NowPlayingSheetState extends State<NowPlayingSheet>
                 ),
                 child: ClipRRect(
                   borderRadius: BorderRadius.circular(20),
-                  child: track.thumb.isNotEmpty
-                      ? CachedNetworkImage(
-                          imageUrl: track.thumb,
-                          cacheManager: ThumbCacheManager(),
-                          fit: BoxFit.cover,
-                          placeholder: (_, __) => Container(color: AppTheme.panel),
-                          errorWidget: (_, __, ___) => Container(
-                            color: AppTheme.panel,
-                            child: const Icon(Icons.music_note, color: AppTheme.muted, size: 64),
-                          ),
-                        )
-                      : Container(
-                          color: AppTheme.panel,
-                          child: const Icon(Icons.music_note, color: AppTheme.muted, size: 64),
-                        ),
+                  child: ThumbImage(
+                    url: track.thumb,
+                    size: 320,
+                    preferMaxRes: true,
+                    cropLetterbox: true,
+                    fallbackIcon: Icons.music_note_rounded,
+                  ),
                 ),
               ),
               if (player.isMixing)
@@ -1242,20 +1233,13 @@ class _NowPlayingSheetState extends State<NowPlayingSheet>
                         contentPadding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
                         leading: ClipRRect(
                           borderRadius: BorderRadius.circular(6),
-                          child: t.thumb.isNotEmpty
-                              ? CachedNetworkImage(
-                                  imageUrl: t.thumb,
-                                  cacheManager: ThumbCacheManager(),
-                                  width: 40,
-                                  height: 40,
-                                  fit: BoxFit.cover,
-                                  placeholder: (_, __) => Container(width: 40, height: 40, color: AppTheme.bg3),
-                                  errorWidget: (_, __, ___) => Container(
-                                    width: 40, height: 40, color: AppTheme.bg3,
-                                    child: const Icon(Icons.music_note, color: AppTheme.muted, size: 18),
-                                  ),
-                                )
-                              : Container(width: 40, height: 40, color: AppTheme.bg3),
+                          child: ThumbImage(
+                            url: t.thumb,
+                            width: 40,
+                            height: 40,
+                            preferMaxRes: true,
+                            cropLetterbox: true,
+                          ),
                         ),
                         title: Text(
                           t.title,

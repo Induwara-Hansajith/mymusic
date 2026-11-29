@@ -5,6 +5,9 @@
 const { spawn } = require('child_process');
 const path = require('path');
 const fs = require('fs');
+const http = require('http');
+const https = require('https');
+const saavn = require('./saavn');
 
 function getYtDlpPath() {
   const exeName = process.platform === 'win32' ? 'yt-dlp.exe' : 'yt-dlp';
@@ -87,20 +90,24 @@ function upgradeThumbUrl(url, highRes = true) {
   // 1. Google User Content & GGPHT (YouTube Music album art, artist portraits, playlists)
   if (/googleusercontent\.com|ggpht\.com/i.test(url)) {
     if (/=w\d+-h\d+/i.test(url)) {
-      return url.replace(/=w\d+-h\d+[^?]*/i, highRes ? '=w1024-h1024-l90-rj' : '=w544-h544-l90-rj');
+      return url.replace(/=w\d+-h\d+[^?]*/i, highRes ? '=w1024-h1024-l90-rj' : '=w720-h720-l90-rj');
     }
     if (/=s\d+/i.test(url)) {
-      return url.replace(/=s\d+[^?]*/i, highRes ? '=s1024-l90-rj' : '=s544-l90-rj');
+      return url.replace(/=s\d+[^?]*/i, highRes ? '=s1024-l90-rj' : '=s720-l90-rj');
     }
     return url;
   }
-  // 2. YouTube video thumbnails (i.ytimg.com / img.youtube.com)
+  // 2. JioSaavn CDN artwork (upgrade 50x50 / 150x150 to 500x500)
+  if (/saavncdn\.com/i.test(url)) {
+    return url.replace(/(?:50x50|150x150|250x250)/g, '500x500').replace(/^http:\/\//i, 'https://');
+  }
+  // 3. YouTube video thumbnails (upgrade low-res defaults to crisp HD maxresdefault / sddefault)
   if (/ytimg\.com|youtube\.com\/vi/i.test(url)) {
     const clean = url.split('?')[0];
-    if (clean.includes('/default.jpg') || clean.includes('/mqdefault.jpg')) {
-      return clean.replace(/\/(?:default|mqdefault)\.jpg$/i, '/hqdefault.jpg');
-    }
-    return clean;
+    return clean.replace(
+      /\/(?:default|mqdefault|hqdefault|sddefault)\.jpg$/i,
+      highRes ? '/maxresdefault.jpg' : '/sddefault.jpg'
+    );
   }
   return url;
 }
@@ -159,7 +166,7 @@ function trackFromRow(row) {
   const title = row.title || T(row.flex_columns && row.flex_columns[0] && row.flex_columns[0].title) || 'Unknown title';
   const id = row.id || p0.videoId || null;
 
-  const thumb = lastThumb(row.thumbnail) || (id && /^[A-Za-z0-9_-]{11}$/.test(id) ? `https://i.ytimg.com/vi/${id}/hqdefault.jpg` : '');
+  const thumb = lastThumb(row.thumbnail) || (id && /^[A-Za-z0-9_-]{11}$/.test(id) ? `https://i.ytimg.com/vi/${id}/maxresdefault.jpg` : '');
   return {
     id,
     title,
@@ -581,19 +588,66 @@ async function artist(id) {
   return result;
 }
 
-// ---------- stream resolution (yt-dlp) ----------
+// ---------- stream resolution (yt-dlp IPv4 + JioSaavn fallback) ----------
 
-function ytdlpUrl(videoId) {
+const ANDROID_YT_UA = 'com.google.android.youtube/20.10.38 (Linux; U; Android 11) gzip';
+
+function isIpv4BoundUrl(rawUrl) {
+  return /[?&]ip=\d+\.\d+\.\d+\.\d+/i.test(String(rawUrl || ''));
+}
+
+function probeAudioUrl(rawUrl, timeoutMs = 4000) {
+  return new Promise((resolve) => {
+    let settled = false;
+    const done = (ok) => {
+      if (!settled) {
+        settled = true;
+        resolve(ok);
+      }
+    };
+    try {
+      const parsed = new URL(rawUrl);
+      const mod = parsed.protocol === 'https:' ? https : http;
+      const isYt = parsed.hostname.includes('googlevideo.com');
+      const headers = { 'Range': 'bytes=0-1023' };
+      if (isYt) headers['User-Agent'] = ANDROID_YT_UA;
+      const req = mod.request({
+        hostname: parsed.hostname,
+        port: parsed.port || (parsed.protocol === 'https:' ? 443 : 80),
+        path: parsed.pathname + parsed.search,
+        method: 'GET',
+        family: isIpv4BoundUrl(rawUrl) ? 4 : 0,
+        headers,
+        timeout: timeoutMs,
+      }, (res) => {
+        if (res.statusCode === 200 || res.statusCode === 206) {
+          req.destroy();
+          done(true);
+        } else {
+          res.resume();
+          done(false);
+        }
+      });
+      req.on('error', () => done(false));
+      req.on('timeout', () => { req.destroy(); done(false); });
+      req.end();
+    } catch {
+      done(false);
+    }
+  });
+}
+
+function spawnYtDlpOnce(videoId, extraArgs, fmt) {
   return new Promise((resolve, reject) => {
     const binPath = getYtDlpPath();
     const p = spawn(binPath, [
+      ...extraArgs,
       '-g', '--no-warnings', '--no-playlist',
-      '--extractor-args', 'youtube:player_client=android',
-      '-f', 'bestaudio[protocol^=http][ext=m4a]/bestaudio[protocol^=http]/bestaudio/best',
+      '-f', fmt,
       `https://www.youtube.com/watch?v=${videoId}`
     ], { windowsHide: true });
     let out = '', err = '';
-    const to = setTimeout(() => { try { p.kill(); } catch {} reject(new Error('yt-dlp timed out')); }, 45000);
+    const to = setTimeout(() => { try { p.kill(); } catch {} reject(new Error('yt-dlp timed out')); }, 16000);
     p.stdout.on('data', d => { out += d; });
     p.stderr.on('data', d => { err += d; });
     p.on('error', e => { clearTimeout(to); reject(e); });
@@ -606,16 +660,67 @@ function ytdlpUrl(videoId) {
   });
 }
 
-async function stream(id) {
+async function ytdlpUrl(videoId) {
+  // Prefer IPv4 (-4) first so dual-stack Windows does not hit YouTube IPv6 bot checks,
+  // then verify actual HTTP 200/206 reachability before returning URLs to Electron.
+  const strategies = [
+    [['-4', '--extractor-args', 'youtube:player_client=android_sdkless'], '18/bestaudio[protocol^=http][ext=m4a]/bestaudio[protocol^=http]/bestaudio/best'],
+    [['-4', '--extractor-args', 'youtube:player_client=android'], 'bestaudio[protocol^=http][ext=m4a]/18/bestaudio[protocol^=http]/bestaudio/best'],
+    [['--extractor-args', 'youtube:player_client=android_sdkless'], '18/bestaudio[protocol^=http][ext=m4a]/bestaudio[protocol^=http]/bestaudio/best'],
+  ];
+  let lastErr = new Error('yt-dlp failed');
+  for (const [args, fmt] of strategies) {
+    try {
+      const lines = await spawnYtDlpOnce(videoId, args, fmt);
+      const verified = [];
+      for (const u of lines.slice(0, 3)) {
+        if (await probeAudioUrl(u)) verified.push(u);
+      }
+      if (verified.length) return verified;
+      lastErr = new Error('Resolved URL returned 403/unplayable');
+    } catch (e) {
+      lastErr = e;
+    }
+  }
+  throw lastErr;
+}
+
+async function stream(id, meta = {}) {
   if (!id || !VIDEO_ID.test(id)) throw new Error('invalid track id');
 
   const cached = streamCache.get(id);
-  if (cached && cached.expires > Date.now()) return { urls: cached.urls };
+  if (cached && cached.expires > Date.now() && cached.urls && cached.urls.length) {
+    const stillOk = await probeAudioUrl(cached.urls[0], 2500);
+    if (stillOk) return { urls: cached.urls };
+    streamCache.delete(id);
+  }
 
-  const urls = await retryWithBackoff(() => ytdlpUrl(id), 2, 800);
-  streamCache.set(id, { urls, expires: Date.now() + 4.5 * 3600 * 1000 });
+  const saavnPromise = (meta && meta.title)
+    ? saavn.resolveStream(meta.title, meta.artist || '').catch(() => [])
+    : Promise.resolve([]);
+
+  let ytUrls = [];
+  let ytErr = null;
+  try {
+    ytUrls = await ytdlpUrl(id);
+  } catch (e) {
+    ytErr = e;
+  }
+
+  const saavnCandidates = await saavnPromise;
+  const verifiedSaavn = [];
+  for (const u of saavnCandidates) {
+    if (await probeAudioUrl(u, 3000)) verifiedSaavn.push(u);
+  }
+
+  const merged = [...ytUrls, ...verifiedSaavn];
+  if (!merged.length) {
+    throw ytErr || new Error('No playable stream resolved');
+  }
+
+  streamCache.set(id, { urls: merged, expires: Date.now() + 4.5 * 3600 * 1000 });
   pruneCache(streamCache, 40);
-  return { urls };
+  return { urls: merged };
 }
 
 // ---------- lyrics ----------

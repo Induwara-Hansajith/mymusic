@@ -93,12 +93,20 @@ class SaavnService {
         .toSet();
   }
 
+  static final RegExp _unwantedModRe = RegExp(
+    r'\b(?:nightcore|slowed|reverb|sped up|instrumental|karaoke|8d audio|8d|lofi flip|cover)\b',
+    caseSensitive: false,
+  );
+
   bool _isAccurateMatch(
     Map<String, dynamic> item,
     String targetTitle,
     String targetArtist,
   ) {
-    final candTitle = item['title']?.toString() ?? '';
+    final candTitle = _unescapeHtml(item['title']?.toString() ?? '');
+    if (!_unwantedModRe.hasMatch(targetTitle) && _unwantedModRe.hasMatch(candTitle)) {
+      return false;
+    }
     final wantTitleTokens = _tokens(_cleanQuery(targetTitle));
     final gotTitleTokens = _tokens(_cleanQuery(candTitle));
     if (wantTitleTokens.isEmpty || gotTitleTokens.isEmpty) return false;

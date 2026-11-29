@@ -7,7 +7,7 @@ import '../../providers/theme_provider.dart';
 import '../../services/download_service.dart';
 import '../theme.dart';
 import '../widgets/desktop_widgets.dart';
-import '../widgets/track_tile.dart';
+import '../widgets/track_card.dart';
 
 class PlaylistScreen extends StatelessWidget {
   final Playlist playlist;
@@ -194,20 +194,20 @@ class PlaylistScreen extends StatelessWidget {
             ),
           )
         else
-          ...currentPl.tracks.asMap().entries.map((e) => TrackTile(
-                track: e.value,
-                index: e.key,
-                playlistId: currentPl.id,
-                onOpenAlbum: onOpenAlbum,
-                onOpenArtist: onOpenArtist,
-                onRemove: () => library.removeTrackFromPlaylist(currentPl.id, e.value.id),
-                onTap: () => player.playTrack(
-                  e.value,
-                  queue: currentPl.tracks,
-                  index: e.key,
-                  contextTitle: currentPl.name,
-                ),
-              )),
+          TrackCardGrid(
+            tracks: currentPl.tracks,
+            playlistId: currentPl.id,
+            onOpenAlbum: onOpenAlbum,
+            onOpenArtist: onOpenArtist,
+            onRemoveTrack: (_, track) =>
+                library.removeTrackFromPlaylist(currentPl.id, track.id),
+            onTapTrack: (i, track) => player.playTrack(
+              track,
+              queue: currentPl.tracks,
+              index: i,
+              contextTitle: currentPl.name,
+            ),
+          ),
       ],
     );
 

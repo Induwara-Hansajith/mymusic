@@ -5,7 +5,7 @@ import '../../providers/player_provider.dart';
 import '../../providers/theme_provider.dart';
 import '../theme.dart';
 import '../widgets/desktop_widgets.dart';
-import '../widgets/track_tile.dart';
+import '../widgets/track_card.dart';
 
 class SearchScreen extends StatelessWidget {
   final void Function(String albumId) onOpenAlbum;
@@ -136,21 +136,18 @@ class SearchScreen extends StatelessWidget {
               padding: EdgeInsets.symmetric(vertical: 28),
               child: Text('Nothing found.', style: TextStyle(color: AppTheme.muted)),
             )
-          else
-            ...(filter == 'videos' ? res.videos : res.songs).asMap().entries.map((e) {
-              final list = filter == 'videos' ? res.videos : res.songs;
-              return TrackTile(
-                track: e.value,
-                index: e.key,
-                onOpenAlbum: onOpenAlbum,
-                onOpenArtist: onOpenArtist,
-                onTap: () => player.playFromSearch(
-                  e.value,
-                  searchPool: list,
-                  contextTitle: 'Search: $q',
-                ),
-              );
-            }),
+          else ...[
+            TrackCardGrid(
+              tracks: filter == 'videos' ? res.videos : res.songs,
+              onOpenAlbum: onOpenAlbum,
+              onOpenArtist: onOpenArtist,
+              onTapTrack: (_, track) => player.playFromSearch(
+                track,
+                searchPool: filter == 'videos' ? res.videos : res.songs,
+                contextTitle: 'Search: $q',
+              ),
+            ),
+          ],
         ] else if (filter == 'albums') ...[
           if (res.albums.isEmpty)
             const Padding(

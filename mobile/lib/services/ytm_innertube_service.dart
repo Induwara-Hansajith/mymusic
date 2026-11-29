@@ -61,24 +61,28 @@ class YtmInnertubeService {
   static String upgradeThumbUrl(String url, {bool highRes = true}) {
     if (url.isEmpty) return '';
     if (url.contains('googleusercontent.com') || url.contains('ggpht.com')) {
-      // Use w544 (not w1024) – Android CDN rate-limits very large crops with 403s.
       if (RegExp(r'=w\d+-h\d+', caseSensitive: false).hasMatch(url)) {
         return url.replaceAll(
           RegExp(r'=w\d+-h\d+[^?]*', caseSensitive: false),
-          highRes ? '=w544-h544-l90-rj' : '=w226-h226-l90-rj',
+          highRes ? '=w720-h720-l90-rj' : '=w360-h360-l90-rj',
         );
       }
       if (RegExp(r'=s\d+', caseSensitive: false).hasMatch(url)) {
         return url.replaceAll(
           RegExp(r'=s\d+[^?]*', caseSensitive: false),
-          highRes ? '=s544-l90-rj' : '=s226-l90-rj',
+          highRes ? '=s720-l90-rj' : '=s360-l90-rj',
         );
       }
       return url;
     }
+    if (url.contains('saavncdn.com')) {
+      return url
+          .replaceAll(RegExp(r'(?:50x50|150x150|250x250)'), '500x500')
+          .replaceFirst('http://', 'https://');
+    }
     if (url.contains('ytimg.com') || url.contains('youtube.com/vi')) {
       final clean = url.split('?').first;
-      // Use hqdefault because max-resolution thumbnails are not available for every video.
+      // Use hqdefault as baseline normalized URL for notifications & fallbacks.
       return clean.replaceAll(
         RegExp(
           r'/(?:default|mqdefault|sddefault|maxresdefault)\.jpg$',
@@ -89,6 +93,47 @@ class YtmInnertubeService {
     }
     return url;
   }
+
+  /// Returns ordered UI thumbnail candidates from highest quality down to safe fallbacks
+  /// so image widgets display 1280p/720p/1024p artwork cleanly and step down on 404/403.
+  static List<String> hdThumbCandidates(String url, {bool preferMaxRes = true}) {
+    if (url.isEmpty) return const [];
+    if (url.contains('ytimg.com') || url.contains('youtube.com/vi')) {
+      final clean = url.split('?').first;
+      final match = RegExp(r'/vi/([A-Za-z0-9_-]{11})/').firstMatch(clean);
+      if (match != null) {
+        final vid = match.group(1)!;
+        return [
+          if (preferMaxRes) 'https://i.ytimg.com/vi/$vid/maxresdefault.jpg',
+          'https://i.ytimg.com/vi/$vid/sddefault.jpg',
+          'https://i.ytimg.com/vi/$vid/hqdefault.jpg',
+        ];
+      }
+    }
+    if (url.contains('googleusercontent.com') || url.contains('ggpht.com')) {
+      final out = <String>[];
+      final primary = upgradeThumbUrl(url, highRes: true);
+      if (preferMaxRes && RegExp(r'=w\d+-h\d+', caseSensitive: false).hasMatch(url)) {
+        out.add(url.replaceAll(
+          RegExp(r'=w\d+-h\d+[^?]*', caseSensitive: false),
+          '=w1024-h1024-l90-rj',
+        ));
+      }
+      if (!out.contains(primary)) out.add(primary);
+      final safe544 = url
+          .replaceAll(RegExp(r'=w\d+-h\d+[^?]*', caseSensitive: false), '=w544-h544-l90-rj')
+          .replaceAll(RegExp(r'=s\d+[^?]*', caseSensitive: false), '=s544-l90-rj');
+      if (!out.contains(safe544)) out.add(safe544);
+      return out;
+    }
+    return [upgradeThumbUrl(url, highRes: preferMaxRes)];
+  }
+
+  static bool isLetterboxYtThumb(String url) =>
+      url.contains('ytimg.com') &&
+      (url.endsWith('/sddefault.jpg') ||
+          url.endsWith('/hqdefault.jpg') ||
+          url.endsWith('/default.jpg'));
 
   static String _runsText(dynamic obj) {
     if (obj == null) return '';

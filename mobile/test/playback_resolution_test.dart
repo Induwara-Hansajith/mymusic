@@ -1,8 +1,10 @@
+import 'dart:io';
 import 'dart:math' as math;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:just_audio/just_audio.dart';
 import 'package:audio_service/audio_service.dart';
 import 'package:mymusic_mobile/models/track.dart';
+import 'package:mymusic_mobile/services/local_audio_proxy.dart';
 import 'package:mymusic_mobile/services/media_handler.dart';
 import 'package:mymusic_mobile/services/audio_player_service.dart';
 import 'package:mymusic_mobile/services/youtube_service.dart';
@@ -233,6 +235,49 @@ void main() {
     expect(idsA, isNot(contains('liked2')));
     expect(idsA.toSet(), {'f1', 'f2', 'f3', 'f4', 'f5', 'f6'});
     expect(outA.map((t) => t.id).toList(), isNot(equals(outB.map((t) => t.id).toList())));
+  });
+
+  test('LocalAudioProxy serves direct and bounded byte-range slices over loopback', () async {
+    final upstream = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    final sampleBytes = List<int>.generate(20, (i) => i + 65); // 'A'..'T'
+    upstream.listen((req) async {
+      final range = req.headers.value(HttpHeaders.rangeHeader);
+      if (range != null) {
+        final m = RegExp(r'bytes=(\d+)-(\d+)').firstMatch(range);
+        if (m != null) {
+          final start = int.parse(m.group(1)!);
+          final end = int.parse(m.group(2)!).clamp(start, sampleBytes.length - 1);
+          req.response.statusCode = HttpStatus.partialContent;
+          req.response.headers.set(HttpHeaders.contentRangeHeader, 'bytes $start-$end/${sampleBytes.length}');
+          req.response.headers.set(HttpHeaders.contentLengthHeader, '${end - start + 1}');
+          req.response.add(sampleBytes.sublist(start, end + 1));
+          await req.response.close();
+          return;
+        }
+      }
+      req.response.statusCode = HttpStatus.ok;
+      req.response.headers.set(HttpHeaders.contentLengthHeader, '${sampleBytes.length}');
+      req.response.add(sampleBytes);
+      await req.response.close();
+    });
+
+    final proxy = LocalAudioProxy();
+    final boundedUrl = await proxy.registerBounded(
+      url: 'http://127.0.0.1:${upstream.port}/audio.m4a',
+      totalBytes: sampleBytes.length,
+      contentType: 'audio/mp4',
+    );
+    final client = HttpClient();
+    final req = await client.getUrl(Uri.parse(boundedUrl));
+    req.headers.set(HttpHeaders.rangeHeader, 'bytes=2-5');
+    final resp = await req.close();
+    expect(resp.statusCode, HttpStatus.partialContent);
+    expect(resp.headers.value(HttpHeaders.contentRangeHeader), 'bytes 2-5/20');
+    final body = await resp.expand((c) => c).toList();
+    expect(body, [67, 68, 69, 70]);
+
+    client.close(force: true);
+    await upstream.close(force: true);
   });
 
 }

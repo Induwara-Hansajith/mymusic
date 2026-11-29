@@ -112,8 +112,8 @@
     padding: 10px 14px 24px;
   }
 
-  .grid {
-    grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)) !important;
+  .grid, .track-grid {
+    grid-template-columns: repeat(auto-fill, minmax(136px, 1fr)) !important;
     gap: 12px !important;
   }
 

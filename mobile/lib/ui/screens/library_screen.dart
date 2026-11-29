@@ -6,7 +6,6 @@ import '../../services/download_service.dart';
 import '../theme.dart';
 import '../widgets/desktop_widgets.dart';
 import '../widgets/import_playlist_modal.dart';
-import '../widgets/thumb_image.dart';
 import 'collection_screens.dart';
 
 class LibraryScreen extends StatefulWidget {
@@ -299,52 +298,28 @@ class _LibraryScreenState extends State<LibraryScreen> {
             ),
           )
         else
-          ...playlists.map((pl) {
-            final thumb = pl.tracks.isNotEmpty ? pl.tracks.first.thumb : '';
-            final n = pl.tracks.length;
-            return Padding(
-              padding: const EdgeInsets.only(bottom: 8),
-              child: InkWell(
-                borderRadius: BorderRadius.circular(14),
+          GridView.builder(
+            shrinkWrap: true,
+            physics: const NeverScrollableScrollPhysics(),
+            gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+              crossAxisCount: 2,
+              mainAxisSpacing: 12,
+              crossAxisSpacing: 12,
+              childAspectRatio: 0.78,
+            ),
+            itemCount: playlists.length,
+            itemBuilder: (_, i) {
+              final pl = playlists[i];
+              final thumb = pl.tracks.isNotEmpty ? pl.tracks.first.thumb : '';
+              final n = pl.tracks.length;
+              return DesktopMediaCard(
+                title: pl.name,
+                subtitle: '$n song${n == 1 ? '' : 's'} · Playlist',
+                thumb: thumb,
                 onTap: () => widget.onOpenPlaylist(pl.id),
-                child: GlassContainer(
-                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-                  child: Row(
-                    children: [
-                      ClipRRect(
-                        borderRadius: BorderRadius.circular(9),
-                        child: ThumbImage(url: thumb, size: 48, borderRadius: 9),
-                      ),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              pl.name,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(
-                                color: AppTheme.text,
-                                fontSize: 14.5,
-                                fontWeight: FontWeight.w700,
-                              ),
-                            ),
-                            const SizedBox(height: 2),
-                            Text(
-                              '$n song${n == 1 ? '' : 's'} · Playlist',
-                              style: const TextStyle(color: AppTheme.muted, fontSize: 12),
-                            ),
-                          ],
-                        ),
-                      ),
-                      const Icon(Icons.chevron_right_rounded, color: AppTheme.muted, size: 22),
-                    ],
-                  ),
-                ),
-              ),
-            );
-          }),
+              );
+            },
+          ),
       ],
     );
   }

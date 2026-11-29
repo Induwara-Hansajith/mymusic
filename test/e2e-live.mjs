@@ -174,15 +174,15 @@ async function run() {
         const enterEv = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true });
         input.dispatchEvent(enterEv);
 
-        // Wait for search result rows (.trow)
+        // Wait for search result cards (.tcard / .trow)
         for (let i = 0; i < 25; i++) {
           await new Promise(r => setTimeout(r, 500));
-          const rows = document.querySelectorAll('.trow');
+          const rows = document.querySelectorAll('.tcard, .trow');
           if (rows.length > 0) {
             const firstRow = rows[0];
             return {
               count: rows.length,
-              firstTitle: firstRow.querySelector('.trow-title')?.innerText || firstRow.innerText.slice(0, 50)
+              firstTitle: firstRow.querySelector('.rtitle')?.innerText || firstRow.innerText.slice(0, 50)
             };
           }
         }
@@ -196,7 +196,7 @@ async function run() {
     console.log('\n--- 4. Playback and Accent Hue Extraction ---');
     const playbackResult = await client.eval(`
       (async () => {
-        const firstPlayBtn = document.querySelector('.trow [data-action="row-play"]') || document.querySelector('.trow');
+        const firstPlayBtn = document.querySelector('.tcard [data-action="row-play"], .trow [data-action="row-play"], .tcard, .trow');
         if (firstPlayBtn) firstPlayBtn.click();
         
         // Wait for audio src and playerbar track info
@@ -290,10 +290,10 @@ async function run() {
     if (!lyricsResult.lyricsPanelOpen) throw new Error('Lyrics panel did not open');
     console.log('PASS: Lyrics panel and controls verified');
 
-    console.log('\n--- 7. Entire Row Click-to-Play Verification ---');
+    console.log('\n--- 7. Entire Card/Row Click-to-Play Verification ---');
     const rowClickResult = await client.eval(`
       (async () => {
-        const rows = document.querySelectorAll('.trow');
+        const rows = document.querySelectorAll('.tcard, .trow');
         if (!rows.length) return { found: false };
         const secondRow = rows[1] || rows[0];
         const titleEl = secondRow.querySelector('.rtitle');

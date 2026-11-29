@@ -31,9 +31,13 @@ class _BrowserHeaderFileService extends HttpFileService {
     String url, {
     Map<String, String>? headers,
   }) {
+    final isYtHost = url.contains('youtube.com') ||
+        url.contains('ytimg.com') ||
+        url.contains('googleusercontent.com') ||
+        url.contains('ggpht.com');
     final merged = {
       'User-Agent': _ua,
-      'Referer': 'https://music.youtube.com/',
+      if (isYtHost) 'Referer': 'https://music.youtube.com/',
       ...?headers,
     };
     return super.get(url, headers: merged);

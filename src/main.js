@@ -1,6 +1,9 @@
 const { app, BrowserWindow, ipcMain, Menu, Tray, nativeImage, session, Notification, shell } = require('electron');
 const path = require('path');
 const fs = require('fs');
+const http = require('http');
+const https = require('https');
+const crypto = require('crypto');
 const { pathToFileURL } = require('url');
 const { autoUpdater } = require('electron-updater');
 
@@ -654,7 +657,137 @@ ipcMain.handle('ytm:album', wrap((p) => ytm.album(p.id)));
 ipcMain.handle('ytm:artist', wrap((p) => ytm.artist(p.id)));
 ipcMain.handle('ytm:artist-thumb', wrap((p) => ytm.artistThumb(p && p.name, p && p.artistId)));
 ipcMain.handle('ytm:playlist', wrap((p) => ytm.playlist(p.id)));
-ipcMain.handle('ytm:stream', wrap((p) => ytm.stream(p.id)));
+// Localhost IPv4-pinned audio proxy for Chromium <audio> elements.
+// Ensures googlevideo URLs bound to IPv4 are fetched over IPv4 (no IPv6 403/302),
+// attaches matching User-Agent, preserves Range seeking, and guarantees CORS headers.
+const ANDROID_YT_UA = 'com.google.android.youtube/20.10.38 (Linux; U; Android 11) gzip';
+const proxyEntries = new Map();
+let audioProxyServer = null;
+let audioProxyPort = 0;
+
+function registerProxyUrls(urls) {
+  if (!audioProxyPort || !Array.isArray(urls)) return urls;
+  return urls.map((targetUrl) => {
+    const token = crypto.randomBytes(12).toString('hex');
+    proxyEntries.set(token, targetUrl);
+    while (proxyEntries.size > 240) {
+      const oldest = proxyEntries.keys().next().value;
+      proxyEntries.delete(oldest);
+    }
+    return `http://127.0.0.1:${audioProxyPort}/stream/${token}`;
+  });
+}
+
+function forwardProxyRequest(req, res, targetUrl, redirectsLeft = 4) {
+  let parsed;
+  try {
+    parsed = new URL(targetUrl);
+  } catch {
+    res.writeHead(400);
+    res.end();
+    return;
+  }
+  const mod = parsed.protocol === 'https:' ? https : http;
+  const isYt = parsed.hostname.includes('googlevideo.com');
+  const isIpv4Bound = /[?&]ip=\d+\.\d+\.\d+\.\d+/i.test(targetUrl);
+  const headers = {};
+  if (req.headers.range) headers['Range'] = req.headers.range;
+  headers['User-Agent'] = isYt
+    ? ANDROID_YT_UA
+    : 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36';
+
+  const upstreamReq = mod.request({
+    hostname: parsed.hostname,
+    port: parsed.port || (parsed.protocol === 'https:' ? 443 : 80),
+    path: parsed.pathname + parsed.search,
+    method: req.method === 'HEAD' ? 'HEAD' : 'GET',
+    family: isIpv4Bound ? 4 : 0,
+    headers,
+    timeout: 15000,
+  }, (upRes) => {
+    const code = upRes.statusCode || 502;
+    if ([301, 302, 303, 307, 308].includes(code) && upRes.headers.location && redirectsLeft > 0) {
+      upRes.resume();
+      const nextUrl = new URL(upRes.headers.location, targetUrl).toString();
+      forwardProxyRequest(req, res, nextUrl, redirectsLeft - 1);
+      return;
+    }
+    const outHeaders = {
+      'Access-Control-Allow-Origin': '*',
+      'Access-Control-Allow-Headers': '*',
+      'Accept-Ranges': upRes.headers['accept-ranges'] || 'bytes',
+      'Content-Type': upRes.headers['content-type'] || 'audio/mp4',
+      'Cache-Control': 'no-store',
+    };
+    if (upRes.headers['content-length']) outHeaders['Content-Length'] = upRes.headers['content-length'];
+    if (upRes.headers['content-range']) outHeaders['Content-Range'] = upRes.headers['content-range'];
+    res.writeHead(code, outHeaders);
+    if (req.method === 'HEAD') {
+      upRes.resume();
+      res.end();
+      return;
+    }
+    upRes.pipe(res);
+  });
+
+  req.on('close', () => {
+    try { upstreamReq.destroy(); } catch {}
+  });
+  upstreamReq.on('timeout', () => {
+    try { upstreamReq.destroy(); } catch {}
+    if (!res.headersSent) {
+      res.writeHead(504);
+      res.end();
+    }
+  });
+  upstreamReq.on('error', () => {
+    if (!res.headersSent) {
+      res.writeHead(502);
+      res.end();
+    }
+  });
+  upstreamReq.end();
+}
+
+function ensureAudioProxy() {
+  if (audioProxyServer && audioProxyPort > 0) return Promise.resolve(audioProxyPort);
+  return new Promise((resolve) => {
+    const server = http.createServer((req, res) => {
+      if (req.method === 'OPTIONS') {
+        res.writeHead(204, {
+          'Access-Control-Allow-Origin': '*',
+          'Access-Control-Allow-Headers': '*',
+          'Access-Control-Allow-Methods': 'GET, HEAD, OPTIONS',
+        });
+        res.end();
+        return;
+      }
+      const match = String(req.url || '').match(/^\/stream\/([a-f0-9]+)$/i);
+      const targetUrl = match ? proxyEntries.get(match[1]) : null;
+      if (!targetUrl) {
+        res.writeHead(404);
+        res.end();
+        return;
+      }
+      forwardProxyRequest(req, res, targetUrl);
+    });
+    server.listen(0, '127.0.0.1', () => {
+      const addr = server.address();
+      audioProxyServer = server;
+      audioProxyPort = (addr && typeof addr === 'object') ? addr.port : 0;
+      log('Audio stream proxy listening on 127.0.0.1:' + audioProxyPort);
+      resolve(audioProxyPort);
+    });
+    server.on('error', () => resolve(0));
+  });
+}
+
+ipcMain.handle('ytm:stream', wrap(async (p) => {
+  const res = await ytm.stream(p && p.id, p || {});
+  if (!res || !Array.isArray(res.urls)) return res;
+  await ensureAudioProxy();
+  return { urls: registerProxyUrls(res.urls) };
+}));
 ipcMain.handle('ytm:lyrics', wrap((p) => ytm.lyrics(p.track)));
 ipcMain.handle('ytm:translate', wrap((p) => ytm.translate(p.text, p.targetLang)));
 ipcMain.handle('ytm:radio', wrap((p) => ytm.radio(p.id)));
@@ -834,6 +967,7 @@ app.whenReady().then(() => {
     log('Failed to configure CORS interceptor:', e.message);
   }
 
+  ensureAudioProxy().catch(() => {});
   createWindow();
   createTray();
   authSync.init(store);
@@ -847,6 +981,10 @@ app.whenReady().then(() => {
 app.on('before-quit', () => {
   appIsQuitting = true;
   if (updateInterval) clearInterval(updateInterval);
+  if (audioProxyServer) {
+    try { audioProxyServer.close(); } catch {}
+    audioProxyServer = null;
+  }
 });
 
 app.on('window-all-closed', () => {

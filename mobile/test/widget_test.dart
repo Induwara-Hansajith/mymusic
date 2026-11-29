@@ -12,6 +12,7 @@ import 'package:flutter/widgets.dart';
 import 'package:mymusic_mobile/ui/screens/settings_screen.dart';
 import 'package:mymusic_mobile/ui/widgets/mini_player.dart';
 import 'package:mymusic_mobile/ui/widgets/now_playing_sheet.dart';
+import 'package:mymusic_mobile/ui/widgets/track_card.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -138,9 +139,38 @@ void main() {
     expect(AppUpdateService.isNewerVersion('1.1.9.2', '1.1.9.1'), isTrue);
     expect(AppUpdateService.isNewerVersion('1.1.9.3', '1.1.9.2'), isTrue);
     expect(AppUpdateService.isNewerVersion('1.1.9.4', '1.1.9.3'), isTrue);
+    expect(AppUpdateService.isNewerVersion('1.1.9.5', '1.1.9.4'), isTrue);
+    expect(AppUpdateService.isNewerVersion('1.2.0', '1.1.9.4'), isTrue);
     expect(AppUpdateService.isNewerVersion('1.1.9', '1.1.9.1'), isFalse);
     expect(AppUpdateService.isNewerVersion('1.1.9', '1.1.9'), isFalse);
     expect(AppUpdateService.isNewerVersion('1.1.8', '1.1.9'), isFalse);
+
+    final parsedUnified = AppUpdateService.parseLatestMobileRelease([
+      {
+        'tag_name': 'v1.2.0',
+        'name': 'Build 1.2.0',
+        'draft': false,
+        'assets': [
+          {
+            'name': 'My.Music.Setup.1.2.0.exe',
+            'browser_download_url': 'https://example.com/My.Music.Setup.1.2.0.exe',
+            'size': 136040000,
+          },
+          {
+            'name': 'latest.yml',
+            'browser_download_url': 'https://example.com/latest.yml',
+            'size': 330,
+          },
+          {
+            'name': 'My.Music.Mobile.1.2.0.full.apk',
+            'browser_download_url': 'https://example.com/My.Music.Mobile.1.2.0.full.apk',
+            'size': 67950000,
+          },
+        ],
+      },
+    ]);
+    expect(parsedUnified?.version, '1.2.0');
+    expect(parsedUnified?.assetName, 'My.Music.Mobile.1.2.0.full.apk');
 
     final parsed = AppUpdateService.parseLatestMobileRelease([
       {
@@ -197,7 +227,7 @@ void main() {
     expect(patchRelease?.assetName, 'My.Music.Mobile.1.1.9.1.full.apk');
   });
 
-  test('YouTube image normalization selects a generally available thumbnail', () {
+  test('YouTube image normalization and HD cascade order thumbnails cleanly', () {
     expect(
       YtmInnertubeService.upgradeThumbUrl(
         'https://i.ytimg.com/vi/abc123/maxresdefault.jpg?sqp=test',
@@ -208,7 +238,17 @@ void main() {
       YtmInnertubeService.upgradeThumbUrl(
         'https://yt3.googleusercontent.com/avatar=w1024-h1024-l90-rj',
       ),
-      'https://yt3.googleusercontent.com/avatar=w544-h544-l90-rj',
+      'https://yt3.googleusercontent.com/avatar=w720-h720-l90-rj',
+    );
+    expect(
+      YtmInnertubeService.hdThumbCandidates(
+        'https://i.ytimg.com/vi/4NRXx6U8ABQ/hqdefault.jpg',
+      ),
+      [
+        'https://i.ytimg.com/vi/4NRXx6U8ABQ/maxresdefault.jpg',
+        'https://i.ytimg.com/vi/4NRXx6U8ABQ/sddefault.jpg',
+        'https://i.ytimg.com/vi/4NRXx6U8ABQ/hqdefault.jpg',
+      ],
     );
   });
 
@@ -304,6 +344,7 @@ void main() {
     expect(AudioPlayerService().currentTrack?.id, 'yt:resume_1');
     expect(AudioPlayerService().pendingResumePosition, const Duration(seconds: 84));
     expect(find.text('Midnight Drive'), findsOneWidget);
+    expect(find.byType(TrackCard), findsWidgets);
 
     await tester.scrollUntilVisible(
       find.text('Quick Picks'),

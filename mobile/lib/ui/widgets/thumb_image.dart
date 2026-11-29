@@ -1,15 +1,14 @@
 import 'package:flutter/material.dart';
 import 'package:cached_network_image/cached_network_image.dart';
 import '../../services/thumb_cache_manager.dart';
+import '../../services/ytm_innertube_service.dart';
 import '../theme.dart';
 
-/// A drop-in replacement for every thumbnail [CachedNetworkImage] in the app.
-/// Automatically:
-/// - Uses [ThumbCacheManager] (browser User-Agent + Referer header to avoid CDN 403s)
-/// - Shows a [AppTheme.bg3] placeholder while loading
-/// - Falls back to a music-note icon on error
-/// - Shows a person icon when [round] is true (artist avatars)
-class ThumbImage extends StatelessWidget {
+/// Drop-in high-resolution thumbnail widget.
+/// - Cascades automatically from HD (`maxresdefault` / `w1024`) to safe fallbacks (`sddefault` -> `hqdefault` / `w544`) on HTTP 404/403.
+/// - Uses [ThumbCacheManager] with browser User-Agent + Referer headers.
+/// - Cleanly zooms 4:3 YouTube thumbnails when [cropLetterbox] is true so square cards never display black bars.
+class ThumbImage extends StatefulWidget {
   final String url;
   final double size;
   final double? width;
@@ -18,6 +17,8 @@ class ThumbImage extends StatelessWidget {
   final bool round;
   final double borderRadius;
   final IconData fallbackIcon;
+  final bool preferMaxRes;
+  final bool cropLetterbox;
 
   const ThumbImage({
     super.key,
@@ -29,32 +30,116 @@ class ThumbImage extends StatelessWidget {
     this.round = false,
     this.borderRadius = 8,
     this.fallbackIcon = Icons.music_note_rounded,
+    this.preferMaxRes = true,
+    this.cropLetterbox = false,
   });
 
   @override
-  Widget build(BuildContext context) {
-    final w = width ?? size;
-    final h = height ?? size;
+  State<ThumbImage> createState() => _ThumbImageState();
+}
 
-    if (url.isEmpty) {
-      return _fallback(w, h);
+class _ThumbImageState extends State<ThumbImage> {
+  late List<String> _candidates;
+  int _idx = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    _syncCandidates();
+  }
+
+  @override
+  void didUpdateWidget(covariant ThumbImage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.url != widget.url ||
+        oldWidget.preferMaxRes != widget.preferMaxRes) {
+      _syncCandidates();
     }
+  }
 
-    return CachedNetworkImage(
-      imageUrl: url,
-      cacheManager: ThumbCacheManager(),
-      width: w,
-      height: h,
-      fit: fit,
-      placeholder: (_, __) => Container(width: w, height: h, color: AppTheme.bg3),
-      errorWidget: (_, __, ___) => _fallback(w, h),
+  void _syncCandidates() {
+    _candidates = YtmInnertubeService.hdThumbCandidates(
+      widget.url,
+      preferMaxRes: widget.preferMaxRes,
+    );
+    _idx = 0;
+  }
+
+  void _advanceFallback(int failedIdx) {
+    if (!mounted || _idx != failedIdx) return;
+    if (_idx + 1 < _candidates.length) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && _idx == failedIdx) {
+          setState(() => _idx = failedIdx + 1);
+        }
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final hasBounded =
+            constraints.hasBoundedWidth && constraints.hasBoundedHeight;
+        final boxW =
+            widget.width ?? (hasBounded ? constraints.maxWidth : widget.size);
+        final boxH =
+            widget.height ?? (hasBounded ? constraints.maxHeight : widget.size);
+
+        if (_candidates.isEmpty || _idx >= _candidates.length) {
+          return _fallback(boxW, boxH);
+        }
+
+        final currentUrl = _candidates[_idx];
+        final currentIdx = _idx;
+        final shouldZoomLetterbox =
+            widget.cropLetterbox && YtmInnertubeService.isLetterboxYtThumb(currentUrl);
+
+        Widget img = CachedNetworkImage(
+          key: ValueKey(currentUrl),
+          imageUrl: currentUrl,
+          cacheManager: ThumbCacheManager(),
+          width: boxW,
+          height: boxH,
+          fit: widget.fit,
+          filterQuality: FilterQuality.high,
+          placeholder: (_, _) => SizedBox(
+            width: boxW,
+            height: boxH,
+            child: const ColoredBox(color: AppTheme.bg3),
+          ),
+          errorWidget: (_, _, _) {
+            _advanceFallback(currentIdx);
+            return _fallback(boxW, boxH);
+          },
+        );
+
+        if (shouldZoomLetterbox) {
+          img = Transform.scale(scale: 1.34, child: img);
+        }
+
+        return SizedBox(
+          width: boxW,
+          height: boxH,
+          child: ClipRect(child: img),
+        );
+      },
     );
   }
 
-  Widget _fallback(double w, double h) => Container(
+  Widget _fallback(double w, double h) => SizedBox(
         width: w,
         height: h,
-        color: AppTheme.bg3,
-        child: Icon(fallbackIcon, color: AppTheme.muted, size: (w * 0.44).clamp(16, 48)),
+        child: ColoredBox(
+          color: AppTheme.bg3,
+          child: Center(
+            child: Icon(
+              widget.fallbackIcon,
+              color: AppTheme.muted,
+              size: (w * 0.44).clamp(16, 48),
+            ),
+          ),
+        ),
       );
 }

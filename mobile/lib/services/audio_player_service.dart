@@ -7,6 +7,7 @@ import 'package:just_audio/just_audio.dart';
 import 'package:audio_session/audio_session.dart';
 import '../models/track.dart';
 import 'media_handler.dart';
+import 'local_audio_proxy.dart';
 import 'youtube_service.dart';
 import 'saavn_service.dart';
 import 'storage_service.dart';
@@ -125,6 +126,7 @@ class AudioPlayerService {
   // Listening stats recording per track play
   String? _statsRecordedForTrackId;
   bool _initialized = false;
+  bool _tryingPlaybackCandidates = false;
   Duration? _lastNotifiedDuration;
   Duration _pendingResumePosition = Duration.zero;
   Duration _pendingResumeDuration = Duration.zero;
@@ -249,6 +251,10 @@ class AudioPlayerService {
       (_) => _syncNotificationState(),
       onError: (Object e, StackTrace st) {
         debugPrint('[AudioPlayerService] Playback event error: $e');
+        if (_tryingPlaybackCandidates) {
+          // Suppress transient candidate probe/source failures while fallback loop tries next stream.
+          return;
+        }
         _lastError = 'Playback error: $e';
         _errorController.add(_lastError);
         _isLoading = false;
@@ -877,6 +883,7 @@ class AudioPlayerService {
       currentIndex: _currentIndex,
     );
     _syncNotificationState();
+    _tryingPlaybackCandidates = true;
 
     try {
       final mediaItem = MediaNotificationBridge.toMediaItem(
@@ -959,16 +966,80 @@ class AudioPlayerService {
             return;
           }
         }
+
+        // Retry direct candidates through localhost IPv4 proxy if Java/ExoPlayer failed over IPv6
         if (ytCandidates.isNotEmpty) {
+          final proxied = await LocalAudioProxy().registerDirect(ytCandidates.first);
+          if (reqId != _playRequestId) return;
+          if (await _tryStartCandidate(
+            track,
+            proxied,
+            mediaItem,
+            fadeIn,
+            reqId,
+            initialPosition: initialPosition,
+          )) {
+            return;
+          }
           _yt.invalidateStream(track.id);
+        }
+
+        // Adaptive AAC (itag=140) 512KB chunked loopback proxy when direct muxed streams 403
+        final bounded = await _yt
+            .resolveBoundedAudioCandidate(track.cleanId)
+            .timeout(const Duration(seconds: 5), onTimeout: () => null);
+        if (reqId != _playRequestId) return;
+        if (bounded != null && bounded.url.isNotEmpty) {
+          final boundedProxyUrl = await LocalAudioProxy().registerBounded(
+            url: bounded.url,
+            totalBytes: bounded.totalBytes,
+            contentType: bounded.contentType,
+          );
+          if (reqId != _playRequestId) return;
+          if (await _tryStartCandidate(
+            track,
+            boundedProxyUrl,
+            mediaItem,
+            fadeIn,
+            reqId,
+            initialPosition: initialPosition,
+          )) {
+            return;
+          }
         }
       }
 
-      // Final fallback: search alternate YouTube video by title + artist
+      // Alternate YouTube video by title + artist AND primary artist Saavn retry
       if (reqId != _playRequestId) return;
-      final searchCandidates = await _yt
-          .search('${track.title} ${track.artist}', limit: 3)
-          .timeout(const Duration(seconds: 5), onTimeout: () => const []);
+      final primaryArtist = track.artist.split(RegExp(r'[,&]|feat\.|ft\.', caseSensitive: false)).first.trim();
+      final altFutures = await Future.wait([
+        _yt
+            .search('${track.title} $primaryArtist', limit: 3)
+            .timeout(const Duration(seconds: 5), onTimeout: () => const <Track>[]),
+        if (!track.id.startsWith('saavn:') && primaryArtist.isNotEmpty)
+          _saavn
+              .resolveStream(track.title, primaryArtist)
+              .timeout(const Duration(seconds: 3), onTimeout: () => null)
+        else
+          Future<SaavnStream?>.value(null),
+      ]);
+
+      final altSaavn = altFutures[1] as SaavnStream?;
+      if (altSaavn != null && altSaavn.url.isNotEmpty && !tried.contains(altSaavn.url)) {
+        tried.add(altSaavn.url);
+        if (await _tryStartCandidate(
+          track,
+          altSaavn.url,
+          mediaItem,
+          fadeIn,
+          reqId,
+          initialPosition: initialPosition,
+        )) {
+          return;
+        }
+      }
+
+      final searchCandidates = altFutures[0] as List<Track>;
       for (final sc in searchCandidates) {
         if (reqId != _playRequestId) return;
         if (sc.cleanId == track.cleanId) continue;
@@ -1003,6 +1074,10 @@ class AudioPlayerService {
       _lastError = 'Could not play "${track.title}". Check network or try another track.';
       _errorController.add(_lastError);
       _syncNotificationState(forceIdle: true);
+    } finally {
+      if (reqId == _playRequestId) {
+        _tryingPlaybackCandidates = false;
+      }
     }
   }
 

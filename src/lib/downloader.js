@@ -116,38 +116,47 @@ function downloadTrack(track) {
     const outTemplate = path.join(dir, `${safeTitle} - ${safeArtist}.%(ext)s`);
 
     const ffmpeg = getFfmpegPath();
-    const args = [
-      '--no-warnings',
-      '--no-playlist',
-      '--extractor-args', 'youtube:player_client=android'
-    ];
+    const runAttempt = (useIpv4) => new Promise((resAttempt, rejAttempt) => {
+      const args = [
+        ...(useIpv4 ? ['-4'] : []),
+        '--no-warnings',
+        '--no-playlist',
+        '--extractor-args', 'youtube:player_client=android_sdkless'
+      ];
 
-    if (ffmpeg) {
-      args.push('--ffmpeg-location', ffmpeg, '-x', '--audio-format', 'mp3', '--audio-quality', '0', '--embed-thumbnail', '--add-metadata');
-    } else {
-      args.push('-f', 'bestaudio[ext=m4a]/bestaudio');
-    }
+      if (ffmpeg) {
+        args.push('--ffmpeg-location', ffmpeg, '-x', '--audio-format', 'mp3', '--audio-quality', '0', '--embed-thumbnail', '--add-metadata');
+      } else {
+        args.push('-f', 'bestaudio[ext=m4a]/bestaudio');
+      }
 
-    args.push('-o', outTemplate, `https://www.youtube.com/watch?v=${track.id}`);
+      args.push('-o', outTemplate, `https://www.youtube.com/watch?v=${track.id}`);
 
-    const p = spawn(getYtDlpPath(), args, { windowsHide: true });
-    let stdout = '', stderr = '';
-    const to = setTimeout(() => {
-      try { p.kill(); } catch {}
-      reject(new Error('Download timed out after 90 seconds'));
-    }, 90000);
+      const p = spawn(getYtDlpPath(), args, { windowsHide: true });
+      let stderr = '';
+      const to = setTimeout(() => {
+        try { p.kill(); } catch {}
+        rejAttempt(new Error('Download timed out after 90 seconds'));
+      }, 90000);
 
-    p.stdout.on('data', d => { stdout += d; });
-    p.stderr.on('data', d => { stderr += d; });
-
-    p.on('error', err => {
-      clearTimeout(to);
-      reject(err);
+      p.stderr.on('data', d => { stderr += d; });
+      p.on('error', err => {
+        clearTimeout(to);
+        rejAttempt(err);
+      });
+      p.on('close', code => {
+        clearTimeout(to);
+        if (code === 0) resAttempt();
+        else {
+          const errLine = stderr.trim().split(/\r?\n/).pop() || 'Download process exited with error';
+          rejAttempt(new Error(errLine.slice(-160)));
+        }
+      });
     });
 
-    p.on('close', code => {
-      clearTimeout(to);
-      if (code === 0) {
+    runAttempt(true)
+      .catch(() => runAttempt(false))
+      .then(() => {
         const ext = ffmpeg ? 'mp3' : 'm4a';
         let actualPath = path.join(dir, `${safeTitle} - ${safeArtist}.${ext}`);
         if (!fs.existsSync(actualPath)) {
@@ -173,11 +182,8 @@ function downloadTrack(track) {
         else list.unshift(record);
         saveDownloads();
         resolve(record);
-      } else {
-        const errLine = stderr.trim().split(/\r?\n/).pop() || 'Download process exited with error';
-        reject(new Error(errLine.slice(-160)));
-      }
-    });
+      })
+      .catch(reject);
   });
 }
 

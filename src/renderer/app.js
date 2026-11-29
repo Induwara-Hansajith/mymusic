@@ -479,7 +479,7 @@ async function boot() {
             if (t.localPath) {
               curAudio.src = 'file:///' + t.localPath.replace(/\\/g, '/');
             } else {
-              const r = await call('ytm:stream', { id: t.id });
+              const r = await call('ytm:stream', { id: t.id, title: t.title, artist: t.artist });
               if (!r || !r.urls || !r.urls.length) return;
               curAudio.src = r.urls[0];
             }
@@ -855,31 +855,50 @@ function rerenderKeepScroll() {
 function updateNavActiveGuard() { /* nav highlight refresh is cheap; done in updateNavActive */ }
 
 // ---------- shared render pieces ----------
-function trackRow(t, listKey, i, opts = {}) {
+function trackCard(t, listKey, i, opts = {}) {
   const liked = isFav(t);
   const cur = curTrack();
   const playing = cur && cur.id === t.id && (audio.src || S.playing);
-  return `<div class="trow ${playing ? 'playing' : ''}" data-list="${esc(listKey)}" data-idx="${i}" data-tid="${esc(t.id)}">
-    <button class="rownum" data-action="row-play" title="Play">${i + 1}</button>
-    <img class="rthumb" src="${esc(t.thumb)}" alt="" loading="lazy" decoding="async">
-    <div class="rmeta">
-      <div class="rtitle">${esc(t.title)}</div>
-      <div class="rartist">${t.artistId ? `<a data-action="artist" data-id="${esc(t.artistId)}">${esc(t.artist)}</a>` : esc(t.artist)}</div>
+  const imgUrl = upgradeThumbUrl(t.thumb || (t.id && /^[A-Za-z0-9_-]{11}$/.test(t.id) ? `https://i.ytimg.com/vi/${t.id}/maxresdefault.jpg` : ''), true);
+  const subParts = [];
+  if (t.artist) {
+    subParts.push(t.artistId ? `<a data-action="artist" data-id="${esc(t.artistId)}">${esc(t.artist)}</a>` : esc(t.artist));
+  }
+  if (t.album) {
+    subParts.push(t.albumId ? `<a data-action="album" data-id="${esc(t.albumId)}">${esc(t.album)}</a>` : esc(t.album));
+  }
+  const badge = opts.badge != null ? opts.badge : `${i + 1}`;
+  const offlinePill = opts.isDownloads ? `<span class="dl-tag">Offline</span>` : '';
+  const extraRightBtn = opts.isDownloads
+    ? `<button class="iconbtn" data-action="dl-reveal" data-idx="${i}" title="Show in File Explorer">${icon('folder')}</button>`
+    : `<button class="rheart ${liked ? 'liked' : ''}" data-action="row-fav" title="Like">${icon('heart', liked ? 'filled' : '')}</button>`;
+  return `<div class="tcard ${playing ? 'playing' : ''}" data-list="${esc(listKey)}" data-idx="${i}" data-tid="${esc(t.id)}">
+    <div class="tcard-thumb">
+      <img class="rthumb" src="${esc(imgUrl)}" alt="" loading="lazy" decoding="async">
+      <div class="tcard-badge">${esc(badge)}</div>
+      <div class="tcard-actions-top ${liked ? 'has-liked' : ''}">
+        ${extraRightBtn}
+        <button class="rmenu" data-action="row-menu" title="More">${icon('dots')}</button>
+      </div>
+      ${t.duration ? `<div class="tcard-dur">${fmtDur(t.duration)}</div>` : ''}
+      <button class="tcard-play" data-action="row-play" title="Play">${icon('play')}</button>
     </div>
-    <div class="ralbum">${t.albumId ? `<a data-action="album" data-id="${esc(t.albumId)}">${esc(t.album)}</a>` : esc(t.album)}</div>
-    <span class="rdur">${t.duration ? fmtDur(t.duration) : ''}</span>
-    <button class="rheart ${liked ? 'liked' : ''}" data-action="row-fav" title="Like">${icon('heart', liked ? 'filled' : '')}</button>
-    <button class="rmenu" data-action="row-menu" title="More">${icon('dots')}</button>
+    <div class="tcard-body">
+      <div class="rtitle">${esc(t.title)}${offlinePill}</div>
+      <div class="rartist">${subParts.join(' · ') || 'Unknown Artist'}</div>
+      ${opts.metaLine ? `<div class="tcard-sub">${esc(opts.metaLine)}</div>` : ''}
+    </div>
   </div>`;
 }
 
-const rowsBlock = (tracks, listKey) => `<div class="trows">${tracks.map((t, i) => trackRow(t, listKey, i)).join('')}</div>`;
+const rowsBlock = (tracks, listKey, opts = {}) => `<div class="track-grid">${tracks.map((t, i) => trackCard(t, listKey, i, opts)).join('')}</div>`;
 
 function card(item, action, round = false) {
   const label = item.title || item.name || '';
   const sub = item.artist || item.owner || item.subscribers || '';
+  const imgUrl = upgradeThumbUrl(item.thumb || '', true);
   return `<button class="card ${round ? 'round' : ''}" data-action="${action}" data-id="${esc(item.id)}">
-    <div class="card-thumb"><img src="${esc(item.thumb)}" alt="" loading="lazy" decoding="async"></div>
+    <div class="card-thumb"><img src="${esc(imgUrl)}" alt="" loading="lazy" decoding="async"></div>
     <div class="card-title">${esc(label)}</div>
     <div class="card-sub">${esc(sub)}</div>
   </button>`;
@@ -888,8 +907,9 @@ function card(item, action, round = false) {
 const cardsBlock = (items, action, round = false) => `<div class="grid">${items.map(it => card(it, action, round)).join('')}</div>`;
 
 function ctxHeader({ type, title, meta, thumb, round = false, listKey, extraActions = '' }) {
+  const hdThumb = thumb ? upgradeThumbUrl(thumb, true) : '';
   return `<div class="ctx-head">
-    ${thumb ? `<img class="ctximg ${round ? 'round' : ''}" src="${esc(thumb)}" alt="" loading="lazy" decoding="async">` : ''}
+    ${hdThumb ? `<img class="ctximg ${round ? 'round' : ''}" src="${esc(hdThumb)}" alt="" loading="lazy" decoding="async">` : ''}
     <div class="ctx-info">
       <div class="ctx-type">${esc(type)}</div>
       <div class="ctx-title">${esc(title)}</div>
@@ -945,7 +965,7 @@ function renderHome() {
     html += `<div class="grid">${topArtists.map(([name, a]) => {
       const thumb = a.thumb || (S.artistThumbs && S.artistThumbs[name]);
       const thumbHtml = thumb
-        ? `<img class="artist-img" src="${esc(thumb)}" alt="${esc(name)}">`
+        ? `<img class="artist-img" src="${esc(upgradeThumbUrl(thumb, true))}" alt="${esc(name)}">`
         : `<div class="artist-avatar">${esc(name.slice(0,1).toUpperCase())}</div>`;
       return `<button class="card round artist-chip" data-action="${a.id ? 'artist' : 'home-artist-search'}" data-id="${esc(a.id || '')}" data-query="${esc(name)}">
         <div class="card-thumb" data-artist-thumb-home="${esc(name)}">${thumbHtml}</div>
@@ -990,8 +1010,8 @@ function updateArtistThumbInDom(name, thumb, id) {
   });
   document.querySelectorAll('[data-artist-thumb-stat]').forEach(el => {
     if (el.dataset.artistThumbStat === name) {
-      el.innerHTML = `<img class="top-thumb round" src="${esc(thumb)}" alt="${esc(name)}">`;
-      const item = el.closest('.top-item');
+      el.innerHTML = `<img class="artist-img" src="${esc(upgradeThumbUrl(thumb, true))}" alt="${esc(name)}">`;
+      const item = el.closest('.card, .artist-chip');
       if (item && id) {
         item.dataset.action = 'artist';
         item.dataset.id = id;
@@ -1089,8 +1109,9 @@ async function loadHomeFeed() {
       if (sh.albums.length || sh.playlists.length || sh.artists.length) {
         const cards = [...sh.albums, ...sh.playlists, ...sh.artists].slice(0, 12);
         html += `<div class="grid">${cards.map(it => card(it, it.type === 'artist' ? 'artist' : it.type === 'playlist' ? 'ytplaylist' : 'album', it.type === 'artist')).join('')}</div>`;
-      } else {
-        S.lists[key] = sh.songs.slice(0, 8);
+      }
+      if (sh.songs.length) {
+        S.lists[key] = sh.songs.slice(0, 12);
         html += rowsBlock(S.lists[key], key);
       }
     });
@@ -1257,6 +1278,7 @@ function renderLocalPl() {
 // ---------- playback engine ----------
 async function playContext(tracks, start = 0) {
   if (!tracks || !tracks.length) return;
+  S.errStreak = 0;
   S.queue = tracks.slice();
   if (settings().shuffle) {
     const rest = [...Array(S.queue.length).keys()].filter(i => i !== start);
@@ -1388,7 +1410,7 @@ async function preloadNextTrack(nextPos) {
     if (t.localPath) {
       url = 'file:///' + t.localPath.replace(/\\/g, '/');
     } else {
-      const r = await call('ytm:stream', { id: t.id });
+      const r = await call('ytm:stream', { id: t.id, title: t.title, artist: t.artist });
       if (r && r.urls && r.urls.length) url = r.urls[0];
     }
     if (url) {
@@ -1438,7 +1460,7 @@ async function startAutoMix(nextPos, isQuick = false) {
       if (nextTrack.localPath) {
         url = 'file:///' + nextTrack.localPath.replace(/\\/g, '/');
       } else {
-        const r = await call('ytm:stream', { id: nextTrack.id });
+        const r = await call('ytm:stream', { id: nextTrack.id, title: nextTrack.title, artist: nextTrack.artist });
         if (r && r.urls && r.urls.length) url = r.urls[0];
       }
       if (!url) {
@@ -1719,7 +1741,7 @@ async function playIndex(pos) {
   }
 
   try {
-    const r = await call('ytm:stream', { id: t.id });
+    const r = await call('ytm:stream', { id: t.id, title: t.title, artist: t.artist });
     if (token !== S.playToken) return;
     S.curUrls = r.urls;
     startUrl(0);
@@ -1732,8 +1754,14 @@ async function playIndex(pos) {
     }
   } catch (e) {
     if (token !== S.playToken) return;
-    toast('Could not play "' + t.title + '" — skipping');
-    setTimeout(() => { if (token === S.playToken) next(true); }, 400);
+    S.playing = false;
+    updatePlayBtn();
+    if (S.order.length > 1 && ++S.errStreak <= 3) {
+      toast('Could not play "' + t.title + '" — skipping');
+      setTimeout(() => { if (token === S.playToken) next(true); }, 400);
+    } else {
+      toast('Could not play "' + t.title + '" — check network and tap play to retry');
+    }
   }
 }
 
@@ -1917,33 +1945,39 @@ function upgradeThumbUrl(url, highRes = true) {
   // 1. Google User Content & GGPHT (YouTube Music album art, artist portraits, playlists)
   if (/googleusercontent\.com|ggpht\.com/i.test(url)) {
     if (/=w\d+-h\d+/i.test(url)) {
-      return url.replace(/=w\d+-h\d+[^?]*/i, highRes ? '=w1024-h1024-l90-rj' : '=w544-h544-l90-rj');
+      return url.replace(/=w\d+-h\d+[^?]*/i, highRes ? '=w1024-h1024-l90-rj' : '=w720-h720-l90-rj');
     }
     if (/=s\d+/i.test(url)) {
-      return url.replace(/=s\d+[^?]*/i, highRes ? '=s1024-l90-rj' : '=s544-l90-rj');
+      return url.replace(/=s\d+[^?]*/i, highRes ? '=s1024-l90-rj' : '=s720-l90-rj');
     }
     return url;
   }
-  // 2. YouTube video thumbnails (i.ytimg.com / img.youtube.com)
+  // 2. JioSaavn CDN artwork
+  if (/saavncdn\.com/i.test(url)) {
+    return url.replace(/(?:50x50|150x150|250x250)/g, '500x500').replace(/^http:\/\//i, 'https://');
+  }
+  // 3. YouTube video thumbnails (i.ytimg.com / img.youtube.com) — prefer HD maxresdefault / sddefault
   if (/ytimg\.com|youtube\.com\/vi/i.test(url)) {
     const clean = url.split('?')[0];
-    if (clean.includes('/default.jpg') || clean.includes('/mqdefault.jpg')) {
-      return clean.replace(/\/(?:default|mqdefault)\.jpg$/i, '/hqdefault.jpg');
-    }
-    return clean;
+    return clean.replace(
+      /\/(?:default|mqdefault|hqdefault|sddefault)\.jpg$/i,
+      highRes ? '/maxresdefault.jpg' : '/sddefault.jpg'
+    );
   }
   return url;
 }
 
 function getPlayerbarThumbUrl(url) {
   if (!url || typeof url !== 'string') return '';
-  // For the player bar (56x56), use edge-cached =w544-h544 (~130ms load vs 1350ms for 1024)
   if (/googleusercontent\.com|ggpht\.com/i.test(url)) {
-    if (/=w\d+-h\d+/i.test(url)) return url.replace(/=w\d+-h\d+[^?]*/i, '=w544-h544-l90-rj');
-    if (/=s\d+/i.test(url)) return url.replace(/=s\d+[^?]*/i, '=s544-l90-rj');
+    if (/=w\d+-h\d+/i.test(url)) return url.replace(/=w\d+-h\d+[^?]*/i, '=w720-h720-l90-rj');
+    if (/=s\d+/i.test(url)) return url.replace(/=s\d+[^?]*/i, '=s720-l90-rj');
+  }
+  if (/saavncdn\.com/i.test(url)) {
+    return url.replace(/(?:50x50|150x150|250x250)/g, '500x500').replace(/^http:\/\//i, 'https://');
   }
   if (/ytimg\.com|youtube\.com\/vi/i.test(url)) {
-    return url.split('?')[0];
+    return upgradeThumbUrl(url.split('?')[0], false);
   }
   return url;
 }
@@ -1992,7 +2026,7 @@ function preloadQueueThumbs() {
     if (track && track.thumb) {
       preloadThumb(getPlayerbarThumbUrl(track.thumb));
     } else if (track && track.id && /^[A-Za-z0-9_-]{11}$/.test(track.id)) {
-      track.thumb = `https://i.ytimg.com/vi/${track.id}/hqdefault.jpg`;
+      track.thumb = `https://i.ytimg.com/vi/${track.id}/maxresdefault.jpg`;
       preloadThumb(track.thumb);
     }
   }
@@ -2001,9 +2035,9 @@ function preloadQueueThumbs() {
 function setNowPlaying(t, restoreOnly = false) {
   if (!t) return;
   if (!t.thumb && t.id && /^[A-Za-z0-9_-]{11}$/.test(t.id)) {
-    t.thumb = `https://i.ytimg.com/vi/${t.id}/hqdefault.jpg`;
+    t.thumb = `https://i.ytimg.com/vi/${t.id}/maxresdefault.jpg`;
   }
-  if (t.thumb) t.thumb = upgradeThumbUrl(t.thumb, false);
+  if (t.thumb) t.thumb = upgradeThumbUrl(t.thumb, true);
 
   const isTrackChange = S.lyricsId !== t.id;
   if (isTrackChange) {
@@ -2074,8 +2108,8 @@ function setNowPlaying(t, restoreOnly = false) {
   updateFsNowPlaying(t);
   preloadQueueThumbs();
 
-  // highlight the row in any visible list
-  $$('#content .trow').forEach(row => row.classList.toggle('playing', row.dataset.tid === t.id));
+  // highlight the card/row in any visible list
+  $$('#content .tcard, #content .trow').forEach(row => row.classList.toggle('playing', row.dataset.tid === t.id));
   if ((S.lyricsOpen || S.fsOpen) && !restoreOnly) loadLyrics(t);
   syncPresence();
   syncTaskbarTray();
@@ -2100,12 +2134,17 @@ async function toggleFav(track) {
   await mutate({ type: 'fav.toggle', track });
   updateFavBtn();
   // refresh visible hearts
-  $$('#content .trow').forEach(row => {
+  $$('#content .tcard, #content .trow').forEach(row => {
     const t = (S.lists[row.dataset.list] || [])[+row.dataset.idx];
     if (!t) return;
     const liked = isFav(t);
-    row.querySelector('.rheart').classList.toggle('liked', liked);
-    row.querySelector('.rheart').innerHTML = icon('heart', liked ? 'filled' : '');
+    const heart = row.querySelector('.rheart');
+    if (heart) {
+      heart.classList.toggle('liked', liked);
+      heart.innerHTML = icon('heart', liked ? 'filled' : '');
+    }
+    const actionsTop = row.querySelector('.tcard-actions-top');
+    if (actionsTop) actionsTop.classList.toggle('has-liked', liked);
   });
   if (S.view === 'liked' || S.view === 'home') rerenderKeepScroll();
 }
@@ -3876,7 +3915,7 @@ function bindDeckEvents(deckEl) {
       deckEl._errRetry = (deckEl._errRetry || 0) + 1;
       const resumeSec = deckEl.currentTime;
       console.log(`[player] Stream dropped at ${resumeSec.toFixed(1)}s, refreshing stream URL for ${t.title}...`);
-      call('ytm:stream', { id: t.id }).then(r => {
+      call('ytm:stream', { id: t.id, title: t.title, artist: t.artist }).then(r => {
         if (token === S.playToken && r && r.urls && r.urls.length) {
           S.curUrls = r.urls;
           S.curUrlIdx = 0;
@@ -3958,7 +3997,7 @@ function bindDeckEvents(deckEl) {
       const nextTrack = S.queue[nextIdx];
       if (nextTrack && nextTrack.id && !nextTrack.localPath && S._prewarmedId !== nextTrack.id) {
         S._prewarmedId = nextTrack.id;
-        call('ytm:stream', { id: nextTrack.id }).catch(() => {});
+        call('ytm:stream', { id: nextTrack.id, title: nextTrack.title, artist: nextTrack.artist }).catch(() => {});
       }
     }
 
@@ -4891,9 +4930,9 @@ function bindShellEvents() {
   // delegated clicks (nav, actions)
   document.addEventListener('click', onClick);
 
-  // right-click on rows opens the same menu
+  // right-click on cards/rows opens the same menu
   document.addEventListener('contextmenu', (e) => {
-    const row = e.target.closest('.trow');
+    const row = e.target.closest('.tcard, .trow');
     if (!row) return;
     e.preventDefault();
     const t = (S.lists[row.dataset.list] || [])[+row.dataset.idx];
@@ -4914,9 +4953,43 @@ function bindShellEvents() {
     }
   });
 
-  // hide broken thumbnails
+  // Crop 4:3 YouTube thumbnails cleanly on square cards so black letterbox bars never show
+  document.addEventListener('load', (e) => {
+    const img = e.target;
+    if (!img || img.tagName !== 'IMG') return;
+    if (img.closest('.tcard-thumb, .card-thumb') && /ytimg\.com/i.test(img.currentSrc || img.src)) {
+      const ratio = img.naturalHeight ? (img.naturalWidth / img.naturalHeight) : 1.77;
+      if (ratio > 0 && ratio < 1.45) {
+        img.classList.add('yt-box-crop');
+      } else {
+        img.classList.remove('yt-box-crop');
+      }
+    }
+  }, true);
+
+  // Cascade HD thumbnails gracefully before hiding broken thumbnails
   document.addEventListener('error', (e) => {
-    if (e.target && e.target.tagName === 'IMG') e.target.style.opacity = '0';
+    const img = e.target;
+    if (!img || img.tagName !== 'IMG') return;
+    const src = img.getAttribute('src') || '';
+    if (src.includes('/maxresdefault.jpg') && img.dataset.thumbStep !== 'sd' && img.dataset.thumbStep !== 'hq') {
+      img.dataset.thumbStep = 'sd';
+      img.src = src.replace('/maxresdefault.jpg', '/sddefault.jpg');
+      return;
+    }
+    if (src.includes('/sddefault.jpg') && img.dataset.thumbStep !== 'hq') {
+      img.dataset.thumbStep = 'hq';
+      img.src = src.replace('/sddefault.jpg', '/hqdefault.jpg');
+      return;
+    }
+    if ((src.includes('=w1024') || src.includes('=w1200') || src.includes('=s1024') || src.includes('=s1200')) && img.dataset.thumbStep !== '544') {
+      img.dataset.thumbStep = '544';
+      img.src = src
+        .replace(/=w\d+-h\d+[^?]*/i, '=w544-h544-l90-rj')
+        .replace(/=s\d+[^?]*/i, '=s544-l90-rj');
+      return;
+    }
+    img.style.opacity = '0';
   }, true);
 }
 
@@ -5014,9 +5087,9 @@ function onClick(e) {
     }
   }
 
-  const row = e.target.closest('.trow');
+  const row = e.target.closest('.tcard, .trow');
   if (row) {
-    const nonPlayInteractive = e.target.closest('.rheart, .rmenu, [data-action="row-fav"], [data-action="row-menu"], a[data-action="artist"], a[data-action="album"]');
+    const nonPlayInteractive = e.target.closest('.rheart, .rmenu, [data-action="row-fav"], [data-action="row-menu"], [data-action="dl-reveal"], a[data-action="artist"], a[data-action="album"]');
     if (!nonPlayInteractive) {
       const list = S.lists[row.dataset.list];
       if (list) {
@@ -5085,8 +5158,8 @@ function onClick(e) {
     case 'tab': loadSearch(el.dataset.tab); break;
      case 'home-artist-search': doSearch(el.dataset.query); break;
     case 'row-play': {
-      const row = el.closest('.trow');
-      const list = S.lists[row.dataset.list];
+      const row = el.closest('.tcard, .trow');
+      const list = row && S.lists[row.dataset.list];
       if (list) {
         fastTrackThumbFromRow(row);
         playContext(list, +row.dataset.idx);
@@ -5094,14 +5167,14 @@ function onClick(e) {
       break;
     }
     case 'row-fav': {
-      const row = el.closest('.trow');
-      const t = (S.lists[row.dataset.list] || [])[+row.dataset.idx];
+      const row = el.closest('.tcard, .trow');
+      const t = row && (S.lists[row.dataset.list] || [])[+row.dataset.idx];
       if (t) toggleFav(t);
       break;
     }
     case 'row-menu': {
-      const row = el.closest('.trow');
-      const t = (S.lists[row.dataset.list] || [])[+row.dataset.idx];
+      const row = el.closest('.tcard, .trow');
+      const t = row && (S.lists[row.dataset.list] || [])[+row.dataset.idx];
       if (t) {
         const r = el.getBoundingClientRect();
         openMenu(r.left, r.bottom + 4, t, { plId: S.view === 'localpl' ? S.params.id : null });
@@ -6826,25 +6899,6 @@ async function renderDownloads(tok) {
     }
 
     S.lists['downloads'] = list;
-    const rows = list.map((t, i) => {
-      const cur = curTrack();
-      const playing = cur && cur.id === t.id && (audio.src || S.playing);
-      return `
-        <div class="trow ${playing ? 'playing' : ''}" data-list="downloads" data-idx="${i}" data-tid="${esc(t.id)}">
-          <button class="rownum" data-action="row-play" title="Play">${i + 1}</button>
-          <img class="rthumb" src="${esc(t.thumb)}" alt="">
-          <div class="rmeta">
-            <div class="rtitle">${esc(t.title)} <span class="dl-tag">Offline</span></div>
-            <div class="rartist">${esc(t.artist)}</div>
-          </div>
-          <div class="ralbum">${esc(t.album || 'Downloaded')}</div>
-          <span class="rdur">${t.duration ? fmtDur(t.duration) : ''}</span>
-          <button class="iconbtn" data-action="dl-reveal" data-idx="${i}" title="Show in File Explorer">${icon('folder')}</button>
-          <button class="rmenu" data-action="row-menu" title="More">${icon('dots')}</button>
-        </div>
-      `;
-    }).join('');
-
     set(`
       <div class="downloads-view">
         <div class="downloads-header">
@@ -6854,7 +6908,7 @@ async function renderDownloads(tok) {
           </div>
           <button class="dl-folder-btn" data-action="dl-open-folder">${icon('folder')} Open Downloads Folder</button>
         </div>
-        <div class="trows" style="margin-top:12px">${rows}</div>
+        <div style="margin-top:14px">${rowsBlock(list, 'downloads', { isDownloads: true })}</div>
       </div>
     `);
   } catch (err) {
@@ -6906,36 +6960,24 @@ function renderStats(tok) {
     duration: t.duration
   }));
 
-  const topTracksHtml = topTracksList.length ? topTracksList.map(([id, t], i) => `
-    <div class="top-item">
-      <div class="top-rank rank-${i + 1}">${i + 1}</div>
-      <img class="top-thumb" src="${esc(t.thumb)}" alt="">
-      <div class="top-meta">
-        <div class="top-title">${esc(t.title)}</div>
-        <div class="top-sub">${esc(t.artist)}</div>
-      </div>
-      <div class="top-count">${t.plays} plays</div>
-      <button class="iconbtn" data-action="stats-play" data-idx="${i}" title="Play">${icon('play')}</button>
-    </div>
-  `).join('') : '<div class="q-empty" style="padding:16px 0">Play some songs to build your top tracks list!</div>';
+  const topTracksHtml = topTracksList.length
+    ? `<div class="track-grid">${topTracksList.map(([id, t], i) => trackCard(S.lists['top_stats'][i], 'top_stats', i, { badge: `#${i + 1}`, metaLine: `${t.plays} plays` })).join('')}</div>`
+    : '<div class="q-empty" style="padding:16px 0">Play some songs to build your top tracks list!</div>';
 
-  const topArtistsHtml = topArtistsList.length ? topArtistsList.map(([artist, a], i) => {
+  const topArtistsHtml = topArtistsList.length ? `<div class="grid">${topArtistsList.map(([artist, a], i) => {
     const thumb = a.thumb || (S.artistThumbs && S.artistThumbs[artist]);
-    const thumbHtml = thumb
-      ? `<img class="top-thumb round" src="${esc(thumb)}" alt="${esc(artist)}">`
-      : `<div class="top-thumb round artist-avatar" style="font-size:15px;width:40px;height:40px">${esc(artist.slice(0, 1).toUpperCase())}</div>`;
+    const hdThumb = thumb ? upgradeThumbUrl(thumb, true) : '';
+    const thumbHtml = hdThumb
+      ? `<img class="artist-img" src="${esc(hdThumb)}" alt="${esc(artist)}" loading="lazy" decoding="async">`
+      : `<div class="artist-avatar" style="width:100%;height:100%;border-radius:50%;display:flex;align-items:center;justify-content:center;font-size:32px;font-weight:800;background:linear-gradient(135deg,var(--accent),var(--accent-2,var(--accent)));color:#fff">${esc(artist.slice(0, 1).toUpperCase())}</div>`;
     return `
-      <div class="top-item" data-action="${a.id ? 'artist' : 'home-artist-search'}" data-id="${esc(a.id || '')}" data-query="${esc(artist)}" style="cursor:pointer">
-        <div class="top-rank rank-${i + 1}">${i + 1}</div>
-        <div class="top-thumb-wrap" data-artist-thumb-stat="${esc(artist)}">${thumbHtml}</div>
-        <div class="top-meta">
-          <div class="top-title">${esc(artist)}</div>
-          <div class="top-sub">${Math.round(a.seconds / 60)} minutes listened</div>
-        </div>
-        <div class="top-count">${a.plays} plays</div>
-      </div>
+      <button class="card round artist-chip" data-action="${a.id ? 'artist' : 'home-artist-search'}" data-id="${esc(a.id || '')}" data-query="${esc(artist)}">
+        <div class="card-thumb" data-artist-thumb-stat="${esc(artist)}">${thumbHtml}</div>
+        <div class="card-title">#${i + 1} · ${esc(artist)}</div>
+        <div class="card-sub">${a.plays} plays · ${Math.round(a.seconds / 60)} min</div>
+      </button>
     `;
-  }).join('') : '<div class="q-empty" style="padding:16px 0">Listen to music to see your top artists!</div>';
+  }).join('')}</div>` : '<div class="q-empty" style="padding:16px 0">Listen to music to see your top artists!</div>';
 
   set(`
     <div class="stats-view">
@@ -7301,10 +7343,10 @@ function renderSettings(tok) {
         <div style="display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap">
           <div>
             <div style="display:flex;align-items:center;gap:8px;margin-bottom:4px">
-              <span style="background:rgba(139, 92, 246, 0.2);color:#c4b5fd;font-weight:700;font-size:11px;padding:2px 8px;border-radius:999px;border:1px solid rgba(139, 92, 246, 0.4)">v1.1.9 UPDATE</span>
+              <span style="background:rgba(139, 92, 246, 0.2);color:#c4b5fd;font-weight:700;font-size:11px;padding:2px 8px;border-radius:999px;border:1px solid rgba(139, 92, 246, 0.4)">v1.2.0 UPDATE</span>
               <h3 style="margin:0;font-size:15px;font-weight:700">What's New in MyMusic</h3>
             </div>
-            <p class="settings-desc" style="margin:0">Audio Output Device routing, live hardware change detection, Linux packaging, and Sonara Audio.</p>
+            <p class="settings-desc" style="margin:0">Zero-skip IPv4 playback proxy with JioSaavn fallback, HD cover artwork cards, Audio Output Device routing, and Sonara Audio.</p>
           </div>
           <button id="relaunchIntroBtn" class="primarybtn" style="background:linear-gradient(135deg,#7c3aed,#06b6d4);color:#fff;font-weight:600;padding:8px 18px;border-radius:999px;border:none;cursor:pointer;display:inline-flex;align-items:center;gap:6px">
             <svg class="ic" viewBox="0 0 24 24" fill="currentColor" style="width:16px;height:16px"><polygon points="5 3 19 12 5 21 5 3"/></svg> Watch Premiere Intro
