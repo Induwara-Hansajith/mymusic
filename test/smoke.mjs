@@ -55,6 +55,12 @@ try {
   const ly = await ytm.lyrics({ id: s0.id, title: s0.title, artist: s0.artist });
   c('lyrics', !!(ly.synced || ly.plain), ly.synced ? `synced ${ly.synced.length} lines` : ly.plain ? `plain ${ly.plain.length} chars` : 'none');
 
+  const fs = require('fs');
+  const html = fs.readFileSync(new URL('../src/renderer/index.html', import.meta.url), 'utf8');
+  const cspOk = /media-src[^;]*http:\/\/127\.0\.0\.1:\*/.test(html) && /connect-src[^;]*http:\/\/127\.0\.0\.1:\*/.test(html);
+  c('csp-loopback', cspOk, cspOk ? 'index.html allows 127.0.0.1 audio proxy' : 'missing http://127.0.0.1:* in CSP');
+  if (!cspOk) process.exit(1);
+
   console.log('SMOKE PASS');
   process.exit(0);
 } catch (e) {

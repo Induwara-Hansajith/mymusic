@@ -696,6 +696,7 @@ function forwardProxyRequest(req, res, targetUrl, redirectsLeft = 4) {
     ? ANDROID_YT_UA
     : 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36';
 
+  let responseEnded = false;
   const upstreamReq = mod.request({
     hostname: parsed.hostname,
     port: parsed.port || (parsed.protocol === 'https:' ? 443 : 80),
@@ -707,6 +708,7 @@ function forwardProxyRequest(req, res, targetUrl, redirectsLeft = 4) {
   }, (upRes) => {
     const code = upRes.statusCode || 502;
     if ([301, 302, 303, 307, 308].includes(code) && upRes.headers.location && redirectsLeft > 0) {
+      responseEnded = true;
       upRes.resume();
       const nextUrl = new URL(upRes.headers.location, targetUrl).toString();
       forwardProxyRequest(req, res, nextUrl, redirectsLeft - 1);
@@ -715,6 +717,8 @@ function forwardProxyRequest(req, res, targetUrl, redirectsLeft = 4) {
     const outHeaders = {
       'Access-Control-Allow-Origin': '*',
       'Access-Control-Allow-Headers': '*',
+      'Access-Control-Expose-Headers': '*',
+      'Access-Control-Allow-Methods': 'GET, HEAD, OPTIONS',
       'Accept-Ranges': upRes.headers['accept-ranges'] || 'bytes',
       'Content-Type': upRes.headers['content-type'] || 'audio/mp4',
       'Cache-Control': 'no-store',
@@ -723,14 +727,25 @@ function forwardProxyRequest(req, res, targetUrl, redirectsLeft = 4) {
     if (upRes.headers['content-range']) outHeaders['Content-Range'] = upRes.headers['content-range'];
     res.writeHead(code, outHeaders);
     if (req.method === 'HEAD') {
+      responseEnded = true;
       upRes.resume();
       res.end();
       return;
     }
+    upRes.on('end', () => { responseEnded = true; });
+    upRes.on('error', () => {
+      responseEnded = true;
+      try { if (!res.writableEnded) res.end(); } catch {}
+    });
     upRes.pipe(res);
   });
 
-  req.on('close', () => {
+  res.on('close', () => {
+    if (!responseEnded && !res.writableEnded) {
+      try { upstreamReq.destroy(); } catch {}
+    }
+  });
+  res.on('error', () => {
     try { upstreamReq.destroy(); } catch {}
   });
   upstreamReq.on('timeout', () => {
