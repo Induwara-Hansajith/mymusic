@@ -28,13 +28,27 @@ class _SettingsScreenState extends State<SettingsScreen> {
   late String _selectedOutputName;
   bool _discordPresence = true;
 
+  static const Set<String> _validLyricsStyles = {
+    'random',
+    'cinematic',
+    'apple-music',
+    'verci-visual',
+    'verci-chat',
+    'verci-notifications',
+    'verci-fisheye',
+    'verci-code',
+    'verci-constellation',
+    'karaoke',
+    'minimal',
+  };
+
   @override
   void initState() {
     super.initState();
     final s = StorageService().getSettingsMap();
-    _selectedOutputName = s['outputDeviceName'] as String? ?? 'Default output · Auto-route';
+    _selectedOutputName = s['outputDeviceName']?.toString() ?? 'Default output · Auto-route';
     _discordPresence = s['discordPresence'] != false;
-    _customWpCtrl.text = s['wallpaper'] as String? ?? '';
+    _customWpCtrl.text = s['wallpaper']?.toString() ?? '';
     _auth.addListener(_onAuthChanged);
   }
 
@@ -108,6 +122,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     backgroundImage: _auth.avatarUrl.isNotEmpty
                         ? NetworkImage(_auth.avatarUrl)
                         : null,
+                    onBackgroundImageError: _auth.avatarUrl.isNotEmpty ? (_, _) {} : null,
                     child: _auth.avatarUrl.isEmpty
                         ? Text(
                             isSignedIn && _auth.displayName.isNotEmpty
@@ -556,7 +571,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
               ),
               const SizedBox(height: 10),
               DropdownButtonFormField<String>(
-                initialValue: theme.lyricsStyle,
+                key: ValueKey('settings_lyrics_${_validLyricsStyles.contains(theme.lyricsStyle) ? theme.lyricsStyle : 'random'}'),
+                initialValue: _validLyricsStyles.contains(theme.lyricsStyle) ? theme.lyricsStyle : 'random',
+                isExpanded: true,
                 dropdownColor: const Color(0xFF101420),
                 style: const TextStyle(color: AppTheme.text, fontSize: 13.5),
                 decoration: InputDecoration(
@@ -641,24 +658,29 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   const SizedBox(height: 8),
                   Row(
                     children: [
-                      Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                        decoration: BoxDecoration(
-                          color: statusColor.withValues(alpha: 0.14),
-                          borderRadius: BorderRadius.circular(999),
-                          border: Border.all(color: statusColor.withValues(alpha: 0.45)),
-                        ),
-                        child: Text(
-                          statusLabel,
-                          style: TextStyle(color: statusColor, fontSize: 11.5, fontWeight: FontWeight.w700),
+                      Flexible(
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                          decoration: BoxDecoration(
+                            color: statusColor.withValues(alpha: 0.14),
+                            borderRadius: BorderRadius.circular(999),
+                            border: Border.all(color: statusColor.withValues(alpha: 0.45)),
+                          ),
+                          child: Text(
+                            statusLabel,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(color: statusColor, fontSize: 11.5, fontWeight: FontWeight.w700),
+                          ),
                         ),
                       ),
-                      const Spacer(),
-                      if (dl.activeCount > 0)
+                      if (dl.activeCount > 0) ...[
+                        const SizedBox(width: 8),
                         Text(
                           '${dl.activeCount} song${dl.activeCount == 1 ? '' : 's'} downloading',
                           style: TextStyle(color: theme.accentLight, fontSize: 11.5, fontWeight: FontWeight.w600),
                         ),
+                      ],
                     ],
                   ),
                   SwitchListTile(

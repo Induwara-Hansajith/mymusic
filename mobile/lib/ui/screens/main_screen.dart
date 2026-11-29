@@ -22,7 +22,7 @@ import 'settings_screen.dart';
 import 'wrapped_screen.dart';
 
 class _NavRoute {
-  final String view; // liked, recent, downloads, settings, localpl, album, artist, ytplaylist
+  final String view; // liked, recent, downloads, localpl, album, artist, ytplaylist
   final String? id;
   final String? extra;
 
@@ -41,6 +41,7 @@ class _MainScreenState extends State<MainScreen> {
   static const int _tabSearch = 1;
   static const int _tabLibrary = 2;
   static const int _tabStats = 3;
+  static const int _tabSettings = 4;
 
   final GlobalKey<ScaffoldState> _scaffoldKey = GlobalKey<ScaffoldState>();
   final TextEditingController _searchCtrl = TextEditingController();
@@ -49,7 +50,7 @@ class _MainScreenState extends State<MainScreen> {
   final AppUpdateService _updater = AppUpdateService();
 
   int _activeTab = _tabHome;
-  final List<List<_NavRoute>> _tabStacks = [[], [], [], []];
+  final List<List<_NavRoute>> _tabStacks = [[], [], [], [], []];
   bool _showSuggestions = false;
   StreamSubscription<String?>? _errSub;
   bool _updateDialogOpen = false;
@@ -256,6 +257,10 @@ class _MainScreenState extends State<MainScreen> {
       _selectTab(_tabStats, popToRoot: true);
       return;
     }
+    if (view == 'settings') {
+      _selectTab(_tabSettings, popToRoot: true);
+      return;
+    }
 
     final stack = _tabStacks[_activeTab];
     if (stack.isNotEmpty) {
@@ -350,8 +355,6 @@ class _MainScreenState extends State<MainScreen> {
           onOpenAlbum: (id) => _go('album', id: id),
           onOpenArtist: (id, name) => _go('artist', id: id, extra: name),
         );
-      case 'settings':
-        return const SettingsScreen();
       case 'album':
         return AlbumDetailView(
           albumId: route.id ?? '',
@@ -398,7 +401,6 @@ class _MainScreenState extends State<MainScreen> {
     final theme = context.watch<ThemeProvider>();
     final accent = theme.accent;
     final overlay = _currentOverlay;
-    final inSettings = overlay?.view == 'settings';
 
     final Color syncDotColor;
     switch (_auth.syncStatus) {
@@ -512,19 +514,7 @@ class _MainScreenState extends State<MainScreen> {
                               ),
                             ),
                           ),
-                          const SizedBox(width: 6),
-                          IconButton(
-                            constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
-                            padding: EdgeInsets.zero,
-                            tooltip: 'Settings',
-                            icon: Icon(
-                              inSettings ? Icons.settings_rounded : Icons.settings_outlined,
-                              color: inSettings ? accent : AppTheme.muted,
-                              size: 21,
-                            ),
-                            onPressed: () => inSettings ? _navBack() : _go('settings'),
-                          ),
-                          const SizedBox(width: 4),
+                          const SizedBox(width: 8),
                           GestureDetector(
                             onTap: () => showDesktopAuthModal(context),
                             child: Container(
@@ -543,6 +533,8 @@ class _MainScreenState extends State<MainScreen> {
                                     backgroundImage: _auth.avatarUrl.isNotEmpty
                                         ? NetworkImage(_auth.avatarUrl)
                                         : null,
+                                    onBackgroundImageError:
+                                        _auth.avatarUrl.isNotEmpty ? (_, _) {} : null,
                                     child: _auth.avatarUrl.isEmpty
                                         ? const Icon(Icons.person_outline_rounded,
                                             size: 15, color: AppTheme.text)
@@ -600,6 +592,7 @@ class _MainScreenState extends State<MainScreen> {
                                   onOpenArtist: (id, name) =>
                                       _go('artist', id: id, extra: name),
                                 ),
+                                const SettingsScreen(),
                               ],
                             ),
                           ),
@@ -679,6 +672,7 @@ class _MainScreenState extends State<MainScreen> {
       (_tabSearch, Icons.search_rounded, Icons.search_rounded, 'Search'),
       (_tabLibrary, Icons.library_music_outlined, Icons.library_music_rounded, 'Library'),
       (_tabStats, Icons.bar_chart_rounded, Icons.bar_chart_rounded, 'Stats'),
+      (_tabSettings, Icons.settings_outlined, Icons.settings_rounded, 'Settings'),
     ];
 
     return Container(
@@ -702,7 +696,7 @@ class _MainScreenState extends State<MainScreen> {
                     children: [
                       AnimatedContainer(
                         duration: const Duration(milliseconds: 180),
-                        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
                         decoration: BoxDecoration(
                           color: active ? accent.withValues(alpha: 0.18) : Colors.transparent,
                           borderRadius: BorderRadius.circular(999),
@@ -807,7 +801,7 @@ class _MainScreenState extends State<MainScreen> {
             _sidebarNavItem('stats', Icons.bar_chart_rounded, 'Stats', accentLight,
                 active: _currentOverlay == null && _activeTab == _tabStats),
             _sidebarNavItem('settings', Icons.settings_rounded, 'Settings', accentLight,
-                active: _currentOverlay?.view == 'settings'),
+                active: _currentOverlay == null && _activeTab == _tabSettings),
 
             // Playlists Header + Import & Create buttons
             Padding(

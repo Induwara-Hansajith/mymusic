@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:cached_network_image/cached_network_image.dart';
@@ -37,6 +38,28 @@ class _NowPlayingSheetState extends State<NowPlayingSheet>
   final Map<int, String> _translatedLines = {};
   String? _translatedForTrackId;
 
+  final List<GlobalKey> _lyricKeys = [];
+  String? _lyricKeysTrackId;
+  int _lyricKeysCount = 0;
+  int _lastCenteredLyricIdx = -1;
+  int _lastLyricsTab = 0;
+  bool _userScrollingLyrics = false;
+  Timer? _resumeCenterTimer;
+
+  static const Set<String> _validLyricsStyles = {
+    'random',
+    'cinematic',
+    'apple-music',
+    'verci-visual',
+    'verci-chat',
+    'verci-notifications',
+    'verci-fisheye',
+    'verci-code',
+    'verci-constellation',
+    'karaoke',
+    'minimal',
+  };
+
   static const List<Map<String, String>> _fsVizOptions = [
     {'id': 'bokeh', 'name': 'Petals & Bokeh'},
     {'id': 'stardust', 'name': 'Stardust & Aurora'},
@@ -65,9 +88,38 @@ class _NowPlayingSheetState extends State<NowPlayingSheet>
 
   @override
   void dispose() {
+    _resumeCenterTimer?.cancel();
     _animCtrl.dispose();
     _lyricsCtrl.dispose();
     super.dispose();
+  }
+
+  void _syncLyricKeys(String trackId, int count) {
+    if (_lyricKeysTrackId == trackId && _lyricKeysCount == count) return;
+    _lyricKeysTrackId = trackId;
+    _lyricKeysCount = count;
+    _lastCenteredLyricIdx = -1;
+    _lyricKeys
+      ..clear()
+      ..addAll(List.generate(count, (_) => GlobalKey()));
+  }
+
+  void _centerActiveLyric(int idx, {bool instant = false}) {
+    if (!mounted || _tab != 1 || idx < 0 || idx >= _lyricKeys.length) return;
+    final ctx = _lyricKeys[idx].currentContext;
+    if (ctx == null) return;
+    Scrollable.ensureVisible(
+      ctx,
+      alignment: 0.5,
+      duration: Duration(milliseconds: instant ? 240 : 520),
+      curve: Curves.easeOutCubic,
+    );
+  }
+
+  void _scheduleCenterActiveLyric(int idx, {bool instant = false}) {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _centerActiveLyric(idx, instant: instant);
+    });
   }
 
   String _fmt(Duration d) {
@@ -264,11 +316,7 @@ class _NowPlayingSheetState extends State<NowPlayingSheet>
                 ),
 
                 Expanded(
-                  child: _tab == 0
-                      ? _buildStageTab(context, player, library, theme, track)
-                      : (_tab == 1
-                          ? _buildLyricsTab(context, player, theme, track)
-                          : _buildQueueTab(context, player, theme)),
+                  child: _buildActiveBody(context, player, library, theme, track),
                 ),
               ],
             ),
@@ -276,6 +324,25 @@ class _NowPlayingSheetState extends State<NowPlayingSheet>
         ],
       ),
     );
+  }
+
+  Widget _buildActiveBody(
+    BuildContext context,
+    PlayerProvider player,
+    LibraryProvider library,
+    ThemeProvider theme,
+    Track track,
+  ) {
+    if (_tab != 1) {
+      _lastLyricsTab = _tab;
+    }
+    if (_tab == 0) {
+      return _buildStageTab(context, player, library, theme, track);
+    }
+    if (_tab == 1) {
+      return _buildLyricsTab(context, player, theme, track);
+    }
+    return _buildQueueTab(context, player, theme);
   }
 
   Widget _fsTabBtn(int idx, String label, Color accent) {
@@ -526,11 +593,28 @@ class _NowPlayingSheetState extends State<NowPlayingSheet>
                     ],
                   ),
                   const SizedBox(height: 6),
-                  Text(
-                    previewLine,
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(color: AppTheme.text, fontSize: 15, fontWeight: FontWeight.bold),
+                  AnimatedSwitcher(
+                    duration: const Duration(milliseconds: 300),
+                    switchInCurve: Curves.easeOutCubic,
+                    switchOutCurve: Curves.easeInCubic,
+                    layoutBuilder: (currentChild, previousChildren) => Stack(
+                      alignment: Alignment.centerLeft,
+                      children: [
+                        ...previousChildren,
+                        ?currentChild,
+                      ],
+                    ),
+                    child: Text(
+                      previewLine,
+                      key: ValueKey(previewLine),
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        color: AppTheme.text,
+                        fontSize: 15,
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
                   ),
                 ],
               ),
@@ -668,7 +752,28 @@ class _NowPlayingSheetState extends State<NowPlayingSheet>
     final accent = theme.accent;
     final synced = player.lyrics.synced;
     final activeIdx = player.currentLyricIndex;
-    final style = theme.lyricsStyle == 'random' ? 'cinematic' : theme.lyricsStyle;
+    final safePrefStyle = _validLyricsStyles.contains(theme.lyricsStyle)
+        ? theme.lyricsStyle
+        : 'random';
+    final style = safePrefStyle == 'random' ? 'cinematic' : safePrefStyle;
+
+    _syncLyricKeys(track.id, synced.length);
+    final justOpenedLyrics = _lastLyricsTab != 1;
+    _lastLyricsTab = 1;
+    if (synced.isNotEmpty) {
+      if (justOpenedLyrics) {
+        _userScrollingLyrics = false;
+        _resumeCenterTimer?.cancel();
+        final targetIdx = activeIdx >= 0 ? activeIdx : 0;
+        _lastCenteredLyricIdx = activeIdx;
+        _scheduleCenterActiveLyric(targetIdx, instant: true);
+      } else if (activeIdx >= 0 &&
+          activeIdx != _lastCenteredLyricIdx &&
+          !_userScrollingLyrics) {
+        _lastCenteredLyricIdx = activeIdx;
+        _scheduleCenterActiveLyric(activeIdx);
+      }
+    }
 
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
@@ -679,7 +784,9 @@ class _NowPlayingSheetState extends State<NowPlayingSheet>
             children: [
               Expanded(
                 child: DropdownButtonFormField<String>(
-                  initialValue: theme.lyricsStyle,
+                  key: ValueKey('np_lyrics_$safePrefStyle'),
+                  initialValue: safePrefStyle,
+                  isExpanded: true,
                   isDense: true,
                   dropdownColor: const Color(0xFF101420),
                   style: const TextStyle(color: AppTheme.text, fontSize: 12.5),
@@ -761,42 +868,124 @@ class _NowPlayingSheetState extends State<NowPlayingSheet>
 
           const SizedBox(height: 12),
 
-          // Lyrics Display styled according to selected Desktop Lyrics Style
+          // Lyrics Display: smooth GPU-animated transitions + active line centered always
           Expanded(
             child: synced.isNotEmpty
-                ? ListView.builder(
-                    controller: _lyricsCtrl,
-                    itemCount: synced.length,
-                    itemBuilder: (ctx, i) {
-                      final line = synced[i];
-                      final isCur = i == activeIdx;
-                      final displayText = (_translated && _translatedLines[i] != null)
-                          ? _translatedLines[i]!
-                          : line.text;
-
-                      return GestureDetector(
-                        onTap: () {
-                          final ms = (line.timeSec * 1000 - player.lyricOffsetMs).round();
-                          if (ms >= 0) player.seek(Duration(milliseconds: ms));
+                ? LayoutBuilder(
+                    builder: (_, constraints) {
+                      final padY = math.max(120.0, constraints.maxHeight * 0.42);
+                      return NotificationListener<ScrollNotification>(
+                        onNotification: (notification) {
+                          if (notification is ScrollStartNotification &&
+                              notification.dragDetails != null) {
+                            _userScrollingLyrics = true;
+                            _resumeCenterTimer?.cancel();
+                          } else if (notification is ScrollEndNotification &&
+                              _userScrollingLyrics) {
+                            _resumeCenterTimer?.cancel();
+                            _resumeCenterTimer = Timer(const Duration(seconds: 2), () {
+                              if (!mounted) return;
+                              _userScrollingLyrics = false;
+                              final idx = player.currentLyricIndex;
+                              if (idx >= 0) {
+                                _lastCenteredLyricIdx = idx;
+                                _centerActiveLyric(idx);
+                              }
+                            });
+                          }
+                          return false;
                         },
-                        child: _buildStyledLyricRow(
-                          style: style,
-                          text: displayText,
-                          isCur: isCur,
-                          distance: (i - activeIdx).abs(),
-                          index: i,
-                          accent: accent,
+                        child: ShaderMask(
+                          shaderCallback: (bounds) => const LinearGradient(
+                            begin: Alignment.topCenter,
+                            end: Alignment.bottomCenter,
+                            colors: [
+                              Colors.transparent,
+                              Colors.white,
+                              Colors.white,
+                              Colors.transparent,
+                            ],
+                            stops: [0.0, 0.08, 0.92, 1.0],
+                          ).createShader(bounds),
+                          blendMode: BlendMode.dstIn,
+                          child: SingleChildScrollView(
+                            controller: _lyricsCtrl,
+                            physics: const BouncingScrollPhysics(),
+                            padding: EdgeInsets.symmetric(vertical: padY),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: List.generate(synced.length, (i) {
+                                final line = synced[i];
+                                final isCur = i == activeIdx;
+                                final distance = activeIdx >= 0 ? (i - activeIdx).abs() : i;
+                                final displayText =
+                                    (_translated && _translatedLines[i] != null)
+                                        ? _translatedLines[i]!
+                                        : line.text;
+
+                                return KeyedSubtree(
+                                  key: _lyricKeys[i],
+                                  child: GestureDetector(
+                                    behavior: HitTestBehavior.opaque,
+                                    onTap: () {
+                                      _userScrollingLyrics = false;
+                                      _resumeCenterTimer?.cancel();
+                                      _lastCenteredLyricIdx = i;
+                                      final ms =
+                                          (line.timeSec * 1000 - player.lyricOffsetMs).round();
+                                      if (ms >= 0) {
+                                        player.seek(Duration(milliseconds: ms));
+                                      }
+                                      _scheduleCenterActiveLyric(i);
+                                    },
+                                    child: _buildStyledLyricRow(
+                                      style: style,
+                                      text: displayText,
+                                      isCur: isCur,
+                                      distance: distance,
+                                      index: i,
+                                      accent: accent,
+                                    ),
+                                  ),
+                                );
+                              }),
+                            ),
+                          ),
                         ),
                       );
                     },
                   )
                 : (player.lyrics.plain != null && player.lyrics.plain!.isNotEmpty
-                    ? SingleChildScrollView(
-                        child: Text(
-                          (_translated && _translatedLines[0] != null)
-                              ? _translatedLines[0]!
-                              : player.lyrics.plain!,
-                          style: const TextStyle(color: AppTheme.text, fontSize: 15.5, height: 1.7),
+                    ? ShaderMask(
+                        shaderCallback: (bounds) => const LinearGradient(
+                          begin: Alignment.topCenter,
+                          end: Alignment.bottomCenter,
+                          colors: [
+                            Colors.transparent,
+                            Colors.white,
+                            Colors.white,
+                            Colors.transparent,
+                          ],
+                          stops: [0.0, 0.06, 0.94, 1.0],
+                        ).createShader(bounds),
+                        blendMode: BlendMode.dstIn,
+                        child: SingleChildScrollView(
+                          physics: const BouncingScrollPhysics(),
+                          padding: const EdgeInsets.symmetric(vertical: 28, horizontal: 8),
+                          child: Center(
+                            child: Text(
+                              (_translated && _translatedLines[0] != null)
+                                  ? _translatedLines[0]!
+                                  : player.lyrics.plain!,
+                              textAlign: TextAlign.center,
+                              style: const TextStyle(
+                                color: AppTheme.text,
+                                fontSize: 16,
+                                height: 1.85,
+                                fontWeight: FontWeight.w500,
+                              ),
+                            ),
+                          ),
                         ),
                       )
                     : const Center(
@@ -816,29 +1005,49 @@ class _NowPlayingSheetState extends State<NowPlayingSheet>
     required int index,
     required Color accent,
   }) {
+    const animDuration = Duration(milliseconds: 380);
+    const animCurve = Curves.easeOutCubic;
+
     if (style == 'verci-chat') {
       final isRight = index.isOdd;
-      return Align(
-        alignment: isRight ? Alignment.centerRight : Alignment.centerLeft,
-        child: Container(
-          margin: const EdgeInsets.symmetric(vertical: 5),
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-          constraints: const BoxConstraints(maxWidth: 280),
-          decoration: BoxDecoration(
-            color: isCur
-                ? (isRight ? accent : const Color(0xFF262A38))
-                : Colors.white.withValues(alpha: 0.06),
-            borderRadius: BorderRadius.circular(18),
-            border: Border.all(
-              color: isCur ? Colors.white.withValues(alpha: 0.25) : Colors.transparent,
-            ),
-          ),
-          child: Text(
-            text,
-            style: TextStyle(
-              color: isCur ? Colors.white : AppTheme.muted,
-              fontSize: isCur ? 16 : 13.5,
-              fontWeight: isCur ? FontWeight.bold : FontWeight.w500,
+      return AnimatedOpacity(
+        duration: animDuration,
+        curve: animCurve,
+        opacity: isCur ? 1.0 : math.max(0.32, 1.0 - distance * 0.18),
+        child: AnimatedScale(
+          duration: animDuration,
+          curve: animCurve,
+          scale: isCur ? 1.03 : 0.95,
+          child: Align(
+            alignment: isRight ? Alignment.centerRight : Alignment.centerLeft,
+            child: AnimatedContainer(
+              duration: animDuration,
+              curve: animCurve,
+              margin: const EdgeInsets.symmetric(vertical: 6),
+              padding: const EdgeInsets.symmetric(horizontal: 15, vertical: 10),
+              constraints: const BoxConstraints(maxWidth: 290),
+              decoration: BoxDecoration(
+                color: isCur
+                    ? (isRight ? accent : const Color(0xFF262A38))
+                    : Colors.white.withValues(alpha: 0.06),
+                borderRadius: BorderRadius.circular(18),
+                border: Border.all(
+                  color: isCur ? Colors.white.withValues(alpha: 0.28) : Colors.transparent,
+                ),
+                boxShadow: isCur
+                    ? [BoxShadow(color: accent.withValues(alpha: 0.28), blurRadius: 16)]
+                    : null,
+              ),
+              child: Text(
+                text,
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  color: isCur ? Colors.white : AppTheme.muted,
+                  fontSize: 15,
+                  fontWeight: isCur ? FontWeight.w700 : FontWeight.w500,
+                  height: 1.35,
+                ),
+              ),
             ),
           ),
         ),
@@ -846,43 +1055,75 @@ class _NowPlayingSheetState extends State<NowPlayingSheet>
     }
 
     if (style == 'verci-notifications') {
-      return Container(
-        margin: const EdgeInsets.symmetric(vertical: 5),
-        padding: const EdgeInsets.all(12),
-        decoration: BoxDecoration(
-          color: isCur ? accent.withValues(alpha: 0.22) : AppTheme.panelCard,
-          borderRadius: BorderRadius.circular(14),
-          border: Border.all(color: isCur ? accent : AppTheme.glassBorder),
-        ),
-        child: Row(
-          children: [
-            Icon(Icons.notifications_active_rounded, size: 16, color: isCur ? accent : AppTheme.muted),
-            const SizedBox(width: 10),
-            Expanded(
-              child: Text(
-                text,
-                style: TextStyle(
-                  color: isCur ? Colors.white : AppTheme.muted,
-                  fontSize: isCur ? 16 : 13.5,
-                  fontWeight: isCur ? FontWeight.w700 : FontWeight.w500,
-                ),
-              ),
+      return AnimatedOpacity(
+        duration: animDuration,
+        curve: animCurve,
+        opacity: isCur ? 1.0 : math.max(0.32, 1.0 - distance * 0.18),
+        child: AnimatedScale(
+          duration: animDuration,
+          curve: animCurve,
+          scale: isCur ? 1.03 : 0.95,
+          child: AnimatedContainer(
+            duration: animDuration,
+            curve: animCurve,
+            margin: const EdgeInsets.symmetric(vertical: 6),
+            padding: const EdgeInsets.all(13),
+            decoration: BoxDecoration(
+              color: isCur ? accent.withValues(alpha: 0.22) : AppTheme.panelCard,
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(color: isCur ? accent : AppTheme.glassBorder),
+              boxShadow: isCur
+                  ? [BoxShadow(color: accent.withValues(alpha: 0.22), blurRadius: 16)]
+                  : null,
             ),
-          ],
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Icon(
+                  Icons.notifications_active_rounded,
+                  size: 16,
+                  color: isCur ? accent : AppTheme.muted,
+                ),
+                const SizedBox(width: 10),
+                Flexible(
+                  child: Text(
+                    text,
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      color: isCur ? Colors.white : AppTheme.muted,
+                      fontSize: 15,
+                      fontWeight: isCur ? FontWeight.w700 : FontWeight.w500,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
         ),
       );
     }
 
     if (style == 'verci-code') {
-      return Padding(
-        padding: const EdgeInsets.symmetric(vertical: 4),
-        child: Text(
-          '${isCur ? '> ' : '  '}$text${isCur ? ' _' : ''}',
-          style: TextStyle(
-            fontFamily: 'monospace',
-            color: isCur ? const Color(0xFF34D399) : AppTheme.muted,
-            fontSize: isCur ? 15.5 : 13,
-            fontWeight: isCur ? FontWeight.bold : FontWeight.normal,
+      return AnimatedOpacity(
+        duration: animDuration,
+        curve: animCurve,
+        opacity: isCur ? 1.0 : math.max(0.32, 1.0 - distance * 0.16),
+        child: AnimatedScale(
+          duration: animDuration,
+          curve: animCurve,
+          scale: isCur ? 1.05 : 0.94,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(vertical: 7, horizontal: 8),
+            child: Text(
+              '${isCur ? '> ' : ''}$text${isCur ? ' _' : ''}',
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                fontFamily: 'monospace',
+                color: isCur ? const Color(0xFF34D399) : AppTheme.muted,
+                fontSize: 14.5,
+                fontWeight: isCur ? FontWeight.bold : FontWeight.normal,
+              ),
+            ),
           ),
         ),
       );
@@ -899,27 +1140,38 @@ class _NowPlayingSheetState extends State<NowPlayingSheet>
     }
 
     final double opacity = style == 'apple-music'
-        ? (isCur ? 1.0 : math.max(0.22, 1.0 - distance * 0.22))
-        : (isCur ? 1.0 : 0.45);
-    final double scaleSize = style == 'verci-fisheye'
-        ? (isCur ? 22 : math.max(12, 19 - distance * 2).toDouble())
-        : (isCur ? 20 : 15);
+        ? (isCur ? 1.0 : math.max(0.24, 1.0 - distance * 0.22))
+        : (isCur ? 1.0 : math.max(0.30, 0.72 - distance * 0.14));
+    final double targetScale = style == 'verci-fisheye'
+        ? (isCur ? 1.15 : math.max(0.76, 0.98 - distance * 0.08))
+        : (isCur ? 1.08 : (distance == 1 ? 0.94 : 0.88));
 
     return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 7),
-      child: Opacity(
+      padding: const EdgeInsets.symmetric(vertical: 9, horizontal: 10),
+      child: AnimatedOpacity(
+        duration: animDuration,
+        curve: animCurve,
         opacity: opacity,
-        child: Text(
-          decorated,
-          style: TextStyle(
-            color: isCur
-                ? (style == 'karaoke' ? accent : Colors.white)
-                : AppTheme.text,
-            fontSize: scaleSize,
-            fontWeight: isCur ? FontWeight.w800 : FontWeight.w600,
-            shadows: isCur
-                ? [Shadow(color: accent.withValues(alpha: 0.65), blurRadius: 18)]
-                : null,
+        child: AnimatedScale(
+          duration: const Duration(milliseconds: 420),
+          curve: animCurve,
+          scale: targetScale,
+          child: AnimatedDefaultTextStyle(
+            duration: animDuration,
+            curve: animCurve,
+            textAlign: TextAlign.center,
+            style: TextStyle(
+              color: isCur
+                  ? (style == 'karaoke' ? accent : Colors.white)
+                  : AppTheme.text,
+              fontSize: 18,
+              height: 1.38,
+              fontWeight: isCur ? FontWeight.w800 : FontWeight.w600,
+              shadows: isCur
+                  ? [Shadow(color: accent.withValues(alpha: 0.65), blurRadius: 20)]
+                  : null,
+            ),
+            child: Text(decorated, textAlign: TextAlign.center),
           ),
         ),
       ),

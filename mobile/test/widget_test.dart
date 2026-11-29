@@ -7,6 +7,10 @@ import 'package:mymusic_mobile/models/ytm_models.dart';
 import 'package:mymusic_mobile/services/app_update_service.dart';
 import 'package:mymusic_mobile/services/storage_service.dart';
 import 'package:mymusic_mobile/services/ytm_innertube_service.dart';
+import 'package:flutter/widgets.dart';
+import 'package:mymusic_mobile/ui/screens/settings_screen.dart';
+import 'package:mymusic_mobile/ui/widgets/mini_player.dart';
+import 'package:mymusic_mobile/ui/widgets/now_playing_sheet.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -88,6 +92,7 @@ void main() {
     expect(AppUpdateService.isNewerVersion('1.1.10', '1.1.9'), isTrue);
     expect(AppUpdateService.isNewerVersion('1.1.9.1', '1.1.9'), isTrue);
     expect(AppUpdateService.isNewerVersion('1.1.9.2', '1.1.9.1'), isTrue);
+    expect(AppUpdateService.isNewerVersion('1.1.9.3', '1.1.9.2'), isTrue);
     expect(AppUpdateService.isNewerVersion('1.1.9', '1.1.9.1'), isFalse);
     expect(AppUpdateService.isNewerVersion('1.1.9', '1.1.9'), isFalse);
     expect(AppUpdateService.isNewerVersion('1.1.8', '1.1.9'), isFalse);
@@ -168,7 +173,9 @@ void main() {
     expect(find.byType(MyMusicApp), findsOneWidget);
   });
 
-  testWidgets('Bottom navigation, Library tab, Drawer, and Back navigation work', (WidgetTester tester) async {
+  testWidgets('Bottom navigation shows Settings tab, Library tab, Drawer, and Settings handles unknown lyricsStyle', (WidgetTester tester) async {
+    await StorageService().patchSettings({'lyricsStyle': 'unsupported-desktop-style'});
+
     await tester.pumpWidget(const MyMusicApp());
     await tester.pump();
 
@@ -176,6 +183,7 @@ void main() {
     expect(find.text('Search'), findsOneWidget);
     expect(find.text('Library'), findsOneWidget);
     expect(find.text('Stats'), findsOneWidget);
+    expect(find.text('Settings'), findsOneWidget);
 
     await tester.tap(find.text('Library'));
     await tester.pump();
@@ -185,21 +193,45 @@ void main() {
     expect(find.text('Downloads'), findsWidgets);
     expect(find.text('YOUR PLAYLISTS (0)'), findsOneWidget);
 
-    await tester.tap(find.byTooltip('Settings'));
+    await tester.tap(find.text('Settings'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 350));
-    expect(find.byTooltip('Back'), findsOneWidget);
+    expect(find.byType(SettingsScreen), findsOneWidget);
     expect(find.text('Account & Cloud Sync'), findsOneWidget);
 
-    await tester.tap(find.byTooltip('Back'));
+    await tester.scrollUntilVisible(
+      find.text('Lyrics & Visual Animation'),
+      300,
+      scrollable: find.descendant(
+        of: find.byType(SettingsScreen),
+        matching: find.byType(Scrollable),
+      ).first,
+    );
     await tester.pump();
-    await tester.pump(const Duration(milliseconds: 350));
-    expect(find.byTooltip('Menu'), findsOneWidget);
+    expect(find.text('Lyrics & Visual Animation'), findsOneWidget);
 
     await tester.tap(find.byTooltip('Menu'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 350));
     expect(find.text('PLAYLISTS'), findsOneWidget);
+  });
+
+  testWidgets('NowPlayingSheet Lyrics tab renders centered animated lyrics', (WidgetTester tester) async {
+    await tester.pumpWidget(const MyMusicApp());
+    await tester.pump();
+
+    // Open NowPlayingSheet via MiniPlayer tap
+    await tester.tap(find.byType(MiniPlayer));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(find.byType(NowPlayingSheet), findsOneWidget);
+
+    final lyricsTab = find.text('Lyrics');
+    expect(lyricsTab, findsOneWidget);
+    await tester.tap(lyricsTab);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 350));
+    expect(find.text('Sync'), findsOneWidget);
   });
 
 }
