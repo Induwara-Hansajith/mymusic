@@ -94,7 +94,7 @@ class _WrappedScreenState extends State<WrappedScreen> {
     }).toList();
 
     return ListView(
-      padding: const EdgeInsets.fromLTRB(16, 6, 16, 120),
+      padding: const EdgeInsets.fromLTRB(16, 6, 16, 24),
       children: [
         const Text(
           'Listening Analytics',

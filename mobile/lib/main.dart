@@ -2,7 +2,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
-import 'package:just_audio_background/just_audio_background.dart';
+import 'services/media_handler.dart';
 import 'services/storage_service.dart';
 import 'services/auth_sync_service.dart';
 import 'services/app_update_service.dart';
@@ -24,16 +24,12 @@ Future<void> main() async {
     systemNavigationBarIconBrightness: Brightness.light,
   ));
 
-  try {
-    await JustAudioBackground.init(
-      androidNotificationChannelId: 'com.induw.mymusic.channel.audio',
-      androidNotificationChannelName: 'My Music Playback',
-      androidNotificationOngoing: true,
-      androidNotificationIcon: 'mipmap/ic_launcher',
-    );
-  } catch (e) {
-    debugPrint('[main] JustAudioBackground init warning: $e');
-  }
+  await MediaNotificationBridge.init();
+  unawaited(
+    const MethodChannel('com.induw.mymusic/native')
+        .invokeMethod('requestNotificationPermission')
+        .catchError((_) => null),
+  );
 
   await StorageService().init();
   unawaited(AuthSyncService().init());

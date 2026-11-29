@@ -102,7 +102,7 @@ class PlaylistScreen extends StatelessWidget {
     final n = currentPl.tracks.length;
 
     final body = ListView(
-      padding: const EdgeInsets.fromLTRB(16, 6, 16, 120),
+      padding: const EdgeInsets.fromLTRB(16, 6, 16, 24),
       children: [
         DesktopContextHeader(
           type: 'Playlist',

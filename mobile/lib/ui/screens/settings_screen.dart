@@ -68,7 +68,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     final isSignedIn = _auth.isSignedIn;
 
     return ListView(
-      padding: const EdgeInsets.fromLTRB(16, 4, 16, 120),
+      padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
       children: [
         const Padding(
           padding: EdgeInsets.only(top: 6, bottom: 14),

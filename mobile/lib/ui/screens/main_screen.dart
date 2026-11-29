@@ -15,13 +15,14 @@ import '../widgets/mini_player.dart';
 import 'browse_screens.dart';
 import 'collection_screens.dart';
 import 'home_screen.dart';
+import 'library_screen.dart';
 import 'playlist_screen.dart';
 import 'search_screen.dart';
 import 'settings_screen.dart';
 import 'wrapped_screen.dart';
 
 class _NavRoute {
-  final String view; // home, search, liked, recent, downloads, stats, settings, localpl, album, artist, ytplaylist
+  final String view; // liked, recent, downloads, settings, localpl, album, artist, ytplaylist
   final String? id;
   final String? extra;
 
@@ -36,18 +37,29 @@ class MainScreen extends StatefulWidget {
 }
 
 class _MainScreenState extends State<MainScreen> {
+  static const int _tabHome = 0;
+  static const int _tabSearch = 1;
+  static const int _tabLibrary = 2;
+  static const int _tabStats = 3;
+
   final GlobalKey<ScaffoldState> _scaffoldKey = GlobalKey<ScaffoldState>();
   final TextEditingController _searchCtrl = TextEditingController();
   final FocusNode _searchFocus = FocusNode();
   final AuthSyncService _auth = AuthSyncService();
   final AppUpdateService _updater = AppUpdateService();
 
-  final List<_NavRoute> _back = [];
-  final List<_NavRoute> _fwd = [];
-  _NavRoute _current = const _NavRoute('home');
+  int _activeTab = _tabHome;
+  final List<List<_NavRoute>> _tabStacks = [[], [], [], []];
   bool _showSuggestions = false;
   StreamSubscription<String?>? _errSub;
   bool _updateDialogOpen = false;
+
+  _NavRoute? get _currentOverlay {
+    final stack = _tabStacks[_activeTab];
+    return stack.isNotEmpty ? stack.last : null;
+  }
+
+  bool get _canGoBack => _tabStacks[_activeTab].isNotEmpty;
 
   @override
   void initState() {
@@ -69,7 +81,9 @@ class _MainScreenState extends State<MainScreen> {
     });
     _searchFocus.addListener(() {
       if (mounted) {
-        setState(() => _showSuggestions = _searchFocus.hasFocus);
+        setState(() {
+          _showSuggestions = _searchFocus.hasFocus && _searchCtrl.text.trim().isNotEmpty;
+        });
       }
     });
     WidgetsBinding.instance.addPostFrameCallback((_) => _onUpdateChanged());
@@ -214,32 +228,62 @@ class _MainScreenState extends State<MainScreen> {
     super.dispose();
   }
 
-  void _go(String view, {String? id, String? extra}) {
-    if (_current.view == view && _current.id == id && _current.extra == extra) return;
+  void _selectTab(int index, {bool popToRoot = false}) {
     setState(() {
-      _back.add(_current);
-      if (_back.length > 40) _back.removeAt(0);
-      _fwd.clear();
-      _current = _NavRoute(view, id: id, extra: extra);
+      if (_activeTab == index || popToRoot) {
+        _tabStacks[index].clear();
+      }
+      _activeTab = index;
+      _showSuggestions = false;
+    });
+    _searchFocus.unfocus();
+  }
+
+  void _go(String view, {String? id, String? extra}) {
+    if (view == 'home') {
+      _selectTab(_tabHome, popToRoot: true);
+      return;
+    }
+    if (view == 'search') {
+      _selectTab(_tabSearch, popToRoot: true);
+      return;
+    }
+    if (view == 'library') {
+      _selectTab(_tabLibrary, popToRoot: true);
+      return;
+    }
+    if (view == 'stats') {
+      _selectTab(_tabStats, popToRoot: true);
+      return;
+    }
+
+    final stack = _tabStacks[_activeTab];
+    if (stack.isNotEmpty) {
+      final top = stack.last;
+      if (top.view == view && top.id == id && top.extra == extra) return;
+    }
+    setState(() {
+      stack.add(_NavRoute(view, id: id, extra: extra));
+      if (stack.length > 30) stack.removeAt(0);
       _showSuggestions = false;
     });
     _searchFocus.unfocus();
   }
 
   void _navBack() {
-    if (_back.isEmpty) return;
-    setState(() {
-      _fwd.add(_current);
-      _current = _back.removeLast();
-    });
-  }
-
-  void _navFwd() {
-    if (_fwd.isEmpty) return;
-    setState(() {
-      _back.add(_current);
-      _current = _fwd.removeLast();
-    });
+    if (_showSuggestions) {
+      setState(() => _showSuggestions = false);
+      _searchFocus.unfocus();
+      return;
+    }
+    final stack = _tabStacks[_activeTab];
+    if (stack.isNotEmpty) {
+      setState(() => stack.removeLast());
+      return;
+    }
+    if (_activeTab != _tabHome) {
+      setState(() => _activeTab = _tabHome);
+    }
   }
 
   void _submitSearch(String q) {
@@ -247,7 +291,7 @@ class _MainScreenState extends State<MainScreen> {
     if (trimmed.isEmpty) return;
     _searchCtrl.text = trimmed;
     context.read<SearchProvider>().executeSearch(trimmed);
-    _go('search', extra: trimmed);
+    _selectTab(_tabSearch, popToRoot: true);
   }
 
   void _showCreatePlaylistDialog() {
@@ -289,21 +333,8 @@ class _MainScreenState extends State<MainScreen> {
     );
   }
 
-  Widget _buildActiveView() {
-    switch (_current.view) {
-      case 'home':
-        return HomeScreen(
-          onNavigate: (v) => _go(v),
-          onOpenAlbum: (id) => _go('album', id: id),
-          onOpenArtist: (id, name) => _go('artist', id: id, extra: name),
-          onOpenYtPlaylist: (id) => _go('ytplaylist', id: id),
-        );
-      case 'search':
-        return SearchScreen(
-          onOpenAlbum: (id) => _go('album', id: id),
-          onOpenArtist: (id, name) => _go('artist', id: id, extra: name),
-          onOpenYtPlaylist: (id) => _go('ytplaylist', id: id),
-        );
+  Widget _buildOverlayView(_NavRoute route) {
+    switch (route.view) {
       case 'liked':
         return LikedSongsView(
           onOpenAlbum: (id) => _go('album', id: id),
@@ -319,42 +350,40 @@ class _MainScreenState extends State<MainScreen> {
           onOpenAlbum: (id) => _go('album', id: id),
           onOpenArtist: (id, name) => _go('artist', id: id, extra: name),
         );
-      case 'stats':
-        return WrappedScreen(
-          onOpenArtist: (id, name) => _go('artist', id: id, extra: name),
-        );
       case 'settings':
         return const SettingsScreen();
       case 'album':
         return AlbumDetailView(
-          albumId: _current.id ?? '',
+          albumId: route.id ?? '',
           onOpenAlbum: (id) => _go('album', id: id),
           onOpenArtist: (id, name) => _go('artist', id: id, extra: name),
         );
       case 'artist':
         return ArtistDetailView(
-          artistId: _current.id ?? '',
-          fallbackName: _current.extra,
+          artistId: route.id ?? '',
+          fallbackName: route.extra,
           onOpenAlbum: (id) => _go('album', id: id),
           onOpenArtist: (id, name) => _go('artist', id: id, extra: name),
           onOpenYtPlaylist: (id) => _go('ytplaylist', id: id),
         );
       case 'ytplaylist':
         return YtPlaylistDetailView(
-          playlistId: _current.id ?? '',
+          playlistId: route.id ?? '',
           onOpenAlbum: (id) => _go('album', id: id),
           onOpenArtist: (id, name) => _go('artist', id: id, extra: name),
         );
       case 'localpl':
         final pls = context.watch<LibraryProvider>().playlists;
-        final match = pls.where((p) => p.id == _current.id).toList();
+        final match = pls.where((p) => p.id == route.id).toList();
         if (match.isEmpty) {
-          return const Center(child: Text('Playlist not found.', style: TextStyle(color: AppTheme.muted)));
+          return const Center(
+            child: Text('Playlist not found.', style: TextStyle(color: AppTheme.muted)),
+          );
         }
         return PlaylistScreen(
           playlist: match.first,
           embedded: true,
-          onDeleted: () => _go('home'),
+          onDeleted: _navBack,
           onOpenAlbum: (id) => _go('album', id: id),
           onOpenArtist: (id, name) => _go('artist', id: id, extra: name),
         );
@@ -368,6 +397,8 @@ class _MainScreenState extends State<MainScreen> {
     final search = context.watch<SearchProvider>();
     final theme = context.watch<ThemeProvider>();
     final accent = theme.accent;
+    final overlay = _currentOverlay;
+    final inSettings = overlay?.view == 'settings';
 
     final Color syncDotColor;
     switch (_auth.syncStatus) {
@@ -383,16 +414,17 @@ class _MainScreenState extends State<MainScreen> {
     }
 
     return PopScope(
-      canPop: _back.isEmpty,
+      canPop: !_showSuggestions && _tabStacks[_activeTab].isEmpty && _activeTab == _tabHome,
       onPopInvokedWithResult: (didPop, _) {
-        if (!didPop && _back.isNotEmpty) {
+        if (!didPop) {
           _navBack();
         }
       },
       child: Scaffold(
         key: _scaffoldKey,
         backgroundColor: AppTheme.bg,
-        drawer: _buildDesktopSidebarDrawer(accent),
+        resizeToAvoidBottomInset: false,
+        drawer: _buildSidebarDrawer(accent, theme.accentLight),
         body: AuroraBackdrop(
           child: SafeArea(
             bottom: false,
@@ -400,42 +432,29 @@ class _MainScreenState extends State<MainScreen> {
               children: [
                 Column(
                   children: [
-                    // Desktop Topbar (`#topbar`: Menu + Back/Fwd + Search Pill + Account/Sync Pill)
+                    // Clean Mobile Topbar (Menu/Back + Search Pill + Settings + Account/Sync Pill)
                     Container(
                       height: 58,
                       padding: const EdgeInsets.symmetric(horizontal: 10),
                       child: Row(
                         children: [
                           IconButton(
-                            icon: const Icon(Icons.menu_rounded, color: AppTheme.text, size: 22),
-                            tooltip: 'Menu',
-                            onPressed: () => _scaffoldKey.currentState?.openDrawer(),
-                          ),
-                          IconButton(
-                            constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
-                            padding: EdgeInsets.zero,
                             icon: Icon(
-                              Icons.chevron_left_rounded,
-                              color: _back.isNotEmpty ? AppTheme.text : AppTheme.muted.withValues(alpha: 0.35),
-                              size: 24,
+                              _canGoBack
+                                  ? Icons.arrow_back_ios_new_rounded
+                                  : Icons.menu_rounded,
+                              color: AppTheme.text,
+                              size: _canGoBack ? 20 : 23,
                             ),
-                            onPressed: _back.isNotEmpty ? _navBack : null,
+                            tooltip: _canGoBack ? 'Back' : 'Menu',
+                            onPressed: _canGoBack
+                                ? _navBack
+                                : () => _scaffoldKey.currentState?.openDrawer(),
                           ),
-                          IconButton(
-                            constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
-                            padding: EdgeInsets.zero,
-                            icon: Icon(
-                              Icons.chevron_right_rounded,
-                              color: _fwd.isNotEmpty ? AppTheme.text : AppTheme.muted.withValues(alpha: 0.35),
-                              size: 24,
-                            ),
-                            onPressed: _fwd.isNotEmpty ? _navFwd : null,
-                          ),
-                          const SizedBox(width: 4),
-                          // Search Pill (`#searchWrap`)
+                          const SizedBox(width: 2),
                           Expanded(
                             child: Container(
-                              height: 38,
+                              height: 39,
                               decoration: BoxDecoration(
                                 color: Colors.white.withValues(alpha: 0.06),
                                 borderRadius: BorderRadius.circular(999),
@@ -461,26 +480,55 @@ class _MainScreenState extends State<MainScreen> {
                                         hintStyle: TextStyle(color: AppTheme.muted, fontSize: 13),
                                         border: InputBorder.none,
                                         isDense: true,
-                                        contentPadding: EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                                        contentPadding:
+                                            EdgeInsets.symmetric(horizontal: 14, vertical: 8),
                                       ),
                                     ),
                                   ),
+                                  if (_searchCtrl.text.isNotEmpty)
+                                    IconButton(
+                                      constraints:
+                                          const BoxConstraints(minWidth: 28, minHeight: 28),
+                                      padding: EdgeInsets.zero,
+                                      tooltip: 'Clear search',
+                                      icon: const Icon(Icons.close_rounded,
+                                          color: AppTheme.muted, size: 17),
+                                      onPressed: () {
+                                        _searchCtrl.clear();
+                                        search.onQueryChanged('');
+                                        setState(() => _showSuggestions = false);
+                                      },
+                                    ),
                                   IconButton(
-                                    constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
+                                    constraints:
+                                        const BoxConstraints(minWidth: 34, minHeight: 34),
                                     padding: EdgeInsets.zero,
-                                    icon: const Icon(Icons.search_rounded, color: AppTheme.muted, size: 18),
+                                    tooltip: 'Search',
+                                    icon: const Icon(Icons.search_rounded,
+                                        color: AppTheme.muted, size: 19),
                                     onPressed: () => _submitSearch(_searchCtrl.text),
                                   ),
                                 ],
                               ),
                             ),
                           ),
-                          const SizedBox(width: 8),
-                          // Account & Cloud Sync Pill (`#topbarAuthBtn`)
+                          const SizedBox(width: 6),
+                          IconButton(
+                            constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
+                            padding: EdgeInsets.zero,
+                            tooltip: 'Settings',
+                            icon: Icon(
+                              inSettings ? Icons.settings_rounded : Icons.settings_outlined,
+                              color: inSettings ? accent : AppTheme.muted,
+                              size: 21,
+                            ),
+                            onPressed: () => inSettings ? _navBack() : _go('settings'),
+                          ),
+                          const SizedBox(width: 4),
                           GestureDetector(
                             onTap: () => showDesktopAuthModal(context),
                             child: Container(
-                              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+                              padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 5),
                               decoration: BoxDecoration(
                                 color: Colors.white.withValues(alpha: 0.06),
                                 borderRadius: BorderRadius.circular(999),
@@ -496,7 +544,8 @@ class _MainScreenState extends State<MainScreen> {
                                         ? NetworkImage(_auth.avatarUrl)
                                         : null,
                                     child: _auth.avatarUrl.isEmpty
-                                        ? const Icon(Icons.person_outline_rounded, size: 15, color: AppTheme.text)
+                                        ? const Icon(Icons.person_outline_rounded,
+                                            size: 15, color: AppTheme.text)
                                         : null,
                                   ),
                                   const SizedBox(width: 5),
@@ -516,17 +565,61 @@ class _MainScreenState extends State<MainScreen> {
                       ),
                     ),
 
-                    // Main Content Area
-                    Expanded(child: _buildActiveView()),
+                    // Main Content Area (preserves scroll/state across root tabs)
+                    Expanded(
+                      child: Stack(
+                        children: [
+                          Visibility(
+                            visible: overlay == null,
+                            maintainState: true,
+                            child: IndexedStack(
+                              index: _activeTab,
+                              children: [
+                                HomeScreen(
+                                  onNavigate: (v) => _go(v),
+                                  onOpenAlbum: (id) => _go('album', id: id),
+                                  onOpenArtist: (id, name) =>
+                                      _go('artist', id: id, extra: name),
+                                  onOpenYtPlaylist: (id) => _go('ytplaylist', id: id),
+                                ),
+                                SearchScreen(
+                                  onOpenAlbum: (id) => _go('album', id: id),
+                                  onOpenArtist: (id, name) =>
+                                      _go('artist', id: id, extra: name),
+                                  onOpenYtPlaylist: (id) => _go('ytplaylist', id: id),
+                                ),
+                                LibraryScreen(
+                                  onOpenPlaylist: (id) => _go('localpl', id: id),
+                                  onNavigate: (v) => _go(v),
+                                  onOpenAlbum: (id) => _go('album', id: id),
+                                  onOpenArtist: (id, name) =>
+                                      _go('artist', id: id, extra: name),
+                                  onCreatePlaylist: _showCreatePlaylistDialog,
+                                ),
+                                WrappedScreen(
+                                  onOpenArtist: (id, name) =>
+                                      _go('artist', id: id, extra: name),
+                                ),
+                              ],
+                            ),
+                          ),
+                          if (overlay != null) Positioned.fill(child: _buildOverlayView(overlay)),
+                        ],
+                      ),
+                    ),
+
+                    // Docked Player Bar + Bottom Navigation Bar
+                    const MiniPlayer(includeBottomSafeArea: false),
+                    _buildBottomNavBar(accent, theme.accentLight),
                   ],
                 ),
 
-                // Autocomplete Suggestions Dropdown (`#sugg`)
+                // Autocomplete Suggestions Dropdown
                 if (_showSuggestions && search.suggestions.isNotEmpty)
                   Positioned(
                     top: 56,
-                    left: 52,
-                    right: 52,
+                    left: 50,
+                    right: 50,
                     child: Material(
                       color: const Color(0xF0101520),
                       borderRadius: BorderRadius.circular(12),
@@ -550,14 +643,16 @@ class _MainScreenState extends State<MainScreen> {
                                 padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
                                 child: Row(
                                   children: [
-                                    const Icon(Icons.search_rounded, color: AppTheme.muted, size: 15),
+                                    const Icon(Icons.search_rounded,
+                                        color: AppTheme.muted, size: 15),
                                     const SizedBox(width: 10),
                                     Expanded(
                                       child: Text(
                                         sug,
                                         maxLines: 1,
                                         overflow: TextOverflow.ellipsis,
-                                        style: const TextStyle(color: AppTheme.text, fontSize: 13.5),
+                                        style: const TextStyle(
+                                            color: AppTheme.text, fontSize: 13.5),
                                       ),
                                     ),
                                   ],
@@ -569,14 +664,6 @@ class _MainScreenState extends State<MainScreen> {
                       ),
                     ),
                   ),
-
-                // Docked Desktop Player Bar (`#playerbar`)
-                const Positioned(
-                  left: 0,
-                  right: 0,
-                  bottom: 0,
-                  child: MiniPlayer(),
-                ),
               ],
             ),
           ),
@@ -585,11 +672,73 @@ class _MainScreenState extends State<MainScreen> {
     );
   }
 
-  /// Exact Desktop `#sidebar` Drawer
-  Widget _buildDesktopSidebarDrawer(Color accent) {
+  Widget _buildBottomNavBar(Color accent, Color accentLight) {
+    final hasOverlay = _currentOverlay != null;
+    final items = <(int, IconData, IconData, String)>[
+      (_tabHome, Icons.home_outlined, Icons.home_rounded, 'Home'),
+      (_tabSearch, Icons.search_rounded, Icons.search_rounded, 'Search'),
+      (_tabLibrary, Icons.library_music_outlined, Icons.library_music_rounded, 'Library'),
+      (_tabStats, Icons.bar_chart_rounded, Icons.bar_chart_rounded, 'Stats'),
+    ];
+
+    return Container(
+      decoration: const BoxDecoration(
+        color: AppTheme.playerbarBg,
+        border: Border(top: BorderSide(color: AppTheme.glassBorder)),
+      ),
+      child: SafeArea(
+        top: false,
+        child: SizedBox(
+          height: 58,
+          child: Row(
+            children: items.map((item) {
+              final idx = item.$1;
+              final active = !hasOverlay && _activeTab == idx;
+              return Expanded(
+                child: InkWell(
+                  onTap: () => _selectTab(idx),
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      AnimatedContainer(
+                        duration: const Duration(milliseconds: 180),
+                        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+                        decoration: BoxDecoration(
+                          color: active ? accent.withValues(alpha: 0.18) : Colors.transparent,
+                          borderRadius: BorderRadius.circular(999),
+                        ),
+                        child: Icon(
+                          active ? item.$3 : item.$2,
+                          color: active ? accentLight : AppTheme.muted,
+                          size: 21,
+                        ),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        item.$4,
+                        maxLines: 1,
+                        style: TextStyle(
+                          color: active ? AppTheme.text : AppTheme.muted,
+                          fontSize: 11,
+                          fontWeight: active ? FontWeight.w700 : FontWeight.w500,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              );
+            }).toList(),
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// Slide-out Sidebar Drawer (Playlists, Quick Collections, Settings)
+  Widget _buildSidebarDrawer(Color accent, Color accentLight) {
     final playlists = context.watch<LibraryProvider>().playlists;
     return Drawer(
-      width: 264,
+      width: 270,
       backgroundColor: AppTheme.sidebarBg,
       child: SafeArea(
         child: Column(
@@ -608,28 +757,57 @@ class _MainScreenState extends State<MainScreen> {
                       gradient: LinearGradient(
                         begin: Alignment.topLeft,
                         end: Alignment.bottomRight,
-                        colors: [accent, AppTheme.accentDarkFromHue(context.read<ThemeProvider>().hue)],
+                        colors: [
+                          accent,
+                          AppTheme.accentDarkFromHue(context.read<ThemeProvider>().hue),
+                        ],
                       ),
                     ),
                     child: const Icon(Icons.music_note_rounded, color: Colors.white, size: 17),
                   ),
                   const SizedBox(width: 10),
-                  const Text(
-                    'My Music',
-                    style: TextStyle(color: AppTheme.text, fontSize: 17, fontWeight: FontWeight.w700),
+                  const Expanded(
+                    child: Text(
+                      'My Music',
+                      style: TextStyle(
+                        color: AppTheme.text,
+                        fontSize: 17,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ),
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                    decoration: BoxDecoration(
+                      color: Colors.white.withValues(alpha: 0.06),
+                      borderRadius: BorderRadius.circular(999),
+                      border: Border.all(color: AppTheme.glassBorder),
+                    ),
+                    child: Text(
+                      'v${_updater.currentVersion}',
+                      style: const TextStyle(color: AppTheme.muted, fontSize: 10.5),
+                    ),
                   ),
                 ],
               ),
             ),
 
-            // 7 Desktop Nav Items
-            _sidebarNavItem('home', Icons.home_rounded, 'Home'),
-            _sidebarNavItem('search', Icons.search_rounded, 'Search'),
-            _sidebarNavItem('liked', Icons.favorite_rounded, 'Liked Songs'),
-            _sidebarNavItem('recent', Icons.history_rounded, 'Recently Played'),
-            _sidebarNavItem('downloads', Icons.download_rounded, 'Downloads'),
-            _sidebarNavItem('stats', Icons.bar_chart_rounded, 'Stats'),
-            _sidebarNavItem('settings', Icons.settings_rounded, 'Settings'),
+            _sidebarNavItem('home', Icons.home_rounded, 'Home', accentLight,
+                active: _currentOverlay == null && _activeTab == _tabHome),
+            _sidebarNavItem('search', Icons.search_rounded, 'Search', accentLight,
+                active: _currentOverlay == null && _activeTab == _tabSearch),
+            _sidebarNavItem('library', Icons.library_music_rounded, 'Library', accentLight,
+                active: _currentOverlay == null && _activeTab == _tabLibrary),
+            _sidebarNavItem('liked', Icons.favorite_rounded, 'Liked Songs', accentLight,
+                active: _currentOverlay?.view == 'liked'),
+            _sidebarNavItem('recent', Icons.history_rounded, 'Recently Played', accentLight,
+                active: _currentOverlay?.view == 'recent'),
+            _sidebarNavItem('downloads', Icons.download_rounded, 'Downloads', accentLight,
+                active: _currentOverlay?.view == 'downloads'),
+            _sidebarNavItem('stats', Icons.bar_chart_rounded, 'Stats', accentLight,
+                active: _currentOverlay == null && _activeTab == _tabStats),
+            _sidebarNavItem('settings', Icons.settings_rounded, 'Settings', accentLight,
+                active: _currentOverlay?.view == 'settings'),
 
             // Playlists Header + Import & Create buttons
             Padding(
@@ -653,7 +831,8 @@ class _MainScreenState extends State<MainScreen> {
                         constraints: const BoxConstraints(minWidth: 30, minHeight: 30),
                         padding: EdgeInsets.zero,
                         tooltip: 'Import playlist (Spotify, YouTube, CSV)',
-                        icon: const Icon(Icons.file_download_outlined, color: AppTheme.muted, size: 18),
+                        icon: const Icon(Icons.file_download_outlined,
+                            color: AppTheme.muted, size: 18),
                         onPressed: () {
                           Navigator.pop(context);
                           showImportPlaylistModal(
@@ -682,19 +861,22 @@ class _MainScreenState extends State<MainScreen> {
               child: playlists.isEmpty
                   ? const Padding(
                       padding: EdgeInsets.symmetric(horizontal: 18, vertical: 8),
-                      child: Text('No playlists yet', style: TextStyle(color: AppTheme.muted, fontSize: 12.5)),
+                      child: Text('No playlists yet',
+                          style: TextStyle(color: AppTheme.muted, fontSize: 12.5)),
                     )
                   : ListView.builder(
                       padding: const EdgeInsets.symmetric(horizontal: 8),
                       itemCount: playlists.length,
                       itemBuilder: (_, i) {
                         final pl = playlists[i];
-                        final active = _current.view == 'localpl' && _current.id == pl.id;
+                        final active =
+                            _currentOverlay?.view == 'localpl' && _currentOverlay?.id == pl.id;
                         return ListTile(
                           dense: true,
                           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
                           tileColor: active ? AppTheme.bg3 : Colors.transparent,
-                          leading: Icon(Icons.music_note_rounded, color: active ? accent : AppTheme.muted, size: 17),
+                          leading: Icon(Icons.music_note_rounded,
+                              color: active ? accent : AppTheme.muted, size: 17),
                           title: Text(
                             pl.name,
                             maxLines: 1,
@@ -719,8 +901,13 @@ class _MainScreenState extends State<MainScreen> {
     );
   }
 
-  Widget _sidebarNavItem(String view, IconData icon, String label) {
-    final active = _current.view == view;
+  Widget _sidebarNavItem(
+    String view,
+    IconData icon,
+    String label,
+    Color accentLight, {
+    required bool active,
+  }) {
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 1),
       child: ListTile(
@@ -728,7 +915,7 @@ class _MainScreenState extends State<MainScreen> {
         visualDensity: VisualDensity.compact,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
         tileColor: active ? AppTheme.bg3 : Colors.transparent,
-        leading: Icon(icon, color: active ? AppTheme.text : AppTheme.muted, size: 20),
+        leading: Icon(icon, color: active ? accentLight : AppTheme.muted, size: 20),
         title: Text(
           label,
           style: TextStyle(

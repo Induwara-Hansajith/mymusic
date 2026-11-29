@@ -43,7 +43,7 @@
           </intent-filter>
         </service>
 
-        <receiver android:name="androidx.media.session.MediaButtonReceiver"
+        <receiver android:name="com.ryanheise.audioservice.MediaButtonReceiver"
             android:exported="true">
           <intent-filter>
             <action android:name="android.intent.action.MEDIA_BUTTON" />

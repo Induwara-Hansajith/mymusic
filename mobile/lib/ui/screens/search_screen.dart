@@ -37,7 +37,7 @@ class SearchScreen extends StatelessWidget {
     final res = search.ytmResult;
 
     return ListView(
-      padding: const EdgeInsets.fromLTRB(16, 4, 16, 120),
+      padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
       children: [
         Padding(
           padding: const EdgeInsets.only(top: 6, bottom: 12),

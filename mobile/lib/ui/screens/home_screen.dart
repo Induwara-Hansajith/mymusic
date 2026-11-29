@@ -136,7 +136,7 @@ class _HomeScreenState extends State<HomeScreen> {
       backgroundColor: AppTheme.panelOpaque,
       onRefresh: _loadFeed,
       child: ListView(
-        padding: const EdgeInsets.fromLTRB(16, 4, 16, 120),
+        padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
         children: [
           const Padding(
             padding: EdgeInsets.only(top: 6, bottom: 12),

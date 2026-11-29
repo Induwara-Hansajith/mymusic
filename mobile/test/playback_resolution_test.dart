@@ -1,6 +1,8 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:just_audio/just_audio.dart';
-import 'package:just_audio_background/just_audio_background.dart';
+import 'package:audio_service/audio_service.dart';
+import 'package:mymusic_mobile/models/track.dart';
+import 'package:mymusic_mobile/services/media_handler.dart';
 import 'package:mymusic_mobile/services/audio_player_service.dart';
 import 'package:mymusic_mobile/services/youtube_service.dart';
 
@@ -104,4 +106,64 @@ void main() {
           reason: 'Track ${track.title} uses stale dead videoId ${track.cleanId}');
     }
   });
+
+  test('MediaNotificationBridge exposes skip, play/pause, stop, and seek controls', () {
+    final playingState = MediaNotificationBridge.buildPlaybackState(
+      playing: true,
+      processingState: ProcessingState.ready,
+      isLoading: false,
+      position: const Duration(seconds: 42),
+      bufferedPosition: const Duration(seconds: 90),
+      speed: 1.0,
+      loopMode: LoopMode.all,
+      shuffleEnabled: true,
+      queueIndex: 2,
+    );
+
+    expect(
+      playingState.controls.map((c) => c.action).toList(),
+      [
+        MediaAction.skipToPrevious,
+        MediaAction.pause,
+        MediaAction.skipToNext,
+        MediaAction.stop,
+      ],
+    );
+    expect(playingState.androidCompactActionIndices, [0, 1, 2]);
+    expect(playingState.systemActions.contains(MediaAction.seek), isTrue);
+    expect(playingState.systemActions.contains(MediaAction.skipToNext), isTrue);
+    expect(playingState.systemActions.contains(MediaAction.skipToPrevious), isTrue);
+    expect(playingState.processingState, AudioProcessingState.ready);
+    expect(playingState.playing, isTrue);
+    expect(playingState.repeatMode, AudioServiceRepeatMode.all);
+    expect(playingState.shuffleMode, AudioServiceShuffleMode.all);
+
+    final transitionState = MediaNotificationBridge.buildPlaybackState(
+      playing: false,
+      processingState: ProcessingState.idle,
+      isLoading: true,
+      position: Duration.zero,
+      bufferedPosition: Duration.zero,
+      speed: 1.0,
+      loopMode: LoopMode.off,
+      shuffleEnabled: false,
+    );
+    expect(transitionState.processingState, AudioProcessingState.loading);
+    expect(transitionState.controls[1].action, MediaAction.play);
+
+    final item = MediaNotificationBridge.toMediaItem(
+      const Track(
+        id: 'yt:abc',
+        title: 'Midnight',
+        artist: 'Luna',
+        durationSec: 200,
+        thumb: 'https://i.ytimg.com/vi/abc/maxresdefault.jpg',
+      ),
+      contextTitle: 'Night Drive',
+    );
+    expect(item.album, 'Night Drive');
+    expect(item.duration, const Duration(seconds: 200));
+    expect(item.artUri.toString(), 'https://i.ytimg.com/vi/abc/hqdefault.jpg');
+  });
+
 }

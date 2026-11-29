@@ -27,7 +27,7 @@ class LikedSongsView extends StatelessWidget {
     final n = list.length;
 
     return ListView(
-      padding: const EdgeInsets.fromLTRB(16, 6, 16, 120),
+      padding: const EdgeInsets.fromLTRB(16, 6, 16, 24),
       children: [
         DesktopContextHeader(
           type: 'Playlist',
@@ -134,7 +134,7 @@ class RecentlyPlayedView extends StatelessWidget {
     final list = library.recentTracks;
 
     return ListView(
-      padding: const EdgeInsets.fromLTRB(16, 6, 16, 120),
+      padding: const EdgeInsets.fromLTRB(16, 6, 16, 24),
       children: [
         DesktopContextHeader(
           type: 'History',
@@ -212,7 +212,7 @@ class DownloadsView extends StatelessWidget {
         final active = dl.activeTracks;
 
         return ListView(
-          padding: const EdgeInsets.fromLTRB(16, 6, 16, 120),
+          padding: const EdgeInsets.fromLTRB(16, 6, 16, 24),
           children: [
             Padding(
               padding: const EdgeInsets.only(top: 6, bottom: 12),

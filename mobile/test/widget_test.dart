@@ -87,6 +87,7 @@ void main() {
     expect(AppUpdateService.isNewerVersion('1.2.0', '1.1.9'), isTrue);
     expect(AppUpdateService.isNewerVersion('1.1.10', '1.1.9'), isTrue);
     expect(AppUpdateService.isNewerVersion('1.1.9.1', '1.1.9'), isTrue);
+    expect(AppUpdateService.isNewerVersion('1.1.9.2', '1.1.9.1'), isTrue);
     expect(AppUpdateService.isNewerVersion('1.1.9', '1.1.9.1'), isFalse);
     expect(AppUpdateService.isNewerVersion('1.1.9', '1.1.9'), isFalse);
     expect(AppUpdateService.isNewerVersion('1.1.8', '1.1.9'), isFalse);
@@ -166,4 +167,39 @@ void main() {
     await tester.pump();
     expect(find.byType(MyMusicApp), findsOneWidget);
   });
+
+  testWidgets('Bottom navigation, Library tab, Drawer, and Back navigation work', (WidgetTester tester) async {
+    await tester.pumpWidget(const MyMusicApp());
+    await tester.pump();
+
+    expect(find.text('Home'), findsWidgets);
+    expect(find.text('Search'), findsOneWidget);
+    expect(find.text('Library'), findsOneWidget);
+    expect(find.text('Stats'), findsOneWidget);
+
+    await tester.tap(find.text('Library'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 350));
+    expect(find.text('Liked Songs'), findsOneWidget);
+    expect(find.text('Recently Played'), findsOneWidget);
+    expect(find.text('Downloads'), findsWidgets);
+    expect(find.text('YOUR PLAYLISTS (0)'), findsOneWidget);
+
+    await tester.tap(find.byTooltip('Settings'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 350));
+    expect(find.byTooltip('Back'), findsOneWidget);
+    expect(find.text('Account & Cloud Sync'), findsOneWidget);
+
+    await tester.tap(find.byTooltip('Back'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 350));
+    expect(find.byTooltip('Menu'), findsOneWidget);
+
+    await tester.tap(find.byTooltip('Menu'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 350));
+    expect(find.text('PLAYLISTS'), findsOneWidget);
+  });
+
 }

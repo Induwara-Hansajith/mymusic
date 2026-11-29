@@ -11,7 +11,9 @@ import '../screens/settings_screen.dart';
 import 'now_playing_sheet.dart';
 
 class MiniPlayer extends StatelessWidget {
-  const MiniPlayer({super.key});
+  final bool includeBottomSafeArea;
+
+  const MiniPlayer({super.key, this.includeBottomSafeArea = false});
 
   @override
   Widget build(BuildContext context) {
@@ -50,6 +52,7 @@ class MiniPlayer extends StatelessWidget {
         ),
         child: SafeArea(
           top: false,
+          bottom: includeBottomSafeArea,
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [

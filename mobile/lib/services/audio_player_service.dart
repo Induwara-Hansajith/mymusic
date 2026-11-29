@@ -2,10 +2,11 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:math' as math;
 import 'package:flutter/foundation.dart';
+import 'package:audio_service/audio_service.dart';
 import 'package:just_audio/just_audio.dart';
-import 'package:just_audio_background/just_audio_background.dart';
 import 'package:audio_session/audio_session.dart';
 import '../models/track.dart';
+import 'media_handler.dart';
 import 'youtube_service.dart';
 import 'saavn_service.dart';
 import 'storage_service.dart';
@@ -123,6 +124,8 @@ class AudioPlayerService {
 
   // Listening stats recording per track play
   String? _statsRecordedForTrackId;
+  bool _initialized = false;
+  Duration? _lastNotifiedDuration;
 
   final _trackChangeController = StreamController<Track?>.broadcast();
   Stream<Track?> get currentTrackStream => _trackChangeController.stream;
@@ -162,7 +165,33 @@ class AudioPlayerService {
   double get djAzimuthRad => _djAzimuthRad;
 
   Future<void> init() async {
+    if (_initialized) return;
+    _initialized = true;
     _loadSettingsFromStorage();
+
+    MediaNotificationBridge.onPlay = () => unawaited(resume());
+    MediaNotificationBridge.onPause = () => unawaited(pause());
+    MediaNotificationBridge.onStop = () => unawaited(stopFromNotification());
+    MediaNotificationBridge.onSeek = (pos) => unawaited(seek(pos));
+    MediaNotificationBridge.onSkipToNext = () => unawaited(next());
+    MediaNotificationBridge.onSkipToPrevious = () => unawaited(previous());
+    MediaNotificationBridge.onSkipToQueueItem = (idx) => unawaited(playQueueIndex(idx));
+    MediaNotificationBridge.onSetRepeatMode = (mode) async {
+      final mapped = mode == AudioServiceRepeatMode.one
+          ? LoopMode.one
+          : (mode == AudioServiceRepeatMode.all ? LoopMode.all : LoopMode.off);
+      await _player.setLoopMode(mapped);
+      await _storage.patchSettings({
+        'repeat': mapped == LoopMode.all ? 'all' : (mapped == LoopMode.one ? 'one' : 'off'),
+      });
+      _syncNotificationState();
+    };
+    MediaNotificationBridge.onSetShuffleMode = (mode) async {
+      final enabled = mode != AudioServiceShuffleMode.none;
+      await _player.setShuffleModeEnabled(enabled);
+      await _storage.patchSettings({'shuffle': enabled});
+      _syncNotificationState();
+    };
 
     try {
       final session = await AudioSession.instance;
@@ -187,6 +216,7 @@ class AudioPlayerService {
     });
 
     _player.playerStateStream.listen((state) {
+      _syncNotificationState();
       if (state.processingState == ProcessingState.completed) {
         final pos = _player.position;
         final dur = _player.duration;
@@ -198,14 +228,41 @@ class AudioPlayerService {
       }
     });
 
+    _player.durationStream.listen((dur) {
+      final t = _currentTrack;
+      if (t != null && dur != null && dur > Duration.zero && dur != _lastNotifiedDuration) {
+        _lastNotifiedDuration = dur;
+        MediaNotificationBridge.updateDuration(t, dur, contextTitle: _contextTitle);
+      }
+    });
+
+    _player.loopModeStream.listen((_) => _syncNotificationState());
+    _player.shuffleModeEnabledStream.listen((_) => _syncNotificationState());
+
     _player.playbackEventStream.listen(
-      (_) {},
+      (_) => _syncNotificationState(),
       onError: (Object e, StackTrace st) {
         debugPrint('[AudioPlayerService] Playback event error: $e');
         _lastError = 'Playback error: $e';
         _errorController.add(_lastError);
         _isLoading = false;
+        _syncNotificationState();
       },
+    );
+  }
+
+  void _syncNotificationState({bool forceIdle = false}) {
+    MediaNotificationBridge.updatePlaybackState(
+      playing: _isLoading ? true : _player.playing,
+      processingState: _player.processingState,
+      isLoading: _isLoading,
+      position: _player.position,
+      bufferedPosition: _player.bufferedPosition,
+      speed: _speed,
+      loopMode: _player.loopMode,
+      shuffleEnabled: _player.shuffleModeEnabled,
+      queueIndex: _currentIndex >= 0 ? _currentIndex : null,
+      forceIdle: forceIdle,
     );
   }
 
@@ -331,6 +388,12 @@ class AudioPlayerService {
     if (_currentIndex == -1) _currentIndex = 0;
     _trackChangeController.add(_currentTrack);
     _queueChangeController.add(_queue);
+    MediaNotificationBridge.updateNowPlaying(
+      track: track,
+      contextTitle: _contextTitle,
+      queue: _queue,
+      currentIndex: _currentIndex,
+    );
   }
 
   Future<void> setVolume(double v) async {
@@ -673,19 +736,23 @@ class AudioPlayerService {
     }
 
     _currentTrack = track;
+    _lastNotifiedDuration = null;
     _isLoading = true;
     _lastError = null;
     _errorController.add(null);
     _trackChangeController.add(_currentTrack);
+    MediaNotificationBridge.updateNowPlaying(
+      track: track,
+      contextTitle: _contextTitle,
+      queue: _queue,
+      currentIndex: _currentIndex,
+    );
+    _syncNotificationState();
 
     try {
-      final mediaItem = MediaItem(
-        id: track.id,
-        album: track.album ?? 'My Music',
-        title: track.title,
-        artist: track.artist,
-        artUri: track.thumb.isNotEmpty ? Uri.tryParse(track.thumb) : null,
-        duration: Duration(seconds: track.durationSec),
+      final mediaItem = MediaNotificationBridge.toMediaItem(
+        track,
+        contextTitle: _contextTitle,
       );
 
       // 1. Instant offline downloaded playback if present
@@ -773,6 +840,7 @@ class AudioPlayerService {
       _consecutiveErrors++;
       _lastError = 'Could not play "${track.title}". Check network or try another track.';
       _errorController.add(_lastError);
+      _syncNotificationState(forceIdle: true);
     }
   }
 
@@ -827,8 +895,27 @@ class AudioPlayerService {
   }
 
   Future<void> pause() async => _player.pause();
-  Future<void> stop() async => _player.stop();
-  Future<void> seek(Duration position) async => _player.seek(position);
+  Future<void> stop() async {
+    _playRequestId++;
+    _mixTimer?.cancel();
+    _isLoading = false;
+    _isMixing = false;
+    await _player.stop();
+    _dspStateController.add(null);
+    _syncNotificationState(forceIdle: true);
+  }
+
+  Future<void> stopFromNotification() => stop();
+
+  Future<void> playQueueIndex(int index) async {
+    if (index < 0 || index >= _queue.length) return;
+    await playTrack(_queue[index], index: index);
+  }
+
+  Future<void> seek(Duration position) async {
+    await _player.seek(position);
+    _syncNotificationState();
+  }
 
   Future<void> next({bool auto = false, bool fadeInAfter = false}) async {
     if (_queue.isEmpty) return;

@@ -70,7 +70,7 @@ class _AlbumDetailViewState extends State<AlbumDetailView> {
     final n = a.tracks.length;
 
     return ListView(
-      padding: const EdgeInsets.fromLTRB(16, 6, 16, 120),
+      padding: const EdgeInsets.fromLTRB(16, 6, 16, 24),
       children: [
         DesktopContextHeader(
           type: 'Album',
@@ -182,7 +182,7 @@ class _ArtistDetailViewState extends State<ArtistDetailView> {
     final player = context.read<PlayerProvider>();
 
     return ListView(
-      padding: const EdgeInsets.fromLTRB(16, 6, 16, 120),
+      padding: const EdgeInsets.fromLTRB(16, 6, 16, 24),
       children: [
         DesktopContextHeader(
           type: 'Artist',
@@ -349,7 +349,7 @@ class _YtPlaylistDetailViewState extends State<YtPlaylistDetailView> {
     final n = p.tracks.length;
 
     return ListView(
-      padding: const EdgeInsets.fromLTRB(16, 6, 16, 120),
+      padding: const EdgeInsets.fromLTRB(16, 6, 16, 24),
       children: [
         DesktopContextHeader(
           type: 'Playlist',

@@ -1,13 +1,17 @@
 package com.induw.mymusic.mymusic_mobile
 
+import android.Manifest
 import android.app.DownloadManager
 import android.content.Context
+import android.content.pm.PackageManager
 import android.content.Intent
 import android.database.Cursor
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.provider.Settings
+import androidx.core.app.ActivityCompat
+import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import com.ryanheise.audioservice.AudioServiceActivity
 import io.flutter.embedding.engine.FlutterEngine
@@ -48,7 +52,7 @@ class MainActivity : AudioServiceActivity() {
                             }
                             result.success(
                                 mapOf(
-                                    "versionName" to (pkgInfo.versionName ?: "1.1.9.1"),
+                                    "versionName" to (pkgInfo.versionName ?: "1.1.9.2"),
                                     "versionCode" to code
                                 )
                             )
@@ -163,6 +167,25 @@ class MainActivity : AudioServiceActivity() {
                             result.success(true)
                         } catch (e: Exception) {
                             result.error("CANCEL_ERR", e.message, null)
+                        }
+                    }
+
+                    "requestNotificationPermission" -> {
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                            val granted = ContextCompat.checkSelfPermission(
+                                this,
+                                Manifest.permission.POST_NOTIFICATIONS
+                            ) == PackageManager.PERMISSION_GRANTED
+                            if (!granted) {
+                                ActivityCompat.requestPermissions(
+                                    this,
+                                    arrayOf(Manifest.permission.POST_NOTIFICATIONS),
+                                    1001
+                                )
+                            }
+                            result.success(granted)
+                        } else {
+                            result.success(true)
                         }
                     }
 
