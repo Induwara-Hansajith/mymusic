@@ -73,19 +73,21 @@ class _AuroraBackdropState extends State<AuroraBackdrop>
         if (!lowRes)
           Positioned.fill(
             child: IgnorePointer(
-              child: AnimatedBuilder(
-                animation: _ctrl,
-                builder: (ctx, _) {
-                  final t = _ctrl.value * 2 * math.pi;
-                  final pulse = isPlaying ? 0.22 : 0.14;
-                  return CustomPaint(
-                    painter: _AuroraPainter(
-                      t: t,
-                      c1: theme.accent.withValues(alpha: pulse),
-                      c2: theme.accent2.withValues(alpha: pulse * 0.85),
-                    ),
-                  );
-                },
+              child: RepaintBoundary(
+                child: AnimatedBuilder(
+                  animation: _ctrl,
+                  builder: (ctx, _) {
+                    final t = _ctrl.value * 2 * math.pi;
+                    final pulse = isPlaying ? 0.22 : 0.14;
+                    return CustomPaint(
+                      painter: _AuroraPainter(
+                        t: t,
+                        c1: theme.accent.withValues(alpha: pulse),
+                        c2: theme.accent2.withValues(alpha: pulse * 0.85),
+                      ),
+                    );
+                  },
+                ),
               ),
             ),
           ),

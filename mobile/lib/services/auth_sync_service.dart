@@ -802,7 +802,7 @@ class AuthSyncService extends ChangeNotifier {
               'settings': merged['settings'],
               'play_stats': merged['playStats'],
               'lyrics_offsets': merged['lyricsOffsets'],
-              'client_version': '1.2.0-android',
+              'client_version': '1.2.1-android',
               'updated_at': DateTime.now().toUtc().toIso8601String(),
             }),
           )
@@ -856,7 +856,7 @@ class AuthSyncService extends ChangeNotifier {
               'settings': local['settings'],
               'play_stats': local['playStats'],
               'lyrics_offsets': local['lyricsOffsets'],
-              'client_version': '1.2.0-android',
+              'client_version': '1.2.1-android',
               'updated_at': DateTime.now().toUtc().toIso8601String(),
             }),
           )

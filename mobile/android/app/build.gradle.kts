@@ -19,6 +19,9 @@ android {
             storePassword = System.getenv("MYMUSIC_STORE_PW") ?: "mymusic-release-2026"
             keyAlias = "mymusic"
             keyPassword = System.getenv("MYMUSIC_KEY_PW") ?: "mymusic-release-2026"
+            enableV1Signing = true
+            enableV2Signing = true
+            enableV3Signing = true
         }
     }
 

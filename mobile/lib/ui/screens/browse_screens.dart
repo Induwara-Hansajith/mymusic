@@ -221,7 +221,7 @@ class _ArtistDetailViewState extends State<ArtistDetailView> {
             child: Text('Albums', style: TextStyle(color: AppTheme.text, fontSize: 17, fontWeight: FontWeight.bold)),
           ),
           SizedBox(
-            height: 204,
+            height: 222,
             child: ListView.separated(
               scrollDirection: Axis.horizontal,
               itemCount: a.albums.length,
@@ -244,7 +244,7 @@ class _ArtistDetailViewState extends State<ArtistDetailView> {
             child: Text('Singles', style: TextStyle(color: AppTheme.text, fontSize: 17, fontWeight: FontWeight.bold)),
           ),
           SizedBox(
-            height: 204,
+            height: 222,
             child: ListView.separated(
               scrollDirection: Axis.horizontal,
               itemCount: a.singles.length,

@@ -82,17 +82,14 @@ curl -fsSL https://raw.githubusercontent.com/Induwara-Hansajith/mymusic/main/scr
 - **Application menu**: Right-click the **My Music** icon in your application launcher and choose **Check for Updates**.
 - **Uninstall**: Run `mymusic --update.sh --uninstall` or `./install.sh --uninstall`.
 
-### Android (v1.1.8)
-Native Kotlin / Jetpack Compose app with two flavors, published on the [Android 1.1.8 release](https://github.com/Induwara-Hansajith/mymusic/releases/tag/android_1.1.8):
+### Android (v1.2.1)
+The Flutter Android app is included in the [v1.2.1 release](https://github.com/Induwara-Hansajith/mymusic/releases/tag/v1.2.1). Download the universal APK, which includes support for common Android processor architectures:
 
-| Flavor | File | YouTube streaming | Use |
-|---|---|---|---|
-| Play-safe | `My.Music.Mobile.1.1.8.play.apk` | No | Sideloading now / Google Play later |
-| Full | `My.Music.Mobile.1.1.8.full.apk` | Yes (NewPipe Extractor) | GitHub / F-Droid only |
+- [My.Music.Mobile.1.2.1.full.apk](https://github.com/Induwara-Hansajith/mymusic/releases/download/v1.2.1/My.Music.Mobile.1.2.1.full.apk)
 
-Includes local playback, background playback with lockscreen controls, queue, shuffle/repeat, playlists, liked songs, LRCLIB lyrics, Google sign-in and Supabase cloud sync shared with the desktop `user_libraries` schema. The **equalizer** (framework EQ with presets) and **Auto-Mix** (keep-playing queue top-up) are in both flavors, and the **offline downloader** (MediaStore, saves to `Music/My Music`) is in the Full flavor. **Crossfade** (dual-player gapless hand-off), the **Sonara visualizer** (GPU-heavy canvas for large screens), and **Live DJ Studio** (desktop-sized touch UI) remain desktop-only and are planned for future mobile releases.
+This update includes Android package-signature compatibility fixes and mobile rendering/layout fixes for devices that previously showed a parse error or blank screens. Android 7.0 (API 24) or newer is required.
 
-Build from source: see [`android/README.md`](android/README.md) (Gradle flavors `play` / `full`).
+Build from source: see [`mobile/`](mobile/).
 
 ---
 

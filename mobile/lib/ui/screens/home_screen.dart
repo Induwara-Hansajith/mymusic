@@ -82,6 +82,8 @@ class _HomeScreenState extends State<HomeScreen> {
         }
         if (feed.isNotEmpty) {
           _songFeed = feed;
+        } else if (_songFeed.isEmpty) {
+          _songFeed = YoutubeService.getInstantHomeFeed();
         }
         _loadingFeed = false;
       });
@@ -271,7 +273,7 @@ class _HomeScreenState extends State<HomeScreen> {
                     _sectionHeader(sh.title),
                     if (hasCards)
                       SizedBox(
-                        height: 204,
+                        height: 222,
                         child: ListView(
                           scrollDirection: Axis.horizontal,
                           children: [
@@ -321,6 +323,30 @@ class _HomeScreenState extends State<HomeScreen> {
             for (final entry in remainingFeedEntries)
               ..._buildSongShelf(entry.key, entry.value.take(10).toList(), player,
                   fullQueue: entry.value),
+            if (_ytmShelves.isEmpty && feedEntries.isEmpty)
+              GlassContainer(
+                padding: const EdgeInsets.all(18),
+                child: Column(
+                  children: [
+                    const Text(
+                      'Could not load recommendations',
+                      style: TextStyle(color: AppTheme.text, fontSize: 15, fontWeight: FontWeight.w700),
+                    ),
+                    const SizedBox(height: 6),
+                    const Text(
+                      'Check your connection or tap Retry to load music mixes.',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(color: AppTheme.muted, fontSize: 12.5),
+                    ),
+                    const SizedBox(height: 12),
+                    ElevatedButton.icon(
+                      onPressed: _loadFeed,
+                      icon: const Icon(Icons.refresh_rounded, size: 18),
+                      label: const Text('Retry'),
+                    ),
+                  ],
+                ),
+              ),
           ],
 
           // Liked songs
@@ -339,7 +365,7 @@ class _HomeScreenState extends State<HomeScreen> {
           if (topArtists.isNotEmpty) ...[
             _sectionHeader('Your top artists'),
             SizedBox(
-              height: 196,
+              height: 214,
               child: ListView.separated(
                 scrollDirection: Axis.horizontal,
                 itemCount: topArtists.take(6).length,
@@ -374,7 +400,7 @@ class _HomeScreenState extends State<HomeScreen> {
     PlayerProvider player,
   ) {
     return SizedBox(
-      height: 224,
+      height: 238,
       child: ListView.separated(
         scrollDirection: Axis.horizontal,
         itemCount: visibleTracks.length,

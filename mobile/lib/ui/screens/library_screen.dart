@@ -222,13 +222,17 @@ class _LibraryScreenState extends State<LibraryScreen> {
         Row(
           mainAxisAlignment: MainAxisAlignment.spaceBetween,
           children: [
-            Text(
-              'YOUR PLAYLISTS (${playlists.length})',
-              style: const TextStyle(
-                color: AppTheme.muted,
-                fontSize: 11,
-                fontWeight: FontWeight.w700,
-                letterSpacing: 0.9,
+            Expanded(
+              child: Text(
+                'YOUR PLAYLISTS (${playlists.length})',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(
+                  color: AppTheme.muted,
+                  fontSize: 11,
+                  fontWeight: FontWeight.w700,
+                  letterSpacing: 0.9,
+                ),
               ),
             ),
             if (playlists.isNotEmpty)
@@ -305,7 +309,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
               crossAxisCount: 2,
               mainAxisSpacing: 12,
               crossAxisSpacing: 12,
-              childAspectRatio: 0.78,
+              mainAxisExtent: 228,
             ),
             itemCount: playlists.length,
             itemBuilder: (_, i) {

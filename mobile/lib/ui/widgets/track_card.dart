@@ -178,18 +178,18 @@ class TrackCard extends StatelessWidget {
                       ),
                     )
                   else
-                    ListenableBuilder(
-                      listenable: DownloadService(),
-                      builder: (_, _) {
-                        final dl = DownloadService();
-                        if (!dl.isDownloading(track.id)) {
-                          return const SizedBox.shrink();
-                        }
-                        final pct = (dl.progressFor(track.id) * 100).round();
-                        return Positioned(
-                          top: 6,
-                          left: 6,
-                          child: Container(
+                    Positioned(
+                      top: 6,
+                      left: 6,
+                      child: ListenableBuilder(
+                        listenable: DownloadService(),
+                        builder: (_, _) {
+                          final dl = DownloadService();
+                          if (!dl.isDownloading(track.id)) {
+                            return const SizedBox.shrink();
+                          }
+                          final pct = (dl.progressFor(track.id) * 100).round();
+                          return Container(
                             padding: const EdgeInsets.symmetric(
                               horizontal: 6,
                               vertical: 2,
@@ -209,9 +209,9 @@ class TrackCard extends StatelessWidget {
                                 fontWeight: FontWeight.w700,
                               ),
                             ),
-                          ),
-                        );
-                      },
+                          );
+                        },
+                      ),
                     ),
                   if (track.durationSec > 0)
                     Positioned(
@@ -382,7 +382,7 @@ class TrackCardGrid extends StatelessWidget {
         crossAxisCount: cols,
         mainAxisSpacing: 11,
         crossAxisSpacing: 11,
-        childAspectRatio: 0.69,
+        mainAxisExtent: screenWidth >= 700 ? 256 : 246,
       ),
       itemCount: tracks.length,
       itemBuilder: (_, i) {

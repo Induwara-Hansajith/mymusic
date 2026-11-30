@@ -117,7 +117,7 @@ class _WrappedScreenState extends State<WrappedScreen> {
           crossAxisCount: 2,
           mainAxisSpacing: 12,
           crossAxisSpacing: 12,
-          childAspectRatio: 1.55,
+          childAspectRatio: 1.25,
           children: [
             _statCard('Listening Time', timeDisplay, '$totalMins total minutes', accent),
             _statCard('Total Tracks Played', '$totalPlays', '${rawTracks.length} unique songs', accent),
@@ -187,7 +187,7 @@ class _WrappedScreenState extends State<WrappedScreen> {
                 )
               else
                 SizedBox(
-                  height: 204,
+                  height: 222,
                   child: ListView.separated(
                     scrollDirection: Axis.horizontal,
                     itemCount: topArtists.take(10).length,
@@ -226,6 +226,8 @@ class _WrappedScreenState extends State<WrappedScreen> {
         children: [
           Text(
             label.toUpperCase(),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
             style: const TextStyle(
               color: AppTheme.muted,
               fontSize: 10,
@@ -233,14 +235,16 @@ class _WrappedScreenState extends State<WrappedScreen> {
               letterSpacing: 0.8,
             ),
           ),
-          Text(
-            value,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: const TextStyle(
-              color: AppTheme.text,
-              fontSize: 19,
-              fontWeight: FontWeight.w800,
+          Flexible(
+            child: Text(
+              value,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(
+                color: AppTheme.text,
+                fontSize: 18,
+                fontWeight: FontWeight.w800,
+              ),
             ),
           ),
           Text(

@@ -1,3 +1,5 @@
+import 'package:flutter/material.dart';
+import 'package:mymusic_mobile/services/download_service.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -8,7 +10,6 @@ import 'package:mymusic_mobile/services/app_update_service.dart';
 import 'package:mymusic_mobile/services/audio_player_service.dart';
 import 'package:mymusic_mobile/services/storage_service.dart';
 import 'package:mymusic_mobile/services/ytm_innertube_service.dart';
-import 'package:flutter/widgets.dart';
 import 'package:mymusic_mobile/ui/screens/settings_screen.dart';
 import 'package:mymusic_mobile/ui/widgets/mini_player.dart';
 import 'package:mymusic_mobile/ui/widgets/now_playing_sheet.dart';
@@ -361,4 +362,76 @@ void main() {
     await StorageService().clearPlaybackSession();
   });
 
+
+  test('AppUpdateService isNewerVersion detects 1.2.1 > 1.2.0', () {
+    expect(AppUpdateService.isNewerVersion('1.2.1', '1.2.0'), isTrue);
+    expect(AppUpdateService.isNewerVersion('1.2.0', '1.2.1'), isFalse);
+    expect(AppUpdateService.isNewerVersion('1.2.1', '1.2.1'), isFalse);
+  });
+
+  testWidgets('TrackCard inside MyMusicApp shows no ParentDataWidget error when download triggers',
+      (WidgetTester tester) async {
+    final parentDataErrors = <String>[];
+    final originalOnError = FlutterError.onError;
+    FlutterError.onError = (details) {
+      final msg = details.exceptionAsString();
+      if (msg.contains('ParentDataWidget') || msg.contains('Incorrect use of ParentDataWidget')) {
+        parentDataErrors.add(msg);
+      } else {
+        originalOnError?.call(details);
+      }
+    };
+    addTearDown(() { FlutterError.onError = originalOnError; });
+
+    await tester.pumpWidget(const MyMusicApp());
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+    // The home screen renders TrackCard widgets; trigger a download notification
+    DownloadService().notifyListeners();
+    await tester.pump();
+    expect(parentDataErrors, isEmpty,
+        reason: 'ParentDataWidget error: Positioned must be direct child of Stack, not inside ListenableBuilder');
+  });
+
+  testWidgets('All 5 tabs render at 360x780 @ 1.25x scale with zero RenderFlex overflows',
+      (WidgetTester tester) async {
+    tester.view.physicalSize = const Size(360, 780);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(() {
+      tester.view.resetPhysicalSize();
+      tester.view.resetDevicePixelRatio();
+    });
+
+    final overflows = <String>[];
+    final originalOnError = FlutterError.onError;
+    FlutterError.onError = (details) {
+      final msg = details.exceptionAsString();
+      if (msg.contains('overflowed') || msg.contains('RenderFlex')) {
+        overflows.add(msg);
+      } else {
+        originalOnError?.call(details);
+      }
+    };
+    addTearDown(() { FlutterError.onError = originalOnError; });
+
+    await tester.pumpWidget(
+      MediaQuery(
+        data: const MediaQueryData(
+          size: Size(360, 780),
+          textScaler: TextScaler.linear(1.25),
+        ),
+        child: const MyMusicApp(),
+      ),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+
+    for (final tab in ['Search', 'Library', 'Stats', 'Settings']) {
+      await tester.tap(find.text(tab).first);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+    }
+    expect(overflows, isEmpty,
+        reason: 'RenderFlex overflows at 360x780 @ 1.25x: ${overflows.join(', ')}');
+  });
 }

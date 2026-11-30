@@ -107,9 +107,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 children: [
                   Icon(Icons.cloud_outlined, color: theme.accentLight, size: 20),
                   const SizedBox(width: 8),
-                  const Text(
-                    'Account & Cloud Sync',
-                    style: TextStyle(color: AppTheme.text, fontSize: 16, fontWeight: FontWeight.bold),
+                  const Expanded(
+                    child: Text(
+                      'Account & Cloud Sync',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(color: AppTheme.text, fontSize: 16, fontWeight: FontWeight.bold),
+                    ),
                   ),
                 ],
               ),
@@ -183,9 +187,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 children: [
                   Icon(Icons.headphones_rounded, color: theme.accentLight, size: 20),
                   const SizedBox(width: 8),
-                  const Text(
-                    'Audio Output Device',
-                    style: TextStyle(color: AppTheme.text, fontSize: 16, fontWeight: FontWeight.bold),
+                  const Expanded(
+                    child: Text(
+                      'Audio Output Device',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(color: AppTheme.text, fontSize: 16, fontWeight: FontWeight.bold),
+                    ),
                   ),
                 ],
               ),
@@ -235,9 +243,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 children: [
                   Icon(Icons.tune_rounded, color: theme.accentLight, size: 20),
                   const SizedBox(width: 8),
-                  const Text(
-                    'Audio DSP & Live DJ Studio',
-                    style: TextStyle(color: AppTheme.text, fontSize: 16, fontWeight: FontWeight.bold),
+                  const Expanded(
+                    child: Text(
+                      'Audio DSP & Live DJ Studio',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(color: AppTheme.text, fontSize: 16, fontWeight: FontWeight.bold),
+                    ),
                   ),
                 ],
               ),
@@ -290,9 +302,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 children: [
                   Icon(Icons.wallpaper_rounded, color: theme.accentLight, size: 20),
                   const SizedBox(width: 8),
-                  const Text(
-                    'Wallpaper & Backdrop',
-                    style: TextStyle(color: AppTheme.text, fontSize: 16, fontWeight: FontWeight.bold),
+                  const Expanded(
+                    child: Text(
+                      'Wallpaper & Backdrop',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(color: AppTheme.text, fontSize: 16, fontWeight: FontWeight.bold),
+                    ),
                   ),
                 ],
               ),
@@ -397,7 +413,15 @@ class _SettingsScreenState extends State<SettingsScreen> {
               Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  const Text('Backdrop Dimming', style: TextStyle(color: AppTheme.text, fontSize: 13.5, fontWeight: FontWeight.w600)),
+                  const Expanded(
+                    child: Text(
+                      'Backdrop Dimming',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(color: AppTheme.text, fontSize: 13.5, fontWeight: FontWeight.w600),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
                   Text('${theme.wallpaperDim.round()}%', style: TextStyle(color: theme.accentLight, fontWeight: FontWeight.bold, fontSize: 12.5)),
                 ],
               ),
@@ -426,9 +450,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 children: [
                   Icon(Icons.palette_outlined, color: theme.accentLight, size: 20),
                   const SizedBox(width: 8),
-                  const Text(
-                    'Appearance & Performance',
-                    style: TextStyle(color: AppTheme.text, fontSize: 16, fontWeight: FontWeight.bold),
+                  const Expanded(
+                    child: Text(
+                      'Appearance & Performance',
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(color: AppTheme.text, fontSize: 16, fontWeight: FontWeight.bold),
+                    ),
                   ),
                 ],
               ),
@@ -498,9 +526,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 children: [
                   Icon(Icons.auto_awesome_rounded, color: theme.accentLight, size: 20),
                   const SizedBox(width: 8),
-                  const Text(
-                    'AutoMix & Song Transitions',
-                    style: TextStyle(color: AppTheme.text, fontSize: 16, fontWeight: FontWeight.bold),
+                  const Expanded(
+                    child: Text(
+                      'AutoMix & Song Transitions',
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(color: AppTheme.text, fontSize: 16, fontWeight: FontWeight.bold),
+                    ),
                   ),
                 ],
               ),
@@ -518,7 +550,15 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 Row(
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
-                    const Text('Transition Duration', style: TextStyle(color: AppTheme.text, fontSize: 13.5)),
+                    const Expanded(
+                      child: Text(
+                        'Transition Duration',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(color: AppTheme.text, fontSize: 13.5),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
                     Text(
                       player.autoMixDuration == 'auto'
                           ? 'Auto (Best Mix)'
@@ -563,9 +603,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 children: [
                   Icon(Icons.lyrics_outlined, color: theme.accentLight, size: 20),
                   const SizedBox(width: 8),
-                  const Text(
-                    'Lyrics & Visual Animation',
-                    style: TextStyle(color: AppTheme.text, fontSize: 16, fontWeight: FontWeight.bold),
+                  const Expanded(
+                    child: Text(
+                      'Lyrics & Visual Animation',
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(color: AppTheme.text, fontSize: 16, fontWeight: FontWeight.bold),
+                    ),
                   ),
                 ],
               ),
@@ -649,9 +693,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     children: [
                       Icon(Icons.system_update_rounded, color: theme.accentLight, size: 20),
                       const SizedBox(width: 8),
-                      const Text(
-                        'App Updates & Background Downloads',
-                        style: TextStyle(color: AppTheme.text, fontSize: 16, fontWeight: FontWeight.bold),
+                      const Expanded(
+                        child: Text(
+                          'App Updates & Background Downloads',
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(color: AppTheme.text, fontSize: 16, fontWeight: FontWeight.bold),
+                        ),
                       ),
                     ],
                   ),

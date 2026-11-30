@@ -1095,28 +1095,49 @@ async function loadPersonalizedFeed() {
 // home-artist-search action handled in click delegation below (search by name)
 async function loadHomeFeed() {
   const tok = ++S.homeTok;
+  const renderHomeFeedFallback = (msg) => {
+    const el = $('#homeFeed');
+    if (!el || tok !== S.homeTok || S.view !== 'home') return;
+    el.innerHTML = `<div class="home-fallback-card" style="padding:18px;border:1px solid rgba(255,255,255,0.08);border-radius:14px;background:rgba(255,255,255,0.03);display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap">
+      <div>
+        <div style="font-weight:700;font-size:15px;margin-bottom:4px">Discovery feed unavailable right now</div>
+        <div style="opacity:0.72;font-size:13px">${esc(msg || 'Check your connection or search for songs above.')}</div>
+      </div>
+      <div style="display:flex;gap:8px">
+        <button class="secbtn" data-action="retry-home-feed">Retry Feed</button>
+        <button class="primarybtn" data-nav="search">Search Music</button>
+      </div>
+    </div>`;
+  };
   try {
     const shelves = await call('ytm:home');
     if (tok !== S.homeTok || S.view !== 'home') return;
     const el = $('#homeFeed');
     if (!el) return;
     let html = '';
-    shelves.forEach((sh, n) => {
+    (shelves || []).forEach((sh, n) => {
       const key = 'home-feed-' + n;
-      const items = [...sh.albums, ...sh.playlists, ...sh.artists, ...sh.videos, ...sh.songs];
+      const items = [...(sh.albums || []), ...(sh.playlists || []), ...(sh.artists || []), ...(sh.videos || []), ...(sh.songs || [])];
       if (!items.length) return;
       html += `<div class="sechead"><h2>${esc(sh.title || 'For you')}</h2></div>`;
-      if (sh.albums.length || sh.playlists.length || sh.artists.length) {
-        const cards = [...sh.albums, ...sh.playlists, ...sh.artists].slice(0, 12);
+      if ((sh.albums && sh.albums.length) || (sh.playlists && sh.playlists.length) || (sh.artists && sh.artists.length)) {
+        const cards = [...(sh.albums || []), ...(sh.playlists || []), ...(sh.artists || [])].slice(0, 12);
         html += `<div class="grid">${cards.map(it => card(it, it.type === 'artist' ? 'artist' : it.type === 'playlist' ? 'ytplaylist' : 'album', it.type === 'artist')).join('')}</div>`;
       }
-      if (sh.songs.length) {
+      if (sh.songs && sh.songs.length) {
         S.lists[key] = sh.songs.slice(0, 12);
         html += rowsBlock(S.lists[key], key);
       }
     });
+    if (!html) {
+      renderHomeFeedFallback('Search above or retry loading personalized shelves.');
+      return;
+    }
     el.innerHTML = html;
-  } catch { /* home feed is optional */ }
+  } catch (err) {
+    if (tok !== S.homeTok || S.view !== 'home') return;
+    renderHomeFeedFallback(err && err.message ? err.message : 'Unable to reach YouTube Music.');
+  }
 }
 
 function renderSearch() {
@@ -5157,6 +5178,14 @@ function onClick(e) {
     case 'open-auth-modal': openAuthModal(); break;
     case 'tab': loadSearch(el.dataset.tab); break;
      case 'home-artist-search': doSearch(el.dataset.query); break;
+     case 'retry-home-feed': {
+       const elFeed = $('#homeFeed');
+       if (elFeed) {
+         elFeed.innerHTML = `<div class="home-skeleton">${[0, 1, 2, 3].map(() => '<div class="skel-row"></div>').join('')}</div>`;
+       }
+       loadHomeFeed();
+       break;
+     }
     case 'row-play': {
       const row = el.closest('.tcard, .trow');
       const list = row && S.lists[row.dataset.list];
@@ -7343,7 +7372,7 @@ function renderSettings(tok) {
         <div style="display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap">
           <div>
             <div style="display:flex;align-items:center;gap:8px;margin-bottom:4px">
-              <span style="background:rgba(139, 92, 246, 0.2);color:#c4b5fd;font-weight:700;font-size:11px;padding:2px 8px;border-radius:999px;border:1px solid rgba(139, 92, 246, 0.4)">v1.2.0 UPDATE</span>
+              <span style="background:rgba(139, 92, 246, 0.2);color:#c4b5fd;font-weight:700;font-size:11px;padding:2px 8px;border-radius:999px;border:1px solid rgba(139, 92, 246, 0.4)">v1.2.1 UPDATE</span>
               <h3 style="margin:0;font-size:15px;font-weight:700">What's New in MyMusic</h3>
             </div>
             <p class="settings-desc" style="margin:0">Zero-skip IPv4 playback proxy with JioSaavn fallback, HD cover artwork cards, Audio Output Device routing, and Sonara Audio.</p>

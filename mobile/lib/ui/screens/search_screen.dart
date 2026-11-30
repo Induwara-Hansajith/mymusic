@@ -162,7 +162,7 @@ class SearchScreen extends StatelessWidget {
                 crossAxisCount: 2,
                 mainAxisSpacing: 12,
                 crossAxisSpacing: 12,
-                childAspectRatio: 0.78,
+                mainAxisExtent: 228,
               ),
               itemCount: res.albums.length,
               itemBuilder: (_, i) {
@@ -189,7 +189,7 @@ class SearchScreen extends StatelessWidget {
                 crossAxisCount: 2,
                 mainAxisSpacing: 12,
                 crossAxisSpacing: 12,
-                childAspectRatio: 0.80,
+                mainAxisExtent: 228,
               ),
               itemCount: res.artists.length,
               itemBuilder: (_, i) {
@@ -217,7 +217,7 @@ class SearchScreen extends StatelessWidget {
                 crossAxisCount: 2,
                 mainAxisSpacing: 12,
                 crossAxisSpacing: 12,
-                childAspectRatio: 0.78,
+                mainAxisExtent: 228,
               ),
               itemCount: res.playlists.length,
               itemBuilder: (_, i) {
