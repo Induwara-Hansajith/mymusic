@@ -1,0 +1,381 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <meta name="description" content="Download My Music v1.2.0 safely for Windows, Android, and Linux. Direct verified builds with SHA-256 checksums, synced lyrics, AutoMix, 10-band EQ, and zero ads.">
+  <title>My Music — Pure Sound, Zero Compromise</title>
+  <link rel="icon" type="image/png" href="./assets/icon.png">
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+  <div class="aurora-backdrop" aria-hidden="true">
+    <div class="orb orb-violet"></div>
+    <div class="orb orb-cyan"></div>
+    <div class="orb orb-magenta"></div>
+    <div class="grid-mesh"></div>
+  </div>
+
+  <header class="site-header">
+    <div class="container header-inner">
+      <a class="brand-lockup" href="#top">
+        <img src="./assets/icon.png" alt="My Music logo" class="brand-icon" width="34" height="34">
+        <div class="brand-text">
+          <span class="brand-name">My Music</span>
+          <span class="brand-version" id="navVersion">v1.2.0</span>
+        </div>
+      </a>
+
+      <nav class="nav-links" aria-label="Primary navigation">
+        <a href="#download">Downloads</a>
+        <a href="#safety">Verify &amp; Safety</a>
+        <a href="#features">Features</a>
+        <a href="https://github.com/Induwara-Hansajith/mymusic" target="_blank" rel="noopener noreferrer">Source Code</a>
+      </nav>
+
+      <div class="header-actions">
+        <a href="#download" class="btn btn-sm btn-primary" id="headerCta">Get v1.2.0</a>
+      </div>
+    </div>
+  </header>
+
+  <main id="top">
+    <section class="hero">
+      <canvas id="heroSpectrum" class="hero-spectrum" aria-hidden="true"></canvas>
+      <div class="container hero-grid">
+        <div class="hero-copy">
+          <div class="status-pill">
+            <span class="pulse-dot" aria-hidden="true"></span>
+            <span id="releaseBadgeText">Unified Release v1.2.0 • Windows, Android &amp; Linux</span>
+          </div>
+
+          <h1>Stream every beat.<br><span class="gradient-text">Verified from source.</span></h1>
+
+          <p class="hero-lead">
+            A futuristic desktop &amp; mobile music player powered by YouTube Music with AutoMix transitions, 10-band EQ, reactive visualizers, synced lyrics, offline downloads, and cloud sync — 100% open source and ad-free.
+          </p>
+
+          <div class="hero-download-panel glass-card">
+            <div class="os-switcher" role="tablist" aria-label="Choose your device platform">
+              <button type="button" role="tab" aria-selected="true" class="os-tab active" data-os="windows">Windows</button>
+              <button type="button" role="tab" aria-selected="false" class="os-tab" data-os="android">Android</button>
+              <button type="button" role="tab" aria-selected="false" class="os-tab" data-os="linux">Linux</button>
+            </div>
+
+            <div class="hero-cta-row" id="heroCtaContainer">
+              <a href="https://github.com/Induwara-Hansajith/mymusic/releases/download/v1.2.0/My.Music.Setup.1.2.0.exe" class="btn btn-primary btn-lg" id="heroPrimaryBtn">
+                <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+                <span class="btn-text-stack">
+                  <strong id="heroPrimaryTitle">Download for Windows</strong>
+                  <small id="heroPrimaryMeta">My.Music.Setup.1.2.0.exe • 129.7 MB • Recommended</small>
+                </span>
+              </a>
+
+              <a href="https://github.com/Induwara-Hansajith/mymusic/releases/download/v1.2.0/My.Music.Portable.1.2.0.exe" class="btn btn-secondary btn-lg" id="heroSecondaryBtn">
+                <span id="heroSecondaryLabel">Portable .exe</span>
+              </a>
+            </div>
+
+            <div class="linux-cmd-bar hidden" id="linuxHeroBar">
+              <code id="linuxInstallCmd">curl -fsSL https://raw.githubusercontent.com/Induwara-Hansajith/mymusic/main/scripts/install.sh | bash</code>
+              <button type="button" class="copy-btn" data-copy-target="linuxInstallCmd">Copy</button>
+            </div>
+
+            <div class="hash-trust-bar">
+              <span class="trust-shield">
+                <svg class="ic-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="m9 12 2 2 4-4"/></svg>
+                <span id="heroSignLabel">Direct GitHub CDN • Authenticode Signed</span>
+              </span>
+              <button type="button" class="hash-chip" id="heroCopyHashBtn" title="Copy SHA-256 checksum">
+                <span class="mono">SHA-256: <span id="heroHashShort">55511fe1…93fc2818</span></span>
+                <span class="copy-tag">Copy</span>
+              </button>
+            </div>
+          </div>
+
+          <ul class="trust-metrics">
+            <li><strong>MIT License</strong><span>Inspect every line on GitHub</span></li>
+            <li><strong>Zero Trackers</strong><span>No ads, telemetry, or bundlers</span></li>
+            <li><strong>Official Mirrors</strong><span>Served straight from GitHub Releases</span></li>
+          </ul>
+        </div>
+
+        <div class="hero-stage">
+          <div class="player-mockup glass-card">
+            <div class="mockup-chrome">
+              <div class="dots" aria-hidden="true"><span></span><span></span><span></span></div>
+              <span class="mockup-title">My Music Desktop • v1.2.0</span>
+              <span class="mode-pill">AutoMix Ready</span>
+            </div>
+
+            <div class="mockup-body">
+              <div class="card-grid-demo" aria-label="Interactive track preview cards">
+                <button type="button" class="demo-tcard active" data-title="After Hours Drift" data-artist="Midnight Echo" data-hue="264" data-lyric="Lights fade under neon skies...">
+                  <div class="demo-art art-violet">
+                    <span class="play-badge">▶</span>
+                    <span class="eq-bars" aria-hidden="true"><i></i><i></i><i></i></span>
+                  </div>
+                  <div class="demo-meta">
+                    <strong>After Hours Drift</strong>
+                    <span>Midnight Echo • 3:21</span>
+                  </div>
+                </button>
+
+                <button type="button" class="demo-tcard" data-title="Quantum Pulse" data-artist="Neon Horizon" data-hue="190" data-lyric="Feel the sub-bass lock into orbit...">
+                  <div class="demo-art art-cyan">
+                    <span class="play-badge">▶</span>
+                  </div>
+                  <div class="demo-meta">
+                    <strong>Quantum Pulse</strong>
+                    <span>Neon Horizon • 2:54</span>
+                  </div>
+                </button>
+
+                <button type="button" class="demo-tcard" data-title="Velvet Signal" data-artist="Aurora Vale" data-hue="325" data-lyric="Crystal highs calibrated at 10 bands...">
+                  <div class="demo-art art-magenta">
+                    <span class="play-badge">▶</span>
+                  </div>
+                  <div class="demo-meta">
+                    <strong>Velvet Signal</strong>
+                    <span>Aurora Vale • 4:08</span>
+                  </div>
+                </button>
+              </div>
+
+              <div class="mockup-viz-strip">
+                <div class="viz-head">
+                  <div>
+                    <strong id="demoNowTitle">After Hours Drift</strong>
+                    <span id="demoNowArtist">Midnight Echo</span>
+                  </div>
+                  <div class="viz-tabs" role="group" aria-label="Visualizer style">
+                    <button type="button" class="viz-pill active" data-viz="bars">Bars</button>
+                    <button type="button" class="viz-pill" data-viz="wave">Wave</button>
+                    <button type="button" class="viz-pill" data-viz="orbit">Orbit</button>
+                  </div>
+                </div>
+                <canvas id="mockupCanvas" width="420" height="86" aria-label="Interactive visualizer preview"></canvas>
+                <p class="lyric-preview mono" id="demoLyricLine">“Lights fade under neon skies...”</p>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="download" class="section">
+      <div class="container">
+        <div class="section-head">
+          <span class="eyebrow">ONE UNIFIED RELEASE</span>
+          <h2>Choose the exact file for your device</h2>
+          <p>Every download links directly to our verified GitHub Release asset with live size &amp; SHA-256 checksums — no wrapper installers or guesswork.</p>
+        </div>
+
+        <div class="download-grid" id="downloadCardsGrid">
+          <article class="dl-card glass-card featured" data-asset="My.Music.Setup.1.2.0.exe">
+            <div class="dl-card-top">
+              <span class="platform-badge win">Windows 10 / 11 (x64)</span>
+              <span class="rec-tag">Recommended</span>
+            </div>
+            <h3>Windows Setup Installer</h3>
+            <p>Full desktop install with Start Menu shortcuts and silent automatic background updates.</p>
+            <div class="dl-file-meta mono">
+              <span data-field="name">My.Music.Setup.1.2.0.exe</span>
+              <span data-field="size">129.7 MB</span>
+            </div>
+            <div class="dl-card-actions">
+              <a href="https://github.com/Induwara-Hansajith/mymusic/releases/download/v1.2.0/My.Music.Setup.1.2.0.exe" class="btn btn-primary btn-block" data-field="url">Download Setup (.exe)</a>
+              <button type="button" class="copy-btn full-copy" data-hash="55511fe1a59429c5f06e1893413136a2f4ac7bdbf4a3ef8f3b10ae6b93fc2818">Copy SHA-256</button>
+            </div>
+          </article>
+
+          <article class="dl-card glass-card" data-asset="My.Music.Portable.1.2.0.exe">
+            <div class="dl-card-top">
+              <span class="platform-badge win">Windows Portable (x64)</span>
+              <span class="tag-subtle">No Admin Needed</span>
+            </div>
+            <h3>Windows Portable App</h3>
+            <p>Single self-contained executable you can launch from any folder or USB drive without installing.</p>
+            <div class="dl-file-meta mono">
+              <span data-field="name">My.Music.Portable.1.2.0.exe</span>
+              <span data-field="size">129.5 MB</span>
+            </div>
+            <div class="dl-card-actions">
+              <a href="https://github.com/Induwara-Hansajith/mymusic/releases/download/v1.2.0/My.Music.Portable.1.2.0.exe" class="btn btn-secondary btn-block" data-field="url">Download Portable (.exe)</a>
+              <button type="button" class="copy-btn full-copy" data-hash="ca2a8521184163a10fd0b80a718ffd9fdab8a0161f19c463a614387574a571cc">Copy SHA-256</button>
+            </div>
+          </article>
+
+          <article class="dl-card glass-card featured-alt" data-asset="My.Music.Mobile.1.2.0.full.apk">
+            <div class="dl-card-top">
+              <span class="platform-badge android">Android 7.0+ (APK)</span>
+              <span class="rec-tag">Mobile Build</span>
+            </div>
+            <h3>My Music for Android</h3>
+            <p>Full mobile app with background lock-screen controls, 10-band EQ, offline downloads, and built-in updater.</p>
+            <div class="dl-file-meta mono">
+              <span data-field="name">My.Music.Mobile.1.2.0.full.apk</span>
+              <span data-field="size">64.8 MB</span>
+            </div>
+            <div class="dl-card-actions">
+              <a href="https://github.com/Induwara-Hansajith/mymusic/releases/download/v1.2.0/My.Music.Mobile.1.2.0.full.apk" class="btn btn-primary btn-block" data-field="url">Download Android (.apk)</a>
+              <button type="button" class="copy-btn full-copy" data-hash="47a3f62fc4b4fae8d620d49126902380ee2d652f807b227d3f10600bae328580">Copy SHA-256</button>
+            </div>
+          </article>
+
+          <article class="dl-card glass-card" data-asset="My.Music.1.2.0.tar.gz">
+            <div class="dl-card-top">
+              <span class="platform-badge linux">Linux (x64 • glibc 2.31+)</span>
+              <span class="tag-subtle">No Sudo</span>
+            </div>
+            <h3>Linux Archive &amp; Auto-Updater</h3>
+            <p>Run the 1-line installer for Debian, Ubuntu, Arch, Fedora, or openSUSE, or extract the tarball.</p>
+            <div class="dl-file-meta mono">
+              <span data-field="name">My.Music.1.2.0.tar.gz</span>
+              <span data-field="size">121.6 MB</span>
+            </div>
+            <div class="dl-card-actions">
+              <a href="https://github.com/Induwara-Hansajith/mymusic/releases/download/v1.2.0/My.Music.1.2.0.tar.gz" class="btn btn-secondary btn-block" data-field="url">Download Linux (.tar.gz)</a>
+              <button type="button" class="copy-btn full-copy" data-hash="e5eb05f3093fbde45a2fc976ab1d82729077e4abe770edecd6b0f447055520c0">Copy SHA-256</button>
+            </div>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <section id="safety" class="section safety-section">
+      <div class="container">
+        <div class="section-head">
+          <span class="eyebrow">TRANSPARENCY &amp; SAFETY</span>
+          <h2>Download without worrying</h2>
+          <p>Indie open-source apps often trigger generic OS warnings simply because they aren’t paid store certificates. Here is how to know your file is 100% clean.</p>
+        </div>
+
+        <div class="trust-pillars">
+          <div class="pillar glass-card">
+            <div class="pillar-icon">1</div>
+            <h3>Zero Third-Party Mirrors</h3>
+            <p>Every link on this page points straight to <code>github.com/Induwara-Hansajith/mymusic/releases</code> over HTTPS. No adware, download managers, or repacked installers.</p>
+          </div>
+          <div class="pillar glass-card">
+            <div class="pillar-icon">2</div>
+            <h3>Inspectable Source &amp; Strict Sandbox</h3>
+            <p>Full MIT source code is public. Electron runs with <code>contextIsolation: true</code>, <code>nodeIntegration: false</code>, no popups, and a strict Content Security Policy.</p>
+          </div>
+          <div class="pillar glass-card">
+            <div class="pillar-icon">3</div>
+            <h3>Signed &amp; Checksum Verified</h3>
+            <p>Every Windows EXE is Authenticode-signed (<code>CN=My Music (induw)</code>), the Android APK is v2-signed, and every artifact publishes its SHA-256 digest.</p>
+          </div>
+        </div>
+
+        <div class="verify-box glass-card">
+          <div class="verify-header">
+            <div>
+              <h3>Verify your download in 5 seconds</h3>
+              <p>Paste into Windows PowerShell or Linux/macOS terminal after downloading, and compare with the published <a href="https://github.com/Induwara-Hansajith/mymusic/releases/download/v1.2.0/SHA256SUMS.txt" target="_blank" rel="noopener noreferrer" id="sumsLink">SHA256SUMS.txt</a>.</p>
+            </div>
+            <div class="verify-tabs" role="tablist" aria-label="Verification guides">
+              <button type="button" class="vtab active" data-guide="win-smartscreen">Windows SmartScreen</button>
+              <button type="button" class="vtab" data-guide="android-apk">Android Install</button>
+              <button type="button" class="vtab" data-guide="hash-check">Verify Checksum</button>
+            </div>
+          </div>
+
+          <div class="guide-panel active" id="guide-win-smartscreen">
+            <ol class="step-list">
+              <li>If Microsoft Defender SmartScreen shows <strong>“Windows protected your PC”</strong>, that happens because our community code-signing certificate is self-issued rather than a paid corporate CA.</li>
+              <li>Right-click the downloaded <code>.exe</code> → <strong>Properties</strong> → <strong>Digital Signatures</strong> to confirm it is intact and signed by <code>My Music (induw)</code>.</li>
+              <li>Click <strong>More info</strong> → <strong>Run anyway</strong> to launch the installer safely.</li>
+            </ol>
+          </div>
+
+          <div class="guide-panel" id="guide-android-apk">
+            <ol class="step-list">
+              <li>Open <code>My.Music.Mobile.1.2.0.full.apk</code> from your browser Downloads or Files app.</li>
+              <li>If Android prompts <strong>“For your security, your phone isn’t allowed to install unknown apps”</strong>, tap <strong>Settings</strong> → enable <strong>Allow from this source</strong> for your browser/file manager.</li>
+              <li>Tap <strong>Install</strong>. Future updates can download automatically right inside the app’s Settings tab.</li>
+            </ol>
+          </div>
+
+          <div class="guide-panel" id="guide-hash-check">
+            <div class="cmd-pair">
+              <div>
+                <span class="cmd-label">Windows PowerShell</span>
+                <div class="cmd-line">
+                  <code id="psVerifyCmd">Get-FileHash "$HOME\Downloads\My.Music.Setup.1.2.0.exe" -Algorithm SHA256</code>
+                  <button type="button" class="copy-btn" data-copy-target="psVerifyCmd">Copy</button>
+                </div>
+              </div>
+              <div>
+                <span class="cmd-label">Linux Terminal</span>
+                <div class="cmd-line">
+                  <code id="shVerifyCmd">sha256sum ~/Downloads/My.Music.1.2.0.tar.gz</code>
+                  <button type="button" class="copy-btn" data-copy-target="shVerifyCmd">Copy</button>
+                </div>
+              </div>
+            </div>
+            <p class="verify-note">Expected Windows Setup SHA-256: <code class="mono" id="expectedWinHash">55511fe1a59429c5f06e1893413136a2f4ac7bdbf4a3ef8f3b10ae6b93fc2818</code></p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="features" class="section">
+      <div class="container">
+        <div class="section-head">
+          <span class="eyebrow">BUILT FOR LISTENERS</span>
+          <h2>Everything inside My Music</h2>
+          <p>Desktop-grade audio control on Windows and Linux, synced seamlessly with Android.</p>
+        </div>
+
+        <div class="bento-grid">
+          <article class="bento-card glass-card">
+            <h3>HD Artwork &amp; Card Views</h3>
+            <p>Crisp square album cards with automatic HD thumbnail upscaling and 4:3 letterbox edge cropping.</p>
+          </article>
+          <article class="bento-card glass-card">
+            <h3>Resilient Audio Engine</h3>
+            <p>IPv4-pinned local stream proxy with automatic JioSaavn 320 kbps fallback eliminates stalls and queue skips.</p>
+          </article>
+          <article class="bento-card glass-card">
+            <h3>Apple-Style AutoMix</h3>
+            <p>Dual-deck lookahead pre-buffering blends outgoing and incoming tracks with equal-power crossfades.</p>
+          </article>
+          <article class="bento-card glass-card">
+            <h3>10-Band EQ &amp; 5 Visualizers</h3>
+            <p>Sculpt frequencies with Smooth Bass headroom control while Liquid, Orbit, Bars, Wave, and Silk react live.</p>
+          </article>
+          <article class="bento-card glass-card">
+            <h3>Interactive Synced Lyrics</h3>
+            <p>Real-time line highlighting via LRCLIB with click-to-seek timing, per-track offset tuning, and translation.</p>
+          </article>
+          <article class="bento-card glass-card">
+            <h3>Cloud Sync &amp; Offline Library</h3>
+            <p>Save tracks offline with embedded covers and sync favorites, playlists, and listening stats across devices.</p>
+          </article>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container footer-inner">
+      <div class="footer-brand">
+        <img src="./assets/icon.png" alt="" width="24" height="24">
+        <span>My Music • MIT Open Source</span>
+      </div>
+      <div class="footer-links">
+        <a href="https://github.com/Induwara-Hansajith/mymusic/releases/tag/v1.2.0" target="_blank" rel="noopener noreferrer" id="footerReleaseLink">Release v1.2.0</a>
+        <a href="https://github.com/Induwara-Hansajith/mymusic/releases/download/v1.2.0/SHA256SUMS.txt" target="_blank" rel="noopener noreferrer">SHA256SUMS.txt</a>
+        <a href="https://github.com/Induwara-Hansajith/mymusic/blob/main/README.md" target="_blank" rel="noopener noreferrer">Security Model</a>
+        <a href="https://github.com/Induwara-Hansajith/mymusic" target="_blank" rel="noopener noreferrer">GitHub</a>
+      </div>
+    </div>
+  </footer>
+
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+  <script src="./app.js"></script>
+</body>
+</html>
