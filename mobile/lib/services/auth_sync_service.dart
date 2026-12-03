@@ -3,11 +3,226 @@ import 'dart:convert';
 import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
+import 'package:http/io_client.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'storage_service.dart';
 
 enum CloudSyncStatus { idle, syncing, synced, offline, error }
+
+class _CachedDnsEntry {
+  final List<InternetAddress> addresses;
+  final DateTime expiresAt;
+
+  const _CachedDnsEntry({
+    required this.addresses,
+    required this.expiresAt,
+  });
+
+  bool get isExpired => DateTime.now().isAfter(expiresAt);
+}
+
+/// Resilient HTTP client for Supabase auth/sync calls:
+/// - Retries transient socket/DNS/timeout errors (e.g. when returning from Chrome Custom Tabs)
+/// - Falls back to Cloudflare (`1.1.1.1`) and Google (`8.8.8.8`) DNS-over-HTTPS when system DNS fails,
+///   while preserving full TLS SNI and hostname certificate verification via `HttpClient.connectionFactory`.
+class ResilientDnsHttpClient extends http.BaseClient {
+  ResilientDnsHttpClient({
+    http.Client Function()? innerClientFactory,
+    Future<List<InternetAddress>> Function(String host)? systemLookup,
+    Future<List<InternetAddress>> Function(String host)? dohLookup,
+    this.maxAttempts = 3,
+    this.retryDelay = const Duration(milliseconds: 450),
+  })  : _systemLookup = systemLookup ?? InternetAddress.lookup,
+        _dohLookup = dohLookup ?? resolveViaDoh {
+    _inner = (innerClientFactory ?? _buildDefaultClient)();
+  }
+
+  final Future<List<InternetAddress>> Function(String host) _systemLookup;
+  final Future<List<InternetAddress>> Function(String host) _dohLookup;
+  final int maxAttempts;
+  final Duration retryDelay;
+  late final http.Client _inner;
+  final Map<String, _CachedDnsEntry> _dnsCache = {};
+  final Map<String, int> _dnsIndex = {};
+
+  static List<InternetAddress> parseDohIpAddresses(String body) {
+    final decoded = jsonDecode(body);
+    if (decoded is! Map<String, dynamic>) return const [];
+    final answers = decoded['Answer'];
+    if (answers is! List) return const [];
+    final results = <InternetAddress>[];
+    for (final entry in answers) {
+      if (entry is! Map) continue;
+      if (entry['type'] != 1) continue;
+      final raw = entry['data']?.toString().trim() ?? '';
+      final parsed = InternetAddress.tryParse(raw);
+      if (parsed != null && parsed.type == InternetAddressType.IPv4) {
+        results.add(parsed);
+      }
+    }
+    return results;
+  }
+
+  static Future<List<InternetAddress>> resolveViaDoh(String host) async {
+    final encoded = Uri.encodeQueryComponent(host);
+    final endpoints = <Uri>[
+      Uri.parse('https://1.1.1.1/dns-query?name=$encoded&type=A'),
+      Uri.parse('https://8.8.8.8/resolve?name=$encoded&type=A'),
+    ];
+    final client = HttpClient()..connectionTimeout = const Duration(seconds: 4);
+    try {
+      for (final uri in endpoints) {
+        try {
+          final req = await client.getUrl(uri).timeout(const Duration(seconds: 4));
+          req.headers.set(HttpHeaders.acceptHeader, 'application/dns-json');
+          final resp = await req.close().timeout(const Duration(seconds: 4));
+          final body = await utf8.decoder.bind(resp).join();
+          if (resp.statusCode >= 200 && resp.statusCode < 300) {
+            final ips = parseDohIpAddresses(body);
+            if (ips.isNotEmpty) return ips;
+          }
+        } catch (e) {
+          debugPrint('[ResilientDnsHttpClient] DoH lookup failed via ${uri.host}: $e');
+        }
+      }
+    } finally {
+      client.close(force: true);
+    }
+    return const [];
+  }
+
+  static bool isNetworkError(Object error) {
+    if (error is SocketException ||
+        error is TimeoutException ||
+        error is HandshakeException ||
+        error is http.ClientException) {
+      return true;
+    }
+    final msg = error.toString();
+    return msg.contains('SocketException') ||
+        msg.contains('Failed host lookup') ||
+        msg.contains('ClientException') ||
+        msg.contains('TimeoutException');
+  }
+
+  http.Client _buildDefaultClient() {
+    final io = HttpClient()
+      ..connectionTimeout = const Duration(seconds: 10)
+      ..connectionFactory = _connectWithDnsFallback;
+    return IOClient(io);
+  }
+
+  Future<ConnectionTask<Socket>> _connectWithDnsFallback(
+    Uri uri,
+    String? proxyHost,
+    int? proxyPort,
+  ) async {
+    final port = uri.port;
+    if (proxyHost != null && proxyHost.isNotEmpty) {
+      return Socket.startConnect(proxyHost, proxyPort ?? port);
+    }
+    final host = uri.host;
+    if (InternetAddress.tryParse(host) != null) {
+      return Socket.startConnect(host, port);
+    }
+
+    final cached = _dnsCache[host];
+    if (cached != null && !cached.isExpired && cached.addresses.isNotEmpty) {
+      final idx = (_dnsIndex[host] ?? 0) % cached.addresses.length;
+      return Socket.startConnect(cached.addresses[idx], port);
+    }
+
+    List<InternetAddress> sysAddrs = const [];
+    try {
+      sysAddrs = await _systemLookup(host).timeout(const Duration(seconds: 4));
+    } catch (e) {
+      debugPrint('[ResilientDnsHttpClient] System DNS failed for $host ($e), trying DoH...');
+    }
+    if (sysAddrs.isNotEmpty) {
+      _dnsCache[host] = _CachedDnsEntry(
+        addresses: sysAddrs,
+        expiresAt: DateTime.now().add(const Duration(minutes: 2)),
+      );
+      _dnsIndex[host] = 0;
+      return Socket.startConnect(sysAddrs.first, port);
+    }
+
+    final dohAddrs = await _dohLookup(host);
+    if (dohAddrs.isNotEmpty) {
+      _dnsCache[host] = _CachedDnsEntry(
+        addresses: dohAddrs,
+        expiresAt: DateTime.now().add(const Duration(minutes: 5)),
+      );
+      _dnsIndex[host] = 0;
+      debugPrint('[ResilientDnsHttpClient] Resolved $host via DoH -> ${dohAddrs.first.address}');
+      return Socket.startConnect(dohAddrs.first, port);
+    }
+
+    // Last attempt with standard host resolution so OS error details remain accurate.
+    return Socket.startConnect(host, port);
+  }
+
+  void _advanceOrInvalidateDns(String host) {
+    final cached = _dnsCache[host];
+    if (cached == null) return;
+    final nextIdx = (_dnsIndex[host] ?? 0) + 1;
+    if (nextIdx < cached.addresses.length) {
+      _dnsIndex[host] = nextIdx;
+    } else {
+      _dnsCache.remove(host);
+      _dnsIndex.remove(host);
+    }
+  }
+
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) async {
+    final bodyBytes = await request.finalize().toBytes();
+    final attempts = maxAttempts < 1 ? 1 : maxAttempts;
+
+    for (int attempt = 0; attempt < attempts; attempt++) {
+      final reqCopy = http.Request(request.method, request.url)
+        ..headers.addAll(request.headers)
+        ..followRedirects = request.followRedirects
+        ..maxRedirects = request.maxRedirects
+        ..persistentConnection = request.persistentConnection;
+      if (bodyBytes.isNotEmpty) {
+        reqCopy.bodyBytes = bodyBytes;
+      }
+
+      try {
+        final streamedResp = await _inner.send(reqCopy);
+        final respBytes = await streamedResp.stream.toBytes();
+        return http.StreamedResponse(
+          Stream<List<int>>.value(respBytes),
+          streamedResp.statusCode,
+          contentLength: respBytes.length,
+          request: streamedResp.request,
+          headers: streamedResp.headers,
+          isRedirect: streamedResp.isRedirect,
+          persistentConnection: streamedResp.persistentConnection,
+          reasonPhrase: streamedResp.reasonPhrase,
+        );
+      } catch (e) {
+        final isLast = attempt >= attempts - 1;
+        if (isLast || !isNetworkError(e)) {
+          rethrow;
+        }
+        _advanceOrInvalidateDns(request.url.host);
+        debugPrint(
+          '[ResilientDnsHttpClient] Attempt ${attempt + 1}/$attempts failed for ${request.url.host}: $e',
+        );
+        await Future<void>.delayed(retryDelay * (attempt + 1));
+      }
+    }
+    throw StateError('Unreachable');
+  }
+
+  @override
+  void close() {
+    _inner.close();
+  }
+}
 
 class AuthLoopbackResult {
   final String? code;
@@ -391,7 +606,32 @@ class AuthSyncService extends ChangeNotifier {
   bool get googleInProgress => _googleInProgress;
 
   final AuthLoopbackServer _loopback = AuthLoopbackServer();
+  final ResilientDnsHttpClient _httpClient = ResilientDnsHttpClient();
   StreamSubscription<AuthState>? _authSub;
+
+  /// Converts low-level network/auth exceptions into actionable messages for the UI.
+  static String formatAuthError(Object error) {
+    if (error is AuthException) {
+      return error.message;
+    }
+    final raw = error.toString();
+    final lower = raw.toLowerCase();
+    if (lower.contains('failed host lookup') ||
+        lower.contains('no address associated with hostname') ||
+        lower.contains('errno = 7')) {
+      return 'Unable to reach the cloud server (DNS lookup failed). Check your internet connection or pause your VPN / Private DNS, then try again.';
+    }
+    if (error is TimeoutException || lower.contains('timed out')) {
+      return 'Cloud server timed out. Check your internet connection and try again.';
+    }
+    if (ResilientDnsHttpClient.isNetworkError(error)) {
+      return 'Unable to connect to the cloud server. Check your internet connection and try again.';
+    }
+    return raw
+        .replaceFirst(RegExp(r'^Exception:\s*'), '')
+        .replaceFirst(RegExp(r'^AuthException\(message:\s*'), '')
+        .replaceFirst(RegExp(r',\s*statusCode:.*\)$'), '');
+  }
 
   Future<void> init() {
     if (_initialized) return Future.value();
@@ -403,6 +643,7 @@ class AuthSyncService extends ChangeNotifier {
       await Supabase.initialize(
         url: supabaseUrl,
         anonKey: supabaseAnonKey,
+        httpClient: _httpClient,
       );
       _initialized = true;
       notifyListeners();
@@ -570,8 +811,11 @@ class AuthSyncService extends ChangeNotifier {
           );
           await client.auth.getSessionFromUrl(cbUri);
         } catch (pkceErr) {
+          if (ResilientDnsHttpClient.isNetworkError(pkceErr)) {
+            rethrow;
+          }
           debugPrint('[AuthSyncService] getSessionFromUrl failed ($pkceErr), trying manual PKCE exchange...');
-          final tokenResp = await http.post(
+          final tokenResp = await _httpClient.post(
             Uri.parse('$supabaseUrl/auth/v1/token?grant_type=pkce'),
             headers: {
               'apikey': supabaseAnonKey,
@@ -610,7 +854,7 @@ class AuthSyncService extends ChangeNotifier {
       return null;
     } catch (e) {
       debugPrint('[AuthSyncService] Google sign-in error: $e');
-      return e.toString().replaceFirst('AuthException(', '').replaceAll(')', '');
+      return formatAuthError(e);
     } finally {
       await liveAuthSub?.cancel();
       await _loopback.stop();
@@ -634,7 +878,7 @@ class AuthSyncService extends ChangeNotifier {
     } on AuthException catch (e) {
       return e.message;
     } catch (e) {
-      return e.toString();
+      return formatAuthError(e);
     }
   }
 
@@ -662,7 +906,7 @@ class AuthSyncService extends ChangeNotifier {
     } on AuthException catch (e) {
       return e.message;
     } catch (e) {
-      return e.toString();
+      return formatAuthError(e);
     }
   }
 
@@ -673,7 +917,7 @@ class AuthSyncService extends ChangeNotifier {
     } on AuthException catch (e) {
       return e.message;
     } catch (e) {
-      return e.toString();
+      return formatAuthError(e);
     }
   }
 
@@ -689,7 +933,7 @@ class AuthSyncService extends ChangeNotifier {
     } on AuthException catch (e) {
       return e.message;
     } catch (e) {
-      return e.toString();
+      return formatAuthError(e);
     }
   }
 
@@ -704,7 +948,7 @@ class AuthSyncService extends ChangeNotifier {
     } on AuthException catch (e) {
       return e.message;
     } catch (e) {
-      return e.toString();
+      return formatAuthError(e);
     }
   }
 
@@ -758,7 +1002,7 @@ class AuthSyncService extends ChangeNotifier {
       final token = await _getFreshAccessToken();
       if (token == null) throw Exception('Session expired. Please sign in again.');
 
-      final pullResp = await http
+      final pullResp = await _httpClient
           .get(
             Uri.parse(
               '$supabaseUrl/rest/v1/user_libraries?user_id=eq.${Uri.encodeComponent(userId)}&select=*',
@@ -786,7 +1030,7 @@ class AuthSyncService extends ChangeNotifier {
       await storage.applySyncedData(merged);
       onLibrarySynced?.call();
 
-      final pushResp = await http
+      final pushResp = await _httpClient
           .post(
             Uri.parse('$supabaseUrl/rest/v1/user_libraries'),
             headers: {
@@ -802,7 +1046,7 @@ class AuthSyncService extends ChangeNotifier {
               'settings': merged['settings'],
               'play_stats': merged['playStats'],
               'lyrics_offsets': merged['lyricsOffsets'],
-              'client_version': '1.2.1-android',
+              'client_version': '1.2.2-android',
               'updated_at': DateTime.now().toUtc().toIso8601String(),
             }),
           )
@@ -818,10 +1062,9 @@ class AuthSyncService extends ChangeNotifier {
       notifyListeners();
       return true;
     } catch (e) {
-      final msg = e.toString();
-      final offline = msg.contains('SocketException') || msg.contains('Failed host lookup');
+      final offline = ResilientDnsHttpClient.isNetworkError(e);
       _syncStatus = offline ? CloudSyncStatus.offline : CloudSyncStatus.error;
-      _syncError = msg;
+      _syncError = formatAuthError(e);
       _isSyncing = false;
       notifyListeners();
       debugPrint('[AuthSyncService] syncNow error: $e');
@@ -840,7 +1083,7 @@ class AuthSyncService extends ChangeNotifier {
       final token = await _getFreshAccessToken();
       if (token == null) return 'Session expired. Please sign in again.';
       final local = StorageService().exportAllForSync();
-      final res = await http
+      final res = await _httpClient
           .post(
             Uri.parse('$supabaseUrl/rest/v1/user_libraries'),
             headers: {
@@ -856,7 +1099,7 @@ class AuthSyncService extends ChangeNotifier {
               'settings': local['settings'],
               'play_stats': local['playStats'],
               'lyrics_offsets': local['lyricsOffsets'],
-              'client_version': '1.2.1-android',
+              'client_version': '1.2.2-android',
               'updated_at': DateTime.now().toUtc().toIso8601String(),
             }),
           )
@@ -872,10 +1115,12 @@ class AuthSyncService extends ChangeNotifier {
       notifyListeners();
       return null;
     } catch (e) {
-      _syncStatus = CloudSyncStatus.error;
-      _syncError = e.toString();
+      _syncStatus = ResilientDnsHttpClient.isNetworkError(e)
+          ? CloudSyncStatus.offline
+          : CloudSyncStatus.error;
+      _syncError = formatAuthError(e);
       notifyListeners();
-      return e.toString();
+      return _syncError;
     }
   }
 
@@ -889,7 +1134,7 @@ class AuthSyncService extends ChangeNotifier {
     try {
       final token = await _getFreshAccessToken();
       if (token == null) return 'Session expired. Please sign in again.';
-      final res = await http
+      final res = await _httpClient
           .get(
             Uri.parse(
               '$supabaseUrl/rest/v1/user_libraries?user_id=eq.${Uri.encodeComponent(userId)}&select=*',
@@ -922,9 +1167,12 @@ class AuthSyncService extends ChangeNotifier {
       notifyListeners();
       return null;
     } catch (e) {
-      _syncStatus = CloudSyncStatus.error;
+      _syncStatus = ResilientDnsHttpClient.isNetworkError(e)
+          ? CloudSyncStatus.offline
+          : CloudSyncStatus.error;
+      _syncError = formatAuthError(e);
       notifyListeners();
-      return e.toString();
+      return _syncError;
     }
   }
 
@@ -935,7 +1183,7 @@ class AuthSyncService extends ChangeNotifier {
     try {
       final token = await _getFreshAccessToken();
       if (token == null) return 'Session expired.';
-      final res = await http
+      final res = await _httpClient
           .delete(
             Uri.parse(
               '$supabaseUrl/rest/v1/user_libraries?user_id=eq.${Uri.encodeComponent(userId)}',
@@ -953,7 +1201,7 @@ class AuthSyncService extends ChangeNotifier {
       notifyListeners();
       return null;
     } catch (e) {
-      return e.toString();
+      return formatAuthError(e);
     }
   }
 
@@ -1076,6 +1324,7 @@ class AuthSyncService extends ChangeNotifier {
     _pushTimer?.cancel();
     _authSub?.cancel();
     _loopback.stop();
+    _httpClient.close();
     super.dispose();
   }
 }

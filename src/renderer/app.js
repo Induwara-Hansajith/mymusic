@@ -7372,7 +7372,7 @@ function renderSettings(tok) {
         <div style="display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap">
           <div>
             <div style="display:flex;align-items:center;gap:8px;margin-bottom:4px">
-              <span style="background:rgba(139, 92, 246, 0.2);color:#c4b5fd;font-weight:700;font-size:11px;padding:2px 8px;border-radius:999px;border:1px solid rgba(139, 92, 246, 0.4)">v1.2.1 UPDATE</span>
+              <span style="background:rgba(139, 92, 246, 0.2);color:#c4b5fd;font-weight:700;font-size:11px;padding:2px 8px;border-radius:999px;border:1px solid rgba(139, 92, 246, 0.4)">v1.2.2 UPDATE</span>
               <h3 style="margin:0;font-size:15px;font-weight:700">What's New in MyMusic</h3>
             </div>
             <p class="settings-desc" style="margin:0">Zero-skip IPv4 playback proxy with JioSaavn fallback, HD cover artwork cards, Audio Output Device routing, and Sonara Audio.</p>

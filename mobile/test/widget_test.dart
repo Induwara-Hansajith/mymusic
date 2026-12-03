@@ -1,5 +1,11 @@
 import 'package:flutter/material.dart';
+import 'dart:async';
+import 'dart:io';
+
+import 'package:http/http.dart' as http;
+import 'package:mymusic_mobile/services/auth_sync_service.dart';
 import 'package:mymusic_mobile/services/download_service.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -14,6 +20,8 @@ import 'package:mymusic_mobile/ui/screens/settings_screen.dart';
 import 'package:mymusic_mobile/ui/widgets/mini_player.dart';
 import 'package:mymusic_mobile/ui/widgets/now_playing_sheet.dart';
 import 'package:mymusic_mobile/ui/widgets/track_card.dart';
+
+class _PassthroughHttpOverrides extends HttpOverrides {}
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -391,6 +399,90 @@ void main() {
     await tester.pump();
     expect(parentDataErrors, isEmpty,
         reason: 'ParentDataWidget error: Positioned must be direct child of Stack, not inside ListenableBuilder');
+  });
+
+  test('ResilientDnsHttpClient parses DoH A records and formats DNS errors cleanly', () {
+    final ips = ResilientDnsHttpClient.parseDohIpAddresses('''
+      {
+        "Status": 0,
+        "Answer": [
+          {"name": "example.supabase.co.", "type": 5, "TTL": 60, "data": "alias.supabase.co."},
+          {"name": "alias.supabase.co.", "type": 1, "TTL": 300, "data": "104.18.38.10"},
+          {"name": "alias.supabase.co.", "type": 1, "TTL": 300, "data": "172.64.149.246"},
+          {"name": "alias.supabase.co.", "type": 28, "TTL": 300, "data": "2606:4700::1"}
+        ]
+      }
+    ''');
+    expect(ips.map((e) => e.address).toList(), ['104.18.38.10', '172.64.149.246']);
+
+    final dnsMsg = AuthSyncService.formatAuthError(
+      http.ClientException(
+        "SocketException: Failed host lookup: 'sjvnqqacnbnqdljuhpsh.supabase.co' (OS Error: No address associated with hostname, errno = 7)",
+        Uri.parse('https://sjvnqqacnbnqdljuhpsh.supabase.co/auth/v1/token?grant_type=pkce'),
+      ),
+    );
+    expect(dnsMsg, contains('DNS lookup failed'));
+    expect(dnsMsg, contains('VPN'));
+    expect(dnsMsg, isNot(contains('SocketException')));
+
+    expect(
+      AuthSyncService.formatAuthError(TimeoutException('timed out')),
+      contains('timed out'),
+    );
+    expect(
+      AuthSyncService.formatAuthError(const AuthException('Invalid login credentials')),
+      'Invalid login credentials',
+    );
+  });
+
+  test('ResilientDnsHttpClient falls back to DoH when system DNS fails and retries transient failures', () async {
+    await HttpOverrides.runWithHttpOverrides(() async {
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      addTearDown(() => server.close(force: true));
+
+      var serverHits = 0;
+      server.listen((req) async {
+        serverHits++;
+        final body = await req.fold<List<int>>(<int>[], (a, b) => a..addAll(b));
+        if (serverHits == 1) {
+          await req.response.detachSocket().then((s) => s.destroy());
+          return;
+        }
+        req.response
+          ..statusCode = HttpStatus.ok
+          ..headers.contentType = ContentType.json
+          ..write('{"ok":true,"echoLen":${body.length}}');
+        await req.response.close();
+      });
+
+      var systemCalls = 0;
+      var dohCalls = 0;
+      final client = ResilientDnsHttpClient(
+        maxAttempts: 3,
+        retryDelay: const Duration(milliseconds: 20),
+        systemLookup: (_) async {
+          systemCalls++;
+          throw const SocketException('Failed host lookup: mock.supabase.co');
+        },
+        dohLookup: (_) async {
+          dohCalls++;
+          return [InternetAddress.loopbackIPv4];
+        },
+      );
+      addTearDown(client.close);
+
+      final resp = await client.post(
+        Uri.parse('http://mock.supabase.co:${server.port}/auth/v1/token?grant_type=pkce'),
+        headers: {'Content-Type': 'application/json'},
+        body: '{"auth_code":"abc123"}',
+      );
+
+      expect(resp.statusCode, HttpStatus.ok);
+      expect(resp.body, '{"ok":true,"echoLen":22}');
+      expect(systemCalls, greaterThanOrEqualTo(1));
+      expect(dohCalls, greaterThanOrEqualTo(1));
+      expect(serverHits, 2);
+    }, _PassthroughHttpOverrides());
   });
 
   testWidgets('All 5 tabs render at 360x780 @ 1.25x scale with zero RenderFlex overflows',

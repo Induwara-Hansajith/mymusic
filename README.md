@@ -82,12 +82,12 @@ curl -fsSL https://raw.githubusercontent.com/Induwara-Hansajith/mymusic/main/scr
 - **Application menu**: Right-click the **My Music** icon in your application launcher and choose **Check for Updates**.
 - **Uninstall**: Run `mymusic --update.sh --uninstall` or `./install.sh --uninstall`.
 
-### Android (v1.2.1)
-The Flutter Android app is included in the [v1.2.1 release](https://github.com/Induwara-Hansajith/mymusic/releases/tag/v1.2.1). Download the universal APK, which includes support for common Android processor architectures:
+### Android (v1.2.2)
+The Flutter Android app is included in the [v1.2.2 release](https://github.com/Induwara-Hansajith/mymusic/releases/tag/v1.2.2). Download the universal APK, which includes support for common Android processor architectures:
 
-- [My.Music.Mobile.1.2.1.full.apk](https://github.com/Induwara-Hansajith/mymusic/releases/download/v1.2.1/My.Music.Mobile.1.2.1.full.apk)
+- [My.Music.Mobile.1.2.2.full.apk](https://github.com/Induwara-Hansajith/mymusic/releases/download/v1.2.2/My.Music.Mobile.1.2.2.full.apk)
 
-This update includes Android package-signature compatibility fixes and mobile rendering/layout fixes for devices that previously showed a parse error or blank screens. Android 7.0 (API 24) or newer is required.
+This update fixes Google sign-in and cloud sync DNS lookup failures (with automatic retries and DNS-over-HTTPS fallback on restricted/VPN networks), along with Android package-signature compatibility and mobile rendering/layout fixes. Android 7.0 (API 24) or newer is required.
 
 Build from source: see [`mobile/`](mobile/).
 
