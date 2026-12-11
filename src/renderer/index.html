@@ -7,10 +7,207 @@
         content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src https: data: file: blob:; media-src http://127.0.0.1:* http://localhost:* https: file: blob: data:; connect-src http://127.0.0.1:* http://localhost:* https: ws:;">
   <title>My Music</title>
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+  <!-- Critical startup splash painted before script execution (Hidara-inspired self-draw + dual sonar pings) -->
+  <style>
+    #splash {
+      position: fixed;
+      inset: 0;
+      z-index: 260;
+      display: grid;
+      place-items: center;
+      background: #090b12;
+      transition: opacity 0.38s ease;
+    }
+    #splash.done {
+      opacity: 0;
+      pointer-events: none;
+    }
+    #splash .s-wrap {
+      position: relative;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+    }
+    #splash .s-bloom {
+      position: absolute;
+      top: 50%;
+      left: 50%;
+      width: 52vmin;
+      height: 52vmin;
+      margin: -26vmin 0 0 -26vmin;
+      border-radius: 50%;
+      pointer-events: none;
+      filter: blur(36px);
+      background: radial-gradient(closest-side, rgba(157, 93, 245, 0.44), rgba(28, 216, 243, 0.16) 55%, rgba(0, 0, 0, 0));
+      animation: s-bloom 2.4s cubic-bezier(0.22, 1, 0.36, 1) both;
+    }
+    #splash .stage {
+      position: relative;
+      width: 112px;
+      height: 112px;
+    }
+    #splash svg {
+      position: relative;
+      width: 112px;
+      height: 112px;
+      overflow: visible;
+    }
+    #splash .ping {
+      position: absolute;
+      top: 52%;
+      left: 50%;
+      width: 24px;
+      height: 24px;
+      transform: translate(-50%, -50%);
+      border: 1.75px solid #9d5df5;
+      border-radius: 50%;
+      opacity: 0;
+      pointer-events: none;
+      animation: s-ping 1.3s cubic-bezier(0.2, 0.7, 0.3, 1) 0.68s infinite;
+    }
+    #splash .ping + .ping {
+      border-color: #1cd8f3;
+      animation-delay: 1.08s;
+    }
+    #splash .note-dot-l {
+      transform-origin: 392px 674px;
+      animation: s-pop 0.42s cubic-bezier(0.3, 1.6, 0.5, 1) both;
+    }
+    #splash .note-dot-r {
+      transform-origin: 594px 624px;
+      animation: s-pop 0.42s cubic-bezier(0.3, 1.6, 0.5, 1) 0.08s both;
+    }
+    #splash .draw-path {
+      stroke-dasharray: 1;
+      stroke-dashoffset: 1;
+    }
+    #splash .draw-stem-l {
+      animation: s-draw 0.52s cubic-bezier(0.6, 0, 0.2, 1) 0.14s forwards;
+    }
+    #splash .draw-stem-r {
+      animation: s-draw 0.52s cubic-bezier(0.6, 0, 0.2, 1) 0.22s forwards;
+    }
+    #splash .draw-beam-1 {
+      animation: s-draw 0.46s cubic-bezier(0.6, 0, 0.2, 1) 0.34s forwards;
+    }
+    #splash .draw-beam-2 {
+      animation: s-draw 0.46s cubic-bezier(0.6, 0, 0.2, 1) 0.42s forwards;
+    }
+    #splash .draw-eq-inner {
+      animation: s-draw 0.48s cubic-bezier(0.6, 0, 0.2, 1) 0.46s forwards;
+    }
+    #splash .draw-eq-mid {
+      animation: s-draw 0.48s cubic-bezier(0.6, 0, 0.2, 1) 0.54s forwards;
+    }
+    #splash .draw-eq-outer {
+      animation: s-draw 0.48s cubic-bezier(0.6, 0, 0.2, 1) 0.62s forwards;
+    }
+    #splash .s-title {
+      margin-top: 26px;
+      display: flex;
+      font-family: "Segoe UI", "Inter", -apple-system, BlinkMacSystemFont, sans-serif;
+      font-size: 40px;
+      font-weight: 700;
+      line-height: 1;
+      letter-spacing: -0.025em;
+      color: #f8fafc;
+    }
+    #splash .s-letter {
+      display: inline-block;
+      animation: s-letter 0.72s cubic-bezier(0.22, 1, 0.36, 1) both;
+    }
+    #splash .s-space {
+      width: 0.28em;
+    }
+    #splash .s-sub {
+      margin-top: 12px;
+      font-family: "Segoe UI", "Inter", -apple-system, BlinkMacSystemFont, sans-serif;
+      font-size: 13px;
+      font-weight: 500;
+      letter-spacing: 0.04em;
+      color: rgba(185, 182, 204, 0.85);
+      animation: s-fade 0.8s cubic-bezier(0.22, 1, 0.36, 1) 0.85s both;
+    }
+    @keyframes s-bloom {
+      0% { opacity: 0; transform: scale(0.3); }
+      60% { opacity: 1; }
+      to { opacity: 0.78; transform: scale(1.22); }
+    }
+    @keyframes s-pop {
+      0% { transform: scale(0); opacity: 0; }
+      to { transform: scale(1); opacity: 1; }
+    }
+    @keyframes s-draw {
+      to { stroke-dashoffset: 0; }
+    }
+    @keyframes s-ping {
+      0% { opacity: 0.9; width: 22px; height: 22px; }
+      to { opacity: 0; width: 248px; height: 248px; }
+    }
+    @keyframes s-letter {
+      0% { opacity: 0; filter: blur(10px); transform: translateY(0.45em); }
+      to { opacity: 1; filter: blur(0); transform: translateY(0); }
+    }
+    @keyframes s-fade {
+      0% { opacity: 0; transform: translateY(6px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      #splash * {
+        stroke-dashoffset: 0 !important;
+        animation: none !important;
+        filter: none !important;
+      }
+    }
+  </style>
   <link rel="stylesheet" href="styles.css">
   <link rel="stylesheet" href="mobile.css">
 </head>
 <body>
+  <div id="splash" aria-hidden="true">
+    <div class="s-wrap">
+      <div class="stage">
+        <span class="s-bloom"></span>
+        <span class="ping"></span>
+        <span class="ping"></span>
+        <svg viewBox="0 0 1024 1024" fill="none" stroke-linecap="round" stroke-linejoin="round">
+          <defs>
+            <linearGradient id="mm-splash-ink" x1="170" y1="840" x2="860" y2="180" gradientUnits="userSpaceOnUse">
+              <stop offset="0" stop-color="#f2529c" />
+              <stop offset="0.52" stop-color="#9d5df5" />
+              <stop offset="1" stop-color="#1cd8f3" />
+            </linearGradient>
+          </defs>
+          <!-- Symmetrical flanking equalizer bars -->
+          <path pathLength="1" class="draw-path draw-eq-outer" d="M180 572V452" stroke="url(#mm-splash-ink)" stroke-width="46" />
+          <path pathLength="1" class="draw-path draw-eq-mid" d="M258 634V390" stroke="url(#mm-splash-ink)" stroke-width="46" />
+          <path pathLength="1" class="draw-path draw-eq-inner" d="M336 734V346" stroke="url(#mm-splash-ink)" stroke-width="46" />
+          <path pathLength="1" class="draw-path draw-eq-inner" d="M710 734V346" stroke="url(#mm-splash-ink)" stroke-width="46" />
+          <path pathLength="1" class="draw-path draw-eq-mid" d="M788 634V390" stroke="url(#mm-splash-ink)" stroke-width="46" />
+          <path pathLength="1" class="draw-path draw-eq-outer" d="M866 572V452" stroke="url(#mm-splash-ink)" stroke-width="46" />
+          <!-- Double note stems and slanted beams -->
+          <path pathLength="1" class="draw-path draw-stem-l" d="M446 668V334" stroke="url(#mm-splash-ink)" stroke-width="50" />
+          <path pathLength="1" class="draw-path draw-stem-r" d="M648 618V278" stroke="url(#mm-splash-ink)" stroke-width="50" />
+          <path pathLength="1" class="draw-path draw-beam-1" d="M446 346L648 292" stroke="url(#mm-splash-ink)" stroke-width="52" />
+          <path pathLength="1" class="draw-path draw-beam-2" d="M446 426L648 372" stroke="url(#mm-splash-ink)" stroke-width="52" />
+          <!-- Noteheads pop in first -->
+          <circle class="note-dot-l" cx="392" cy="674" r="68" fill="url(#mm-splash-ink)" />
+          <circle class="note-dot-r" cx="594" cy="624" r="68" fill="url(#mm-splash-ink)" />
+        </svg>
+      </div>
+      <div class="s-title" aria-label="My Music">
+        <span class="s-letter" style="animation-delay:420ms">M</span>
+        <span class="s-letter" style="animation-delay:485ms">y</span>
+        <span class="s-space"></span>
+        <span class="s-letter" style="animation-delay:550ms">M</span>
+        <span class="s-letter" style="animation-delay:615ms">u</span>
+        <span class="s-letter" style="animation-delay:680ms">s</span>
+        <span class="s-letter" style="animation-delay:745ms">i</span>
+        <span class="s-letter" style="animation-delay:810ms">c</span>
+      </div>
+      <div class="s-sub">Preparing audio engine&hellip;</div>
+    </div>
+  </div>
   <div id="wallpaperBackdrop" aria-hidden="true"></div>
   <div id="aurora" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i></div>
   <canvas id="viz" aria-hidden="true"></canvas>

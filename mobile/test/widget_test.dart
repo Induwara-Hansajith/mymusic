@@ -21,6 +21,7 @@ import 'package:mymusic_mobile/services/media_handler.dart';
 import 'package:mymusic_mobile/services/storage_service.dart';
 import 'package:mymusic_mobile/services/ytm_innertube_service.dart';
 import 'package:mymusic_mobile/ui/screens/settings_screen.dart';
+import 'package:mymusic_mobile/ui/widgets/loading_splash_overlay.dart';
 import 'package:mymusic_mobile/ui/widgets/mini_player.dart';
 import 'package:mymusic_mobile/ui/widgets/now_playing_sheet.dart';
 import 'package:mymusic_mobile/ui/widgets/track_card.dart';
@@ -709,5 +710,25 @@ void main() {
     }
     expect(overflows, isEmpty,
         reason: 'RenderFlex overflows at 360x780 @ 1.25x: ${overflows.join(', ')}');
+  });
+
+  testWidgets('MyMusicApp shows Hidara-inspired LoadingSplashOverlay and dismisses cleanly',
+      (WidgetTester tester) async {
+    await tester.pumpWidget(const MyMusicApp(showSplash: true));
+    await tester.pump();
+
+    expect(find.byType(LoadingSplashOverlay), findsOneWidget);
+    expect(find.text('Preparing audio engine...'), findsOneWidget);
+
+    await tester.pump(const Duration(milliseconds: 700));
+    expect(find.byType(LoadingSplashOverlay), findsOneWidget);
+
+    await tester.pump(const Duration(milliseconds: 650));
+    await tester.pump(const Duration(milliseconds: 450));
+    expect(find.byType(LoadingSplashOverlay), findsNothing);
+
+    await tester.tap(find.text('Library'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 350));
   });
 }

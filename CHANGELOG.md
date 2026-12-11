@@ -2,6 +2,19 @@
 
 All notable releases for My Music (Desktop for Windows and Linux, and Android via `mobile/`) follow semantic version tags in git.
 
+## [1.3.4] - 2026-12-11
+
+### Added
+- Hidara-inspired startup loading screen (`#splash`) in `src/renderer/index.html` and `src/renderer/app.js`, featuring pre-script `#090B12` rendering, spring-pop noteheads, sequential `pathLength="1"` SVG drawing, radial cosmic bloom, dual sonar ping rings, staggered letter reveal, `1250ms` minimum showcase floor, and `prefers-reduced-motion` support.
+- Matching Flutter startup loading screen (`LoadingSplashOverlay` in `mobile/lib/ui/widgets/loading_splash_overlay.dart`, wired in `mobile/lib/main.dart`) plus `#090B12` cold-launch drawables in `mobile/android/app/src/main/res/drawable/` and `drawable-v21/` to prevent white launch flashes.
+
+### Fixed
+- Removed duplicate leftover closing braces in `src/renderer/app.js` (`library:updated`) carried from `v1.3.2` that caused a renderer `SyntaxError`, and made `call()` reject asynchronously if IPC is unavailable.
+- Fixed `npm run check` in `package.json` so `node -c` checks all 15 source files individually instead of stopping after `src/main.js`.
+
+### Verified
+- `npm run check`, `npm run smoke`, `node test/test-features.mjs`, `45/45` Node unit tests (including `test/test-loading-splash.mjs`), `flutter analyze` (`0` issues), and `39/39` `flutter test` cases passed.
+
 ## [1.3.3] - 2026-12-11
 
 ### Fixed

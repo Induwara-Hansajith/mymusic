@@ -14,6 +14,7 @@ import 'providers/search_provider.dart';
 import 'providers/theme_provider.dart';
 import 'ui/theme.dart';
 import 'ui/screens/main_screen.dart';
+import 'ui/widgets/loading_splash_overlay.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -37,11 +38,13 @@ Future<void> main() async {
   unawaited(DownloadService().init());
   unawaited(AppUpdateService().init());
 
-  runApp(const MyMusicApp());
+  runApp(const MyMusicApp(showSplash: true));
 }
 
 class MyMusicApp extends StatefulWidget {
-  const MyMusicApp({super.key});
+  const MyMusicApp({super.key, this.showSplash = false});
+
+  final bool showSplash;
 
   @override
   State<MyMusicApp> createState() => _MyMusicAppState();
@@ -53,10 +56,12 @@ class _MyMusicAppState extends State<MyMusicApp> with WidgetsBindingObserver {
   final PlayerProvider _playerProvider = PlayerProvider();
   final SearchProvider _searchProvider = SearchProvider();
   String? _lastAccentedTrackId;
+  late bool _splashVisible;
 
   @override
   void initState() {
     super.initState();
+    _splashVisible = widget.showSplash;
     WidgetsBinding.instance.addObserver(this);
     DownloadService().onDownloadCompleted = () {
       _libraryProvider.refreshDownloaded();
@@ -119,7 +124,18 @@ class _MyMusicAppState extends State<MyMusicApp> with WidgetsBindingObserver {
           title: 'My Music',
           debugShowCheckedModeBanner: false,
           theme: AppTheme.buildTheme(theme.hue),
-          home: const MainScreen(),
+          home: Stack(
+            fit: StackFit.expand,
+            children: [
+              const MainScreen(),
+              if (_splashVisible)
+                LoadingSplashOverlay(
+                  onDismissed: () {
+                    if (mounted) setState(() => _splashVisible = false);
+                  },
+                ),
+            ],
+          ),
         ),
       ),
     );

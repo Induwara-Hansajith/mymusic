@@ -7,10 +7,15 @@ const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<'
 const fmtDur = (s) => { s = Math.max(0, Math.round(s || 0)); return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); };
 const debounce = (fn, ms) => { let t; return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); }; };
 
-const call = (ch, payload = {}) => window.api.invoke(ch, payload).then(r => {
-  if (!r || !r.ok) throw new Error((r && r.error) || 'call failed');
-  return r.data;
-});
+const call = (ch, payload = {}) => {
+  if (!window.api || typeof window.api.invoke !== 'function') {
+    return Promise.reject(new Error('IPC unavailable'));
+  }
+  return window.api.invoke(ch, payload).then(r => {
+    if (!r || !r.ok) throw new Error((r && r.error) || 'call failed');
+    return r.data;
+  });
+};
 
 // ---------- icons ----------
 const I = {
@@ -354,9 +359,30 @@ const isFav = (t) => S.store.favorites.some(f => f.id === t.id);
 const settings = () => S.store.settings;
 
 // ---------- boot ----------
+let _bootSplashDismissed = false;
+function dismissBootSplash(onDone) {
+  if (_bootSplashDismissed) return;
+  _bootSplashDismissed = true;
+  const splash = typeof document !== 'undefined' ? document.getElementById('splash') : null;
+  if (!splash) {
+    if (typeof onDone === 'function') onDone();
+    return;
+  }
+  const minElapsed = typeof performance !== 'undefined' ? performance.now() : 1250;
+  const waitMs = Math.max(0, 1250 - minElapsed);
+  setTimeout(() => {
+    splash.classList.add('done');
+    setTimeout(() => {
+      splash.remove();
+      if (typeof onDone === 'function') onDone();
+    }, 420);
+  }, waitMs);
+}
+
 boot();
 
 async function boot() {
+  const splashSafetyTimer = setTimeout(() => dismissBootSplash(), 3200);
   try {
     S.store = await call('library:get');
   } catch (err) {
@@ -455,6 +481,8 @@ async function boot() {
             renderView(S.view, false);
           }
           scheduleQueuePreCache();
+          renderSidebarPlaylists();
+          toast('Library synchronized with cloud');
         }
       });
     }
@@ -473,11 +501,6 @@ async function boot() {
       refreshNetworkQuality();
       updateNetworkUiStatus();
     });
-          renderSidebarPlaylists();
-          toast('Library synchronized with cloud');
-        }
-      });
-    }
 
     try {
       const u = await call('auth:get-user');
@@ -518,12 +541,16 @@ async function boot() {
     }
     go('home', {}, { push: false });
     console.log('renderer:ready');
-
-    if (typeof window.checkV117Intro === 'function') {
-      window.checkV117Intro();
-    }
+    clearTimeout(splashSafetyTimer);
+    dismissBootSplash(() => {
+      if (typeof window.checkV117Intro === 'function') {
+        window.checkV117Intro();
+      }
+    });
   } catch (err) {
     console.error('Renderer boot error:', err);
+    clearTimeout(splashSafetyTimer);
+    dismissBootSplash();
   }
 }
 
@@ -8141,10 +8168,10 @@ function renderSettings(tok) {
         <div style="display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap">
           <div>
             <div style="display:flex;align-items:center;gap:8px;margin-bottom:4px">
-              <span style="background:rgba(139, 92, 246, 0.2);color:#c4b5fd;font-weight:700;font-size:11px;padding:2px 8px;border-radius:999px;border:1px solid rgba(139, 92, 246, 0.4)">v1.3.3 UPDATE</span>
+              <span style="background:rgba(139, 92, 246, 0.2);color:#c4b5fd;font-weight:700;font-size:11px;padding:2px 8px;border-radius:999px;border:1px solid rgba(139, 92, 246, 0.4)">v1.3.4 UPDATE</span>
               <h3 style="margin:0;font-size:15px;font-weight:700">What's New in MyMusic</h3>
             </div>
-            <p class="settings-desc" style="margin:0">Resilient Next 5/10 pre-caching with automatic Range resume, mid-song buffer/EOF stall recovery, notification-safe Android audio continuity, and adaptive bandwidth quality.</p>
+            <p class="settings-desc" style="margin:0">Hidara-inspired self-drawing startup loading screen on Desktop and Android, renderer boot syntax fix, plus resilient Next 5/10 pre-caching and stall recovery.</p>
           </div>
           <button id="relaunchIntroBtn" class="primarybtn" style="background:linear-gradient(135deg,#7c3aed,#06b6d4);color:#fff;font-weight:600;padding:8px 18px;border-radius:999px;border:none;cursor:pointer;display:inline-flex;align-items:center;gap:6px">
             <svg class="ic" viewBox="0 0 24 24" fill="currentColor" style="width:16px;height:16px"><polygon points="5 3 19 12 5 21 5 3"/></svg> Watch Premiere Intro

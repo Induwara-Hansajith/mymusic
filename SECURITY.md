@@ -21,7 +21,7 @@ Because this certificate is self-signed rather than issued by a commercial Certi
 To inspect a downloaded Windows installer signature in PowerShell, run:
 
 ```powershell
-Get-AuthenticodeSignature .\My.Music.Setup.1.3.3.exe | Format-List Status, StatusMessage, SignerCertificate
+Get-AuthenticodeSignature .\My.Music.Setup.1.3.4.exe | Format-List Status, StatusMessage, SignerCertificate
 ```
 
 Confirm that `SignerCertificate.Thumbprint` matches `B87D0620424AFAE7EDD41A5068C3A86594C4DA89`. On a local development machine where you generated `build/cert.pfx`, you can export `build/MyMusic.cer` with `scripts/export-cer.ps1` and trust it for your user account only with `scripts/install-cert.bat`.
@@ -42,7 +42,7 @@ Android release packages (`My.Music.Mobile.<version>.full.apk`) are signed with 
 To verify a downloaded APK with JDK `keytool` or Android `apksigner`, run:
 
 ```bash
-keytool -printcert -jarfile My.Music.Mobile.1.3.3.full.apk
+keytool -printcert -jarfile My.Music.Mobile.1.3.4.full.apk
 ```
 
 Confirm that the printed `SHA256` fingerprint matches the table above before installing or upgrading over an existing APK.
@@ -64,7 +64,7 @@ sha256sum --ignore-missing -c SHA256SUMS.txt
 Compute the file hash and compare it against `SHA256SUMS.txt`:
 
 ```powershell
-Get-FileHash -Algorithm SHA256 .\My.Music.Setup.1.3.3.exe
+Get-FileHash -Algorithm SHA256 .\My.Music.Setup.1.3.4.exe
 Get-Content .\SHA256SUMS.txt
 ```
 
