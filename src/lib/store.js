@@ -71,7 +71,9 @@ const DEFAULTS = () => ({
     djReverbPreset: 'off',
     djReverbLevel: 0.25,
     eqModalTab: 'dj',
-    sidebarCollapsed: false
+    sidebarCollapsed: false,
+    audioQuality: 'auto',
+    preCacheCount: 5
   },
   lyricsOffsets: {},
   lastQueue: null,

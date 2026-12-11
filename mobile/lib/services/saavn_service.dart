@@ -43,29 +43,87 @@ class SaavnService {
     }
   }
 
-  List<SaavnStream> _candidateStreams(String encryptedUrl, bool supports320) {
-    final rawUrl = _decryptUrl(encryptedUrl);
+  @visibleForTesting
+  List<SaavnStream> selectStreamsForUrl(
+    String rawUrl,
+    bool supports320, {
+    String quality = 'high',
+  }) {
     if (rawUrl.isEmpty) return const [];
 
     int bitrate = 96;
-    final match = RegExp(r'_(48|96|160|320)\.(mp4|aac|mp3)', caseSensitive: false).firstMatch(rawUrl);
+    final match = RegExp(
+      r'_(48|96|160|320)\.(mp4|aac|mp3)',
+      caseSensitive: false,
+    ).firstMatch(rawUrl);
     if (match != null) {
       bitrate = int.tryParse(match.group(1) ?? '96') ?? 96;
     }
 
+    String rewriteBitrate(int target) {
+      return rawUrl.replaceAllMapped(
+        RegExp(r'_(48|96|160|320)\.(mp4|aac|mp3)', caseSensitive: false),
+        (m) => '_$target.${m.group(2)}',
+      );
+    }
+
+    final cleanQuality = quality.trim().toLowerCase();
     final list = <SaavnStream>[];
+    final seen = <String>{};
+    void addCandidate(String url, int kbps) {
+      if (url.isNotEmpty && seen.add(url)) {
+        list.add(SaavnStream(url: url, bitrate: kbps));
+      }
+    }
+
+    if (cleanQuality == 'low') {
+      addCandidate(rewriteBitrate(96), 96);
+      addCandidate(rewriteBitrate(48), 48);
+      addCandidate(rawUrl, bitrate);
+      return list;
+    }
+
+    if (cleanQuality == 'medium') {
+      addCandidate(rewriteBitrate(160), 160);
+      addCandidate(rewriteBitrate(96), 96);
+      addCandidate(rawUrl, bitrate);
+      if (supports320) {
+        addCandidate(rewriteBitrate(320), 320);
+      }
+      return list;
+    }
+
     if (supports320) {
       final url320 = rawUrl.replaceAllMapped(
         RegExp(r'_(48|96|160)\.(mp4|aac|mp3)', caseSensitive: false),
         (m) => '_320.${m.group(2)}',
       );
       if (url320 != rawUrl) {
-        list.add(SaavnStream(url: url320, bitrate: 320));
+        addCandidate(url320, 320);
       }
     }
-    list.add(SaavnStream(url: rawUrl, bitrate: bitrate));
+    addCandidate(rawUrl, bitrate);
     return list;
   }
+
+  @visibleForTesting
+  List<SaavnStream> candidateStreamsForQuality(
+    String encryptedUrl,
+    bool supports320, {
+    String quality = 'high',
+  }) =>
+      selectStreamsForUrl(
+        _decryptUrl(encryptedUrl),
+        supports320,
+        quality: quality,
+      );
+
+  List<SaavnStream> _candidateStreams(
+    String encryptedUrl,
+    bool supports320, {
+    String quality = 'high',
+  }) =>
+      candidateStreamsForQuality(encryptedUrl, supports320, quality: quality);
 
   Future<bool> _probeUrl(String url) async {
     try {
@@ -255,17 +313,25 @@ class SaavnService {
     String artist, {
     String? directSongId,
     int expectedDurationSec = 0,
+    String quality = 'high',
   }) async {
-    final cacheKey = (directSongId != null && directSongId.isNotEmpty)
+    final cleanQuality = quality.trim().toLowerCase().isEmpty
+        ? 'high'
+        : quality.trim().toLowerCase();
+    final baseKey = (directSongId != null && directSongId.isNotEmpty)
         ? directSongId
         : '${title.toLowerCase()} - ${artist.toLowerCase()}';
+    final cacheKey = '$baseKey:$cleanQuality';
     if (_streamCache.containsKey(cacheKey)) {
       return _streamCache[cacheKey];
     }
 
     try {
       if (directSongId != null && directSongId.isNotEmpty) {
-        final stream = await _getSongDetails(directSongId.replaceFirst('saavn:', ''));
+        final stream = await _getSongDetails(
+          directSongId.replaceFirst('saavn:', ''),
+          quality: cleanQuality,
+        );
         if (stream != null) {
           _streamCache[cacheKey] = stream;
           return stream;
@@ -303,7 +369,11 @@ class SaavnService {
         final moreInfo = rawItem['more_info'] as Map<String, dynamic>?;
         final encUrl = moreInfo?['encrypted_media_url']?.toString() ?? '';
         final has320 = moreInfo?['320kbps'] == 'true' || moreInfo?['320kbps'] == true;
-        final candidates = _candidateStreams(encUrl, has320);
+        final candidates = _candidateStreams(
+          encUrl,
+          has320,
+          quality: cleanQuality,
+        );
         final verified = await _pickVerifiedStream(candidates);
         if (verified != null) {
           _streamCache[cacheKey] = verified;
@@ -316,7 +386,10 @@ class SaavnService {
     return null;
   }
 
-  Future<SaavnStream?> _getSongDetails(String songId) async {
+  Future<SaavnStream?> _getSongDetails(
+    String songId, {
+    String quality = 'high',
+  }) async {
     try {
       final uri = Uri.parse(
         '$_baseUrl?__call=song.getDetails&_format=json&_marker=0&api_version=4&ctx=web6dot0&pids=$songId',
@@ -346,7 +419,9 @@ class SaavnService {
       final encUrl = moreInfo?['encrypted_media_url']?.toString() ?? '';
       final has320 = moreInfo?['320kbps'] == 'true' || moreInfo?['320kbps'] == true;
 
-      return await _pickVerifiedStream(_candidateStreams(encUrl, has320));
+      return await _pickVerifiedStream(
+        _candidateStreams(encUrl, has320, quality: quality),
+      );
     } catch (e) {
       debugPrint('[SaavnService] _getSongDetails error: $e');
       return null;

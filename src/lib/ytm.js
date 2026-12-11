@@ -773,6 +773,17 @@ function uaForStreamUrl(rawUrl) {
   return ANDROID_YT_UA;
 }
 
+function getStreamHeaders(rawUrl) {
+  try {
+    if (new URL(rawUrl).hostname.includes('googlevideo.com')) {
+      return { 'User-Agent': uaForStreamUrl(rawUrl) };
+    }
+  } catch {}
+  return {
+    'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36',
+  };
+}
+
 function probeAudioUrl(rawUrl, timeoutMs = 4000, useRange = true) {
   return new Promise((resolve) => {
     let settled = false;
@@ -838,14 +849,36 @@ function spawnYtDlpOnce(videoId, extraArgs, fmt) {
   });
 }
 
-async function ytdlpUrl(videoId) {
+function getYtdlpStrategies(quality = 'high') {
+  const clean = String(quality || 'high').trim().toLowerCase();
+  if (clean === 'low') {
+    const fmt = 'bestaudio[abr<=96][protocol^=http][ext=m4a]/bestaudio[abr<=96][protocol^=http]/bestaudio[abr<=112]/worstaudio[protocol^=http]/bestaudio/18';
+    return [
+      [['-4', '--extractor-args', 'youtube:player_client=visionos,android_vr'], fmt],
+      [['-4', '--extractor-args', 'youtube:player_client=tv_simply,web_embedded'], fmt],
+      [['--extractor-args', 'youtube:player_client=visionos,android'], fmt],
+    ];
+  }
+  if (clean === 'medium') {
+    const fmt = 'bestaudio[abr<=160][protocol^=http][ext=m4a]/bestaudio[abr<=160][protocol^=http]/bestaudio[protocol^=http][ext=m4a]/18/bestaudio/best';
+    return [
+      [['-4', '--extractor-args', 'youtube:player_client=visionos,android_vr'], fmt],
+      [['-4', '--extractor-args', 'youtube:player_client=tv_simply,web_embedded'], fmt],
+      [['--extractor-args', 'youtube:player_client=visionos,android'], fmt],
+    ];
+  }
+  const fmt = '18/bestaudio[protocol^=http][ext=m4a]/bestaudio[protocol^=http]/bestaudio/best';
+  return [
+    [['-4', '--extractor-args', 'youtube:player_client=visionos,android_vr'], fmt],
+    [['-4', '--extractor-args', 'youtube:player_client=tv_simply,web_embedded'], fmt],
+    [['--extractor-args', 'youtube:player_client=visionos,android'], fmt],
+  ];
+}
+
+async function ytdlpUrl(videoId, quality = 'high') {
   // Prefer IPv4 (-4) first with active yt-dlp clients (visionos / android_vr / tv_simply),
   // then verify actual HTTP 200/206 reachability before returning URLs to Electron.
-  const strategies = [
-    [['-4', '--extractor-args', 'youtube:player_client=visionos,android_vr'], '18/bestaudio[protocol^=http][ext=m4a]/bestaudio[protocol^=http]/bestaudio/best'],
-    [['-4', '--extractor-args', 'youtube:player_client=tv_simply,web_embedded'], '18/bestaudio[protocol^=http][ext=m4a]/bestaudio[protocol^=http]/bestaudio/best'],
-    [['--extractor-args', 'youtube:player_client=visionos,android'], '18/bestaudio[protocol^=http][ext=m4a]/bestaudio[protocol^=http]/bestaudio/best'],
-  ];
+  const strategies = getYtdlpStrategies(quality);
   let lastErr = new Error('yt-dlp failed');
   for (const [args, fmt] of strategies) {
     try {
@@ -866,22 +899,26 @@ async function ytdlpUrl(videoId) {
 async function stream(id, meta = {}) {
   if (!id || !VIDEO_ID.test(id)) throw new Error('invalid track id');
 
-  const cached = streamCache.get(id);
+  const rawQuality = String((meta && meta.quality) || 'high').trim().toLowerCase();
+  const cleanQuality = ['low', 'medium', 'high'].includes(rawQuality) ? rawQuality : 'high';
+  const cacheKey = `${id}:${cleanQuality}`;
+
+  const cached = streamCache.get(cacheKey);
   if (cached && cached.expires > Date.now() && cached.urls && cached.urls.length) {
     const stillOk = await probeAudioUrl(cached.urls[0], 2500);
-    if (stillOk) return { urls: cached.urls };
-    streamCache.delete(id);
+    if (stillOk) return { urls: cached.urls, quality: cleanQuality };
+    streamCache.delete(cacheKey);
   }
 
   const expectedDurationSec = Number(meta && meta.duration) || 0;
   const saavnPromise = (meta && meta.title)
-    ? saavn.resolveStream(meta.title, meta.artist || '', { expectedDurationSec }).catch(() => [])
+    ? saavn.resolveStream(meta.title, meta.artist || '', { expectedDurationSec, quality: cleanQuality }).catch(() => [])
     : Promise.resolve([]);
 
   let ytUrls = [];
   let ytErr = null;
   try {
-    ytUrls = await ytdlpUrl(id);
+    ytUrls = await ytdlpUrl(id, cleanQuality);
   } catch (e) {
     ytErr = e;
   }
@@ -897,9 +934,9 @@ async function stream(id, meta = {}) {
     throw ytErr || new Error('No playable stream resolved');
   }
 
-  streamCache.set(id, { urls: merged, expires: Date.now() + 4.5 * 3600 * 1000 });
-  pruneCache(streamCache, 40);
-  return { urls: merged };
+  streamCache.set(cacheKey, { urls: merged, expires: Date.now() + 4.5 * 3600 * 1000 });
+  pruneCache(streamCache, 60);
+  return { urls: merged, quality: cleanQuality };
 }
 
 // ---------- lyrics ----------
@@ -1086,4 +1123,4 @@ async function artistThumb(name, artistId) {
   return null;
 }
 
-module.exports = { search, suggestions, home, homeMore, homeSuggestions, album, artist, playlist, stream, lyrics, translate, radio, artistThumb, getYtDlpPath };
+module.exports = { search, suggestions, home, homeMore, homeSuggestions, album, artist, playlist, stream, lyrics, translate, radio, artistThumb, getYtDlpPath, getYtdlpStrategies, getStreamHeaders };

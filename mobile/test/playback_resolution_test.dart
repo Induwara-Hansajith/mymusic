@@ -5,6 +5,8 @@ import 'package:just_audio/just_audio.dart';
 import 'package:audio_service/audio_service.dart';
 import 'package:mymusic_mobile/models/track.dart';
 import 'package:mymusic_mobile/services/local_audio_proxy.dart';
+import 'package:mymusic_mobile/services/network_quality_service.dart';
+import 'package:mymusic_mobile/services/audio_precache_service.dart';
 import 'package:mymusic_mobile/services/media_handler.dart';
 import 'package:mymusic_mobile/services/notification_visualizer_service.dart';
 import 'package:mymusic_mobile/services/audio_player_service.dart';
@@ -587,5 +589,171 @@ void main() {
     );
     expect(ranked.first.id, official.id);
     expect(ranked.last.id, karaoke.id);
+  });
+
+  test('NetworkQualityService adapts tier with connection speed, metered state, stalls, and manual override', () {
+    expect(
+      NetworkQualityService.computeAdaptiveTier(
+        isConnected: true,
+        isMetered: false,
+        isCellular: false,
+        nativeDownstreamKbps: 25000,
+        measuredThroughputKbps: 4200,
+      ),
+      'high',
+    );
+    expect(
+      NetworkQualityService.computeAdaptiveTier(
+        isConnected: true,
+        isMetered: true,
+        isCellular: true,
+        measuredThroughputKbps: 1400,
+      ),
+      'medium',
+    );
+    expect(
+      NetworkQualityService.computeAdaptiveTier(
+        isConnected: true,
+        isMetered: true,
+        isCellular: true,
+        measuredThroughputKbps: 280,
+      ),
+      'low',
+    );
+    expect(
+      NetworkQualityService.computeAdaptiveTier(
+        isConnected: true,
+        isMetered: false,
+        isCellular: false,
+        measuredThroughputKbps: 5000,
+        recentStalls: 2,
+      ),
+      'low',
+    );
+    expect(
+      NetworkQualityService.resolveEffectiveQuality(
+        preference: 'high',
+        adaptiveTier: 'low',
+      ),
+      'high',
+    );
+    expect(NetworkQualityService.normalizePreCacheCount(null), 5);
+    expect(NetworkQualityService.normalizePreCacheCount(10), 10);
+    expect(NetworkQualityService.normalizePreCacheCount(0), 0);
+  });
+
+  test('YoutubeService quality sorting and Saavn bitrate variants obey low, medium, and high tiers', () {
+    final formats = [
+      (name: 'muxed_360', bps: 650000, muxed: true),
+      (name: 'aac_128', bps: 128000, muxed: false),
+      (name: 'aac_48', bps: 48000, muxed: false),
+    ];
+
+    final lowAudio = YoutubeService.sortFormatsForQuality(
+      formats.where((f) => !f.muxed),
+      (f) => f.bps,
+      quality: 'low',
+    );
+    expect(lowAudio.map((f) => f.name).toList(), ['aac_48', 'aac_128']);
+
+    final medAudio = YoutubeService.sortFormatsForQuality(
+      formats.where((f) => !f.muxed),
+      (f) => f.bps,
+      quality: 'medium',
+    );
+    expect(medAudio.first.name, 'aac_128');
+
+    final lowDirect = YoutubeService.prioritizeDirectStreamsForQuality<String>(
+      mp4Muxed: ['muxed_360'],
+      mp4Audio: ['aac_48', 'aac_128'],
+      otherMuxed: [],
+      otherAudio: [],
+      quality: 'low',
+    );
+    expect(lowDirect.first, 'aac_48');
+
+    final saavn = SaavnService();
+    const plain96 = 'https://aac.saavncdn.com/077/sample_96.mp4';
+    final lowSaavn = saavn.selectStreamsForUrl(plain96, true, quality: 'low');
+    expect(lowSaavn.first.bitrate, 96);
+    expect(lowSaavn.any((s) => s.bitrate == 320), isFalse);
+
+    final medSaavn = saavn.selectStreamsForUrl(plain96, true, quality: 'medium');
+    expect(medSaavn.first.bitrate, 160);
+
+    final highSaavn = saavn.selectStreamsForUrl(plain96, true, quality: 'high');
+    expect(highSaavn.first.bitrate, 320);
+  });
+
+  test('AudioPreCacheService slices next 5 or 10 tracks, caches over HTTP, and enforces LRU eviction', () async {
+    final queue = List<Track>.generate(
+      15,
+      (i) => Track(
+        id: 't$i',
+        title: 'Track $i',
+        artist: 'Artist',
+        durationSec: 180,
+        thumb: '',
+      ),
+    );
+    final picked5 = AudioPreCacheService.selectUpcomingTracks(
+      queue: queue,
+      currentIndex: 1,
+      count: 5,
+      downloadedIds: {'t3'},
+    );
+    expect(picked5.map((t) => t.id).toList(), ['t2', 't4', 't5', 't6', 't7']);
+
+    final picked10 = AudioPreCacheService.selectUpcomingTracks(
+      queue: queue,
+      currentIndex: 1,
+      count: 10,
+      downloadedIds: {'t3'},
+    );
+    expect(picked10.length, 10);
+    expect(picked10.first.id, 't2');
+    expect(picked10.last.id, 't12');
+
+    final tmpDir = await Directory.systemTemp.createTemp('mymusic_precache_test_');
+    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    server.listen((req) async {
+      req.response.statusCode = HttpStatus.ok;
+      req.response.add(List<int>.filled(8192, 65));
+      await req.response.close();
+    });
+
+    try {
+      await AudioPreCacheService.instance.configureForTesting(tmpDir);
+      final url = 'http://127.0.0.1:${server.port}/audio.m4a';
+      await AudioPreCacheService.instance.preCacheTrack(
+        track: queue[2],
+        qualityTier: 'low',
+        resolveUrls: () async => [url],
+        maxBytesOverride: 10000,
+      );
+      await AudioPreCacheService.instance.preCacheTrack(
+        track: queue[4],
+        qualityTier: 'low',
+        resolveUrls: () async => [url],
+        maxBytesOverride: 10000,
+      );
+
+      expect(await AudioPreCacheService.instance.getCachedFile('t2', 'low'), isNull);
+      expect(await AudioPreCacheService.instance.getCachedFile('t4', 'low'), isNotNull);
+      expect(
+        await AudioPreCacheService.instance.getCachedFile('t4', 'high', allowAnyCachedTier: false),
+        isNull,
+      );
+      expect(
+        await AudioPreCacheService.instance.getCachedFile('t4', 'high', allowAnyCachedTier: true),
+        isNotNull,
+      );
+    } finally {
+      await AudioPreCacheService.instance.clear();
+      await server.close(force: true);
+      if (await tmpDir.exists()) {
+        await tmpDir.delete(recursive: true);
+      }
+    }
   });
 }

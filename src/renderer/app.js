@@ -369,7 +369,7 @@ async function boot() {
         volume: 0.8, repeat: 'off', shuffle: false, viz: 'bars', radio: true,
         speed: 1.0, pitchLock: true, eq: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0], eqPreset: 'flat',
         wallpaper: '', wallpaperDim: 60, accentHue: 'auto', closeToTray: false, ambientColors: true,
-        lyricsStyle: 'random', lowResourceMode: false
+        lyricsStyle: 'random', lowResourceMode: false, audioQuality: 'auto', preCacheCount: 5
       },
       lyricsOffsets: {},
       lastQueue: null,
@@ -454,6 +454,25 @@ async function boot() {
           if (['liked', 'recent', 'playlists', 'stats', 'settings'].includes(S.view)) {
             renderView(S.view, false);
           }
+          scheduleQueuePreCache();
+        }
+      });
+    }
+    if (typeof navigator !== 'undefined' && navigator.connection && typeof navigator.connection.addEventListener === 'function') {
+      navigator.connection.addEventListener('change', () => {
+        refreshNetworkQuality();
+        updateNetworkUiStatus();
+      });
+    }
+    window.addEventListener('online', () => {
+      refreshNetworkQuality();
+      updateNetworkUiStatus();
+      scheduleQueuePreCache();
+    });
+    window.addEventListener('offline', () => {
+      refreshNetworkQuality();
+      updateNetworkUiStatus();
+    });
           renderSidebarPlaylists();
           toast('Library synchronized with cloud');
         }
@@ -485,7 +504,7 @@ async function boot() {
             if (t.localPath) {
               curAudio.src = 'file:///' + t.localPath.replace(/\\/g, '/');
             } else {
-              const r = await call('ytm:stream', { id: t.id, title: t.title, artist: t.artist, duration: t.duration || 0 });
+              const r = await call('ytm:stream', { id: t.id, title: t.title, artist: t.artist, duration: t.duration || 0, quality: getEffectiveQuality() });
               if (!r || !r.urls || !r.urls.length) return;
               curAudio.src = r.urls[0];
             }
@@ -1593,6 +1612,203 @@ function rebuildOrder() {
   }
 }
 
+// ---------- Adaptive Bandwidth & Next-N Pre-Cache ----------
+
+const netState = {
+  effectiveTier: 'high',
+  measuredKbps: null,
+  lastStatsPollAt: 0,
+  recentStalls: [],
+  waitingStartedAt: 0,
+  preCacheGen: 0,
+  preCacheTimer: null,
+  preCacheBusy: false,
+};
+
+function getNormalizedPreCacheCount() {
+  const raw = settings().preCacheCount;
+  const n = (raw === undefined || raw === null) ? 5 : Number(raw);
+  if (!Number.isFinite(n) || n <= 0) return 0;
+  return n >= 8 ? 10 : 5;
+}
+
+function getAudioQualityPreference() {
+  const raw = String(settings().audioQuality || 'auto').trim().toLowerCase();
+  return ['auto', 'low', 'medium', 'high'].includes(raw) ? raw : 'auto';
+}
+
+function pruneNetStalls() {
+  const cutoff = Date.now() - 120000;
+  netState.recentStalls = netState.recentStalls.filter((ts) => ts >= cutoff);
+}
+
+function refreshNetworkQuality() {
+  const pref = getAudioQualityPreference();
+  if (pref !== 'auto') {
+    netState.effectiveTier = pref;
+    return netState.effectiveTier;
+  }
+  pruneNetStalls();
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    return netState.effectiveTier;
+  }
+  const conn = (typeof navigator !== 'undefined' && navigator.connection) ? navigator.connection : null;
+  if ((conn && conn.saveData) || netState.recentStalls.length >= 2) {
+    netState.effectiveTier = 'low';
+    return netState.effectiveTier;
+  }
+  const netType = String((conn && conn.effectiveType) || '').toLowerCase();
+  const browserKbps = (conn && typeof conn.downlink === 'number' && conn.downlink > 0) ? conn.downlink * 1000 : null;
+  let effectiveKbps = null;
+  if (typeof netState.measuredKbps === 'number' && netState.measuredKbps > 0) {
+    effectiveKbps = (browserKbps != null && browserKbps < netState.measuredKbps)
+      ? (browserKbps * 0.35 + netState.measuredKbps * 0.65)
+      : netState.measuredKbps;
+  } else if (browserKbps != null) {
+    effectiveKbps = browserKbps;
+  }
+
+  let nextTier = 'high';
+  if (netType === 'slow-2g' || netType === '2g') {
+    nextTier = 'low';
+  } else if (effectiveKbps != null) {
+    const lowDrop = netState.effectiveTier === 'low' ? 500 : 380;
+    const highDrop = netState.effectiveTier === 'high' ? 1200 : 1550;
+    if (effectiveKbps < lowDrop) nextTier = 'low';
+    else if (effectiveKbps < highDrop) nextTier = 'medium';
+    else nextTier = 'high';
+  } else if (netType === '3g') {
+    nextTier = 'medium';
+  }
+
+  if (netState.recentStalls.length === 1) {
+    if (nextTier === 'high') nextTier = 'medium';
+    else if (nextTier === 'medium' && netState.effectiveTier !== 'high') nextTier = 'low';
+  }
+  netState.effectiveTier = nextTier;
+  return nextTier;
+}
+
+function getEffectiveQuality() {
+  const now = Date.now();
+  if (now - netState.lastStatsPollAt > 12000) {
+    netState.lastStatsPollAt = now;
+    syncProxyNetworkStats().catch(() => {});
+  }
+  return refreshNetworkQuality();
+}
+
+async function syncProxyNetworkStats() {
+  try {
+    const res = await call('ytm:network-stats');
+    if (res && typeof res.throughputKbps === 'number' && res.throughputKbps > 0) {
+      netState.measuredKbps = res.throughputKbps;
+      refreshNetworkQuality();
+      updateNetworkUiStatus();
+    }
+  } catch {}
+}
+
+function recordPlaybackStall() {
+  pruneNetStalls();
+  netState.recentStalls.push(Date.now());
+  refreshNetworkQuality();
+  updateNetworkUiStatus();
+}
+
+function formatBytesShort(bytes) {
+  const b = Number(bytes) || 0;
+  if (b < 1024) return `${b} B`;
+  if (b < 1024 * 1024) return `${(b / 1024).toFixed(0)} KB`;
+  return `${(b / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+function formatQualityTierLabel(tier) {
+  if (tier === 'low') return 'Low (Data Saver · ≤96 kbps)';
+  if (tier === 'medium') return 'Medium (Balanced · 128–160 kbps)';
+  return 'High (Best · up to 320 kbps)';
+}
+
+function updateNetworkUiStatus() {
+  const qEl = $('#networkQualityStatus');
+  if (qEl) {
+    const online = typeof navigator === 'undefined' || navigator.onLine !== false;
+    const speedPart = netState.measuredKbps ? ` · ~${Math.round(netState.measuredKbps)} kbps` : '';
+    const pref = getAudioQualityPreference();
+    const modeLabel = pref === 'auto' ? 'Auto' : 'Manual';
+    qEl.textContent = `${online ? 'Online' : 'Offline'}${speedPart} · ${modeLabel} -> ${formatQualityTierLabel(netState.effectiveTier)}`;
+  }
+  const pcEl = $('#preCacheStatusText');
+  if (pcEl && window.api) {
+    call('ytm:precache-stats', { quality: netState.effectiveTier }).then((st) => {
+      const targetEl = $('#preCacheStatusText');
+      if (!targetEl || !st) return;
+      const limit = getNormalizedPreCacheCount();
+      if (limit <= 0) {
+        targetEl.textContent = `Pre-cache off (${st.count || 0} cached · ${formatBytesShort(st.bytes)})`;
+      } else {
+        targetEl.textContent = `${st.count || 0} track${(st.count || 0) === 1 ? '' : 's'} ready (${formatBytesShort(st.bytes)})${netState.preCacheBusy ? ' · caching…' : ''}`;
+      }
+    }).catch(() => {});
+  }
+}
+
+function cancelQueuePreCache() {
+  netState.preCacheGen++;
+  if (netState.preCacheTimer) {
+    clearTimeout(netState.preCacheTimer);
+    netState.preCacheTimer = null;
+  }
+  netState.preCacheBusy = false;
+}
+
+function scheduleQueuePreCache() {
+  cancelQueuePreCache();
+  const limit = getNormalizedPreCacheCount();
+  if (limit <= 0 || !Array.isArray(S.order) || S.oi < 0 || !curAudio || (!curAudio.src && curAudio.paused)) {
+    updateNetworkUiStatus();
+    return;
+  }
+  const gen = netState.preCacheGen;
+  netState.preCacheTimer = setTimeout(async () => {
+    if (gen !== netState.preCacheGen) return;
+    const picked = [];
+    const seen = new Set();
+    const curIdx = S.order[S.oi];
+    if (curIdx != null && S.queue[curIdx] && S.queue[curIdx].id) seen.add(S.queue[curIdx].id);
+    for (let p = S.oi + 1; p < S.order.length && picked.length < limit; p++) {
+      const tr = S.queue[S.order[p]];
+      if (!tr || !tr.id || tr.localPath || seen.has(tr.id)) continue;
+      seen.add(tr.id);
+      picked.push(tr);
+    }
+    if (!picked.length) return;
+    netState.preCacheBusy = true;
+    updateNetworkUiStatus();
+    try {
+      for (const tr of picked) {
+        if (gen !== netState.preCacheGen || getNormalizedPreCacheCount() <= 0) break;
+        const tier = getEffectiveQuality();
+        await call('ytm:precache', {
+          id: tr.id,
+          title: tr.title,
+          artist: tr.artist,
+          duration: tr.duration || 0,
+          quality: tier,
+        }).catch(() => null);
+        if (gen !== netState.preCacheGen) break;
+        await syncProxyNetworkStats();
+        updateNetworkUiStatus();
+      }
+    } finally {
+      if (gen === netState.preCacheGen) {
+        netState.preCacheBusy = false;
+        updateNetworkUiStatus();
+      }
+    }
+  }, 1400);
+}
+
 let radioLoading = false;
 let radioFailStreak = 0;
 
@@ -1620,6 +1836,7 @@ async function fetchRadioTracks(seedTrack) {
     }
     renderQueuePanel();
     saveLastQueue();
+    scheduleQueuePreCache();
     return toAdd.length;
   } catch (e) {
     console.error('[radio] fetch error:', e);
@@ -1698,7 +1915,7 @@ async function preloadNextTrack(nextPos) {
     if (t.localPath) {
       urls = ['file:///' + t.localPath.replace(/\\/g, '/')];
     } else {
-      const r = await call('ytm:stream', { id: t.id, title: t.title, artist: t.artist, duration: t.duration || 0 });
+      const r = await call('ytm:stream', { id: t.id, title: t.title, artist: t.artist, duration: t.duration || 0, quality: getEffectiveQuality() });
       if (r && r.urls && r.urls.length) urls = r.urls;
     }
     if (urls.length && !automixS.mixing && !automixS.starting) {
@@ -1755,7 +1972,7 @@ async function startAutoMix(nextPos, isQuick = false) {
       if (nextTrack.localPath) {
         candidateUrls = ['file:///' + nextTrack.localPath.replace(/\\/g, '/')];
       } else {
-        const r = await call('ytm:stream', { id: nextTrack.id, title: nextTrack.title, artist: nextTrack.artist, duration: nextTrack.duration || 0 });
+        const r = await call('ytm:stream', { id: nextTrack.id, title: nextTrack.title, artist: nextTrack.artist, duration: nextTrack.duration || 0, quality: getEffectiveQuality() });
         if (automixS.token !== mixToken) return;
         if (r && r.urls && r.urls.length) candidateUrls = r.urls;
       }
@@ -2112,10 +2329,12 @@ async function playIndex(pos) {
   }
 
   try {
-    const r = await call('ytm:stream', { id: t.id, title: t.title, artist: t.artist, duration: t.duration || 0 });
+    cancelQueuePreCache();
+    const r = await call('ytm:stream', { id: t.id, title: t.title, artist: t.artist, duration: t.duration || 0, quality: getEffectiveQuality() });
     if (token !== S.playToken) return;
     S.curUrls = r.urls;
     startUrl(0);
+    scheduleQueuePreCache();
 
     if (settings().automix && typeof AutoMix !== 'undefined') {
       initAutoMixEngine();
@@ -3806,6 +4025,7 @@ function shuffleRemaining() {
   }
   S.order = cur.concat(remaining);
   renderQueuePanel();
+  scheduleQueuePreCache();
 }
 
 function openNowPlayingOverlay() {
@@ -4317,7 +4537,7 @@ function bindDeckEvents(deckEl) {
       deckEl._errRetry = (deckEl._errRetry || 0) + 1;
       const resumeSec = deckEl.currentTime;
       console.log(`[player] Stream dropped at ${resumeSec.toFixed(1)}s, refreshing stream URL for ${t.title}...`);
-      call('ytm:stream', { id: t.id, title: t.title, artist: t.artist, duration: t.duration || 0 }).then(r => {
+      call('ytm:stream', { id: t.id, title: t.title, artist: t.artist, duration: t.duration || 0, quality: getEffectiveQuality() }).then(r => {
         if (token === S.playToken && r && r.urls && r.urls.length) {
           S.curUrls = r.urls;
           S.curUrlIdx = 0;
@@ -4345,8 +4565,24 @@ function bindDeckEvents(deckEl) {
     }
   }
 
+  deckEl.addEventListener('waiting', () => {
+    if (deckEl === curAudio && deckEl.currentTime > 1.5 && !netState.waitingStartedAt) {
+      netState.waitingStartedAt = Date.now();
+    }
+  });
+
+  deckEl.addEventListener('stalled', () => {
+    if (deckEl === curAudio && deckEl.currentTime > 1.5 && !netState.waitingStartedAt) {
+      netState.waitingStartedAt = Date.now();
+    }
+  });
+
   deckEl.addEventListener('playing', () => {
     if (deckEl === curAudio) {
+      if (netState.waitingStartedAt && (Date.now() - netState.waitingStartedAt) >= 2800) {
+        recordPlaybackStall();
+      }
+      netState.waitingStartedAt = 0;
       deckEl._errRetry = 0;
       S.errStreak = 0;
       checkLyricsLoop();
@@ -4399,7 +4635,7 @@ function bindDeckEvents(deckEl) {
       const nextTrack = S.queue[nextIdx];
       if (nextTrack && nextTrack.id && !nextTrack.localPath && S._prewarmedId !== nextTrack.id) {
         S._prewarmedId = nextTrack.id;
-        call('ytm:stream', { id: nextTrack.id, title: nextTrack.title, artist: nextTrack.artist }).catch(() => {});
+        call('ytm:stream', { id: nextTrack.id, title: nextTrack.title, artist: nextTrack.artist, duration: nextTrack.duration || 0, quality: getEffectiveQuality() }).catch(() => {});
       }
     }
 
@@ -7663,6 +7899,39 @@ function renderSettings(tok) {
         </div>
       </div>
 
+      <div class="settings-card">
+        <h3>${icon('radio')} Network, Audio Quality &amp; Pre-Cache</h3>
+        <div class="settings-row">
+          <div class="settings-label">
+            <span class="settings-title">Streaming Quality</span>
+            <span class="settings-desc">Auto drops quality on slow networks and raises it on fast connections, or pick a fixed tier.</span>
+            <span id="networkQualityStatus" class="settings-desc" style="color:var(--accent);margin-top:4px;font-weight:600">Checking connection…</span>
+          </div>
+          <select id="settingAudioQuality" class="settings-select" style="padding:7px 12px;border-radius:8px;background:var(--bg3);color:var(--text);border:1px solid var(--line);font-size:13px">
+            <option value="auto" ${getAudioQualityPreference() === 'auto' ? 'selected' : ''}>Auto (Adaptive)</option>
+            <option value="low" ${getAudioQualityPreference() === 'low' ? 'selected' : ''}>Low (Data Saver · ≤96 kbps)</option>
+            <option value="medium" ${getAudioQualityPreference() === 'medium' ? 'selected' : ''}>Medium (Balanced · 160 kbps)</option>
+            <option value="high" ${getAudioQualityPreference() === 'high' ? 'selected' : ''}>High (Best · up to 320 kbps)</option>
+          </select>
+        </div>
+        <div style="height:1px;background:var(--line);margin:4px 0"></div>
+        <div class="settings-row">
+          <div class="settings-label">
+            <span class="settings-title">Pre-Cache Upcoming Songs</span>
+            <span class="settings-desc">Download upcoming queue tracks quietly in the background so skips play instantly without buffering.</span>
+            <span id="preCacheStatusText" class="settings-desc" style="color:var(--accent);margin-top:4px;font-weight:600">Checking cache…</span>
+          </div>
+          <div style="display:flex;align-items:center;gap:8px">
+            <select id="settingPreCacheCount" class="settings-select" style="padding:7px 12px;border-radius:8px;background:var(--bg3);color:var(--text);border:1px solid var(--line);font-size:13px">
+              <option value="0" ${getNormalizedPreCacheCount() === 0 ? 'selected' : ''}>Off</option>
+              <option value="5" ${getNormalizedPreCacheCount() === 5 ? 'selected' : ''}>Next 5 songs</option>
+              <option value="10" ${getNormalizedPreCacheCount() === 10 ? 'selected' : ''}>Next 10 songs</option>
+            </select>
+            <button id="clearPreCacheBtn" class="ghostbtn" style="padding:7px 12px;font-size:12px">Clear</button>
+          </div>
+        </div>
+      </div>
+
       <div class="settings-card" id="cardAudioOutput">
         <h3>${icon('headphones')} Audio Output Device</h3>
         <div class="settings-row">
@@ -7838,10 +8107,10 @@ function renderSettings(tok) {
         <div style="display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap">
           <div>
             <div style="display:flex;align-items:center;gap:8px;margin-bottom:4px">
-              <span style="background:rgba(139, 92, 246, 0.2);color:#c4b5fd;font-weight:700;font-size:11px;padding:2px 8px;border-radius:999px;border:1px solid rgba(139, 92, 246, 0.4)">v1.3.1 UPDATE</span>
+              <span style="background:rgba(139, 92, 246, 0.2);color:#c4b5fd;font-weight:700;font-size:11px;padding:2px 8px;border-radius:999px;border:1px solid rgba(139, 92, 246, 0.4)">v1.3.2 UPDATE</span>
               <h3 style="margin:0;font-size:15px;font-weight:700">What's New in MyMusic</h3>
             </div>
-            <p class="settings-desc" style="margin:0">Reliable song playback & accurate search ranking, fixed AutoMix next-track transitions, sharper Ear-to-Ear 8D spatial audio, bigger keep-awake Lyrics view, and My Music Cosmic Engine.</p>
+            <p class="settings-desc" style="margin:0">Adaptive low-bandwidth streaming quality (Auto/Low/Medium/High) and Next 5 or 10 song pre-caching, plus reliable playback, AutoMix transitions, and Cosmic Engine.</p>
           </div>
           <button id="relaunchIntroBtn" class="primarybtn" style="background:linear-gradient(135deg,#7c3aed,#06b6d4);color:#fff;font-weight:600;padding:8px 18px;border-radius:999px;border:none;cursor:pointer;display:inline-flex;align-items:center;gap:6px">
             <svg class="ic" viewBox="0 0 24 24" fill="currentColor" style="width:16px;height:16px"><polygon points="5 3 19 12 5 21 5 3"/></svg> Watch Premiere Intro
@@ -7948,6 +8217,48 @@ function renderSettings(tok) {
       setLyricsStyle(e.target.value);
     });
   }
+
+  const audioQualitySel = $('#settingAudioQuality');
+  if (audioQualitySel) {
+    audioQualitySel.addEventListener('change', async (e) => {
+      const nextPref = ['auto', 'low', 'medium', 'high'].includes(e.target.value) ? e.target.value : 'auto';
+      settings().audioQuality = nextPref;
+      await mutate({ type: 'settings.set', patch: { audioQuality: nextPref } });
+      refreshNetworkQuality();
+      updateNetworkUiStatus();
+      automixS.preloadedId = null;
+      automixS.preloadedPos = -1;
+      scheduleQueuePreCache();
+      toast('Audio quality: ' + (nextPref === 'auto' ? 'Auto (Adaptive)' : formatQualityTierLabel(nextPref)));
+    });
+  }
+
+  const preCacheSel = $('#settingPreCacheCount');
+  if (preCacheSel) {
+    preCacheSel.addEventListener('change', async (e) => {
+      const val = Number(e.target.value);
+      const count = val <= 0 ? 0 : (val >= 8 ? 10 : 5);
+      settings().preCacheCount = count;
+      await mutate({ type: 'settings.set', patch: { preCacheCount: count } });
+      if (count <= 0) cancelQueuePreCache();
+      else scheduleQueuePreCache();
+      updateNetworkUiStatus();
+      toast(count <= 0 ? 'Queue pre-cache turned off' : `Pre-caching next ${count} songs`);
+    });
+  }
+
+  const clearPreCacheBtn = $('#clearPreCacheBtn');
+  if (clearPreCacheBtn) {
+    clearPreCacheBtn.addEventListener('click', async () => {
+      cancelQueuePreCache();
+      await call('ytm:precache-clear').catch(() => {});
+      updateNetworkUiStatus();
+      toast('Cleared audio pre-cache');
+    });
+  }
+
+  updateNetworkUiStatus();
+  syncProxyNetworkStats().catch(() => {});
 
   const checkUpdatesBtn = $('#checkUpdatesBtn');
   if (checkUpdatesBtn) {

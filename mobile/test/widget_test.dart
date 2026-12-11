@@ -635,6 +635,40 @@ void main() {
     expect(MediaNotificationBridge.debugLatestMediaItem?.artist, track.artist);
   });
 
+  testWidgets('Settings renders Bandwidth, Quality & Pre-Cache controls and persists selections',
+      (WidgetTester tester) async {
+    await tester.pumpWidget(const MyMusicApp());
+    await tester.pump();
+
+    await tester.tap(find.text('Settings'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 350));
+
+    await tester.scrollUntilVisible(
+      find.text('Bandwidth, Quality & Pre-Cache'),
+      300,
+      scrollable: find.descendant(
+        of: find.byType(SettingsScreen),
+        matching: find.byType(Scrollable),
+      ).first,
+    );
+    await tester.pump();
+
+    expect(find.text('Bandwidth, Quality & Pre-Cache'), findsOneWidget);
+    expect(find.text('Auto (Adaptive)'), findsOneWidget);
+    expect(find.text('Next 5'), findsOneWidget);
+    expect(find.text('Next 10'), findsOneWidget);
+
+    await tester.tap(find.text('Low (Data Saver)'));
+    await tester.pump();
+    await tester.tap(find.text('Next 10'));
+    await tester.pump();
+
+    final s = StorageService().getSettingsMap();
+    expect(s['audioQuality'], 'low');
+    expect(s['preCacheCount'], 10);
+  });
+
   testWidgets('All 5 tabs render at 360x780 @ 1.25x scale with zero RenderFlex overflows',
       (WidgetTester tester) async {
     tester.view.physicalSize = const Size(360, 780);

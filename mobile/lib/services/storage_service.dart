@@ -419,6 +419,8 @@ class StorageService {
       'notifLyrics': map['notifLyrics'] as bool? ?? true,
       'notifViz': map['notifViz'] as String? ?? 'random',
       'dj8DMode': map['dj8DMode'] as String? ?? 'off',
+      'audioQuality': map['audioQuality'] as String? ?? 'auto',
+      'preCacheCount': (map['preCacheCount'] as num?)?.toInt() ?? 5,
       'djStereoWidth': (map['djStereoWidth'] as num?)?.toDouble() ?? 1.0,
       'djFilter': (map['djFilter'] as num?)?.toDouble() ?? 0.0,
       'djBassPunch': map['djBassPunch'] as bool? ?? false,

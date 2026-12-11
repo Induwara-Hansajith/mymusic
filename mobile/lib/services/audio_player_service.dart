@@ -9,8 +9,10 @@ import 'package:audio_session/audio_session.dart';
 import '../models/track.dart';
 import '../models/lyrics.dart';
 import 'media_handler.dart';
-import 'local_audio_proxy.dart';
 import 'lyrics_service.dart';
+import 'local_audio_proxy.dart';
+import 'network_quality_service.dart';
+import 'audio_precache_service.dart';
 import 'notification_visualizer_service.dart';
 import 'youtube_service.dart';
 import 'saavn_service.dart';
@@ -177,6 +179,12 @@ class AudioPlayerService {
   Timer? _notifVizTimer;
   bool _notifFrameBusy = false;
 
+  // Bandwidth optimization & pre-cache state
+  int _preCacheCount = 5;
+  Timer? _preCacheDebounce;
+  bool _wasBuffering = false;
+  DateTime? _bufferingStartedAt;
+
   final _trackChangeController = StreamController<Track?>.broadcast();
   Stream<Track?> get currentTrackStream => _trackChangeController.stream;
 
@@ -230,6 +238,10 @@ class AudioPlayerService {
   double get djBassBoost => _djBassBoost;
   String get djReverbPreset => _djReverbPreset;
   double get djAzimuthRad => _djAzimuthRad;
+  String get audioQualityPreference => NetworkQualityService.instance.preference;
+  String get effectiveAudioQuality => NetworkQualityService.instance.effectiveTier;
+  int get preCacheCount => _preCacheCount;
+  String get networkConnectionLabel => NetworkQualityService.instance.connectionLabel;
 
   Future<void> init() async {
     if (_initialized) return;
@@ -326,6 +338,27 @@ class AudioPlayerService {
         _playerStateRelay.add(state);
         _syncNotificationState();
         _syncNotifVisualizerTimer();
+
+        if (state.processingState == ProcessingState.buffering && state.playing) {
+          if (!_wasBuffering) {
+            _wasBuffering = true;
+            _bufferingStartedAt = DateTime.now();
+          }
+        } else if (state.processingState == ProcessingState.ready) {
+          if (_wasBuffering) {
+            final startedAt = _bufferingStartedAt;
+            if (startedAt != null &&
+                DateTime.now().difference(startedAt).inMilliseconds >= 2800 &&
+                deck.position.inMilliseconds > 1500) {
+              NetworkQualityService.instance.recordBufferStall();
+            }
+            _wasBuffering = false;
+            _bufferingStartedAt = null;
+          }
+        } else if (state.processingState == ProcessingState.idle) {
+          _wasBuffering = false;
+          _bufferingStartedAt = null;
+        }
         if (state.playing &&
             !_isLoading &&
             _notifVizMode != 'off' &&
@@ -695,6 +728,10 @@ class AudioPlayerService {
       _notifLyricsEnabled = s['notifLyrics'] != false;
       final nv = s['notifViz'] as String? ?? 'random';
       _notifVizMode = NotificationVisualizerService.validModes.contains(nv) ? nv : 'random';
+      NetworkQualityService.instance.setPreference(s['audioQuality'] as String? ?? 'auto');
+      _preCacheCount = NetworkQualityService.normalizePreCacheCount(
+        s['preCacheCount'] as num?,
+      );
     } catch (_) {}
   }
 
@@ -712,6 +749,7 @@ class AudioPlayerService {
     if (_notifVizMode != 'off' && _player.playing && !_isLoading) {
       unawaited(_renderAndPushNotifVizFrame());
     }
+    _scheduleQueuePreCache();
     _dspStateController.add(null);
   }
 
@@ -807,6 +845,7 @@ class AudioPlayerService {
       if (newTracks.isNotEmpty) {
         _queue.addAll(newTracks);
         _queueChangeController.add(_queue);
+        _scheduleQueuePreCache();
       }
     } catch (_) {
     } finally {
@@ -814,59 +853,165 @@ class AudioPlayerService {
     }
   }
 
-  Future<void> _preloadStandbyDeck(int nextIdx) async {
-    if (nextIdx < 0 || nextIdx >= _queue.length || _standbyPreloading || _isMixing) return;
-    final nextTrack = _queue[nextIdx];
-    _standbyPreloading = true;
-    try {
-      final mediaItem = MediaNotificationBridge.toMediaItem(nextTrack, contextTitle: _contextTitle);
-      final candidateUrls = <String>[];
-      final offlinePath = nextTrack.localPath ?? _storage.getDownloadedPath(nextTrack.id);
-      if (offlinePath != null && offlinePath.isNotEmpty && File(offlinePath).existsSync()) {
-        candidateUrls.add(offlinePath);
-      } else if (nextTrack.id.startsWith('saavn:')) {
-        final s = await _saavn
-            .resolveStream(
-              nextTrack.title,
-              nextTrack.artist,
-              directSongId: nextTrack.id,
-              expectedDurationSec: nextTrack.durationSec,
-            )
+  static bool _isAudioOnlyUrl(String url) {
+    final lower = url.toLowerCase();
+    return lower.contains('mime=audio') ||
+        RegExp(r'(?:[?&]|%26)itag=(?:139|140|141|249|250|251)(?:[&%]|$)')
+            .hasMatch(lower);
+  }
+
+  /// Resolves ordered remote stream URLs for [track] under [quality] ('low'|'medium'|'high').
+  Future<List<String>> _resolveRemoteUrlsForTrack(
+    Track track, {
+    required String quality,
+    bool forPreCache = false,
+  }) async {
+    final candidateUrls = <String>[];
+    if (track.id.startsWith('saavn:')) {
+      final s = await _saavn
+          .resolveStream(
+            track.title,
+            track.artist,
+            directSongId: track.id,
+            expectedDurationSec: track.durationSec,
+            quality: quality,
+          )
+          .timeout(const Duration(seconds: 4), onTimeout: () => null);
+      if (s != null && s.url.isNotEmpty) candidateUrls.add(s.url);
+      return candidateUrls;
+    }
+
+    final cands = await _yt.resolveStreamCandidates(
+      track.cleanId,
+      quality: quality,
+    );
+    final preferCompactAudio = quality == 'low' || quality == 'medium';
+
+    if (preferCompactAudio) {
+      final audioOnly = cands.where(_isAudioOnlyUrl).toList();
+      final muxed = cands.where((u) => !_isAudioOnlyUrl(u)).toList();
+
+      for (final u in audioOnly) {
+        candidateUrls.add(u);
+      }
+      if (!forPreCache && audioOnly.isNotEmpty) {
+        try {
+          final proxied = await LocalAudioProxy().registerDirect(audioOnly.first);
+          if (!candidateUrls.contains(proxied)) candidateUrls.add(proxied);
+        } catch (_) {}
+      }
+
+      // If no un-ranged audio-only stream passed, try bounded compact audio
+      // (e.g. itag=139/140) BEFORE falling back to heavy muxed video+audio.
+      if (audioOnly.isEmpty) {
+        final bounded = await _yt
+            .resolveBoundedAudioCandidate(track.cleanId, quality: quality)
             .timeout(const Duration(seconds: 4), onTimeout: () => null);
-        if (s != null && s.url.isNotEmpty) candidateUrls.add(s.url);
-      } else {
-        // Resolve the exact YouTube track FIRST so standby preload never swaps the song
-        final cands = await _yt.resolveStreamCandidates(nextTrack.cleanId);
-        candidateUrls.addAll(cands);
-        if (cands.isNotEmpty) {
+        if (bounded != null && bounded.url.isNotEmpty) {
           try {
-            final proxied = await LocalAudioProxy().registerDirect(cands.first);
-            if (!candidateUrls.contains(proxied)) candidateUrls.add(proxied);
-          } catch (_) {}
-        }
-        if (candidateUrls.isEmpty) {
-          final bounded = await _yt
-              .resolveBoundedAudioCandidate(nextTrack.cleanId)
-              .timeout(const Duration(seconds: 4), onTimeout: () => null);
-          if (bounded != null && bounded.url.isNotEmpty) {
             final pUrl = await LocalAudioProxy().registerBounded(
               url: bounded.url,
               totalBytes: bounded.totalBytes,
               contentType: bounded.contentType,
             );
             candidateUrls.add(pUrl);
-          } else {
-            final saavn = await _saavn
-                .resolveStream(
-                  nextTrack.title,
-                  nextTrack.artist,
-                  expectedDurationSec: nextTrack.durationSec,
-                )
-                .timeout(const Duration(milliseconds: 2200), onTimeout: () => null);
-            if (saavn != null && saavn.url.isNotEmpty) {
-              candidateUrls.add(saavn.url);
-            }
-          }
+          } catch (_) {}
+        }
+      }
+
+      candidateUrls.addAll(muxed);
+    } else {
+      candidateUrls.addAll(cands);
+      if (!forPreCache && cands.isNotEmpty) {
+        try {
+          final proxied = await LocalAudioProxy().registerDirect(cands.first);
+          if (!candidateUrls.contains(proxied)) candidateUrls.add(proxied);
+        } catch (_) {}
+      }
+      if (candidateUrls.isEmpty) {
+        final bounded = await _yt
+            .resolveBoundedAudioCandidate(track.cleanId, quality: quality)
+            .timeout(const Duration(seconds: 4), onTimeout: () => null);
+        if (bounded != null && bounded.url.isNotEmpty) {
+          try {
+            final pUrl = await LocalAudioProxy().registerBounded(
+              url: bounded.url,
+              totalBytes: bounded.totalBytes,
+              contentType: bounded.contentType,
+            );
+            candidateUrls.add(pUrl);
+          } catch (_) {}
+        }
+      }
+    }
+
+    if (candidateUrls.isEmpty) {
+      final saavn = await _saavn
+          .resolveStream(
+            track.title,
+            track.artist,
+            expectedDurationSec: track.durationSec,
+            quality: quality,
+          )
+          .timeout(const Duration(milliseconds: 2200), onTimeout: () => null);
+      if (saavn != null && saavn.url.isNotEmpty) {
+        candidateUrls.add(saavn.url);
+      }
+    }
+    return candidateUrls;
+  }
+
+  void _scheduleQueuePreCache() {
+    _preCacheDebounce?.cancel();
+    AudioPreCacheService.instance.cancelScheduled();
+    if (_preCacheCount <= 0 || _queue.isEmpty || _currentIndex < 0) return;
+    if (_player.audioSource == null && !_player.playing) return;
+
+    final snapQueue = List<Track>.from(_queue);
+    final snapIdx = _currentIndex;
+    _preCacheDebounce = Timer(const Duration(milliseconds: 1400), () async {
+      await NetworkQualityService.instance.refreshNetworkProfile();
+      final tier = NetworkQualityService.instance.effectiveTier;
+      final downloadedIds = _storage.getDownloaded().map((t) => t.id).toSet();
+      await AudioPreCacheService.instance.scheduleQueuePreCache(
+        queue: snapQueue,
+        currentIndex: snapIdx,
+        count: _preCacheCount,
+        qualityTier: tier,
+        downloadedIds: downloadedIds,
+        resolveUrls: (t, q) => _resolveRemoteUrlsForTrack(
+          t,
+          quality: q,
+          forPreCache: true,
+        ),
+      );
+    });
+  }
+
+  Future<void> _preloadStandbyDeck(int nextIdx) async {
+    if (nextIdx < 0 || nextIdx >= _queue.length || _standbyPreloading || _isMixing) return;
+    final nextTrack = _queue[nextIdx];
+    _standbyPreloading = true;
+    try {
+      await NetworkQualityService.instance.refreshNetworkProfile();
+      final quality = NetworkQualityService.instance.effectiveTier;
+      final mediaItem = MediaNotificationBridge.toMediaItem(nextTrack, contextTitle: _contextTitle);
+      final candidateUrls = <String>[];
+      final offlinePath = nextTrack.localPath ?? _storage.getDownloadedPath(nextTrack.id);
+      if (offlinePath != null && offlinePath.isNotEmpty && File(offlinePath).existsSync()) {
+        candidateUrls.add(offlinePath);
+      } else {
+        final preCached = await AudioPreCacheService.instance.getCachedFile(
+          nextTrack.id,
+          quality,
+          allowAnyCachedTier: NetworkQualityService.instance.preference == 'auto',
+        );
+        if (preCached != null) {
+          candidateUrls.add(preCached.path);
+        } else {
+          candidateUrls.addAll(
+            await _resolveRemoteUrlsForTrack(nextTrack, quality: quality),
+          );
         }
       }
       if (candidateUrls.isEmpty || _isMixing) return;
@@ -1067,6 +1212,7 @@ class AudioPlayerService {
           unawaited(_applyHardwareDsp());
           _storage.addRecent(nextTrack).catchError((_) {});
           unawaited(saveSessionNow());
+          _scheduleQueuePreCache();
         }
 
         if (step >= totalSteps) {
@@ -1219,6 +1365,41 @@ class AudioPlayerService {
     });
     _dspStateController.add(null);
     AuthSyncService().scheduleAutoPush();
+  }
+
+  Future<void> setAudioQuality(String pref) async {
+    NetworkQualityService.instance.setPreference(pref);
+    await _storage.patchSettings({
+      'audioQuality': NetworkQualityService.instance.preference,
+    });
+    if (!_isMixing) {
+      _standbyTrack = null;
+      try {
+        await _standbyPlayer.stop();
+      } catch (_) {}
+    }
+    _dspStateController.add(null);
+    AuthSyncService().scheduleAutoPush();
+    _scheduleQueuePreCache();
+  }
+
+  Future<void> setPreCacheCount(int count) async {
+    _preCacheCount = NetworkQualityService.normalizePreCacheCount(count);
+    await _storage.patchSettings({'preCacheCount': _preCacheCount});
+    _dspStateController.add(null);
+    AuthSyncService().scheduleAutoPush();
+    if (_preCacheCount <= 0) {
+      _preCacheDebounce?.cancel();
+      AudioPreCacheService.instance.cancelScheduled();
+    } else {
+      _scheduleQueuePreCache();
+    }
+  }
+
+  Future<void> clearPreCache() async {
+    _preCacheDebounce?.cancel();
+    await AudioPreCacheService.instance.clear();
+    _dspStateController.add(null);
   }
 
   Future<void> setRadioEnabled(bool enabled) async {
@@ -1551,7 +1732,7 @@ class AudioPlayerService {
     Duration? initialPosition,
   }) async {
     if (reqId != _playRequestId) return false;
-    return _startAudioSource(
+    final ok = await _startAudioSource(
       track,
       buildAudioSource(streamUrl, mediaItem),
       fadeIn,
@@ -1559,6 +1740,10 @@ class AudioPlayerService {
       streamUrl,
       initialPosition: initialPosition,
     );
+    if (ok && reqId == _playRequestId) {
+      _scheduleQueuePreCache();
+    }
+    return ok;
   }
 
   Future<void> playTrack(
@@ -1571,6 +1756,8 @@ class AudioPlayerService {
     Duration? initialPosition,
   }) async {
     final reqId = ++_playRequestId;
+    _preCacheDebounce?.cancel();
+    AudioPreCacheService.instance.cancelScheduled();
     _mixGeneration++;
     _mixTimer?.cancel();
     _autoMixTriggeredForTrack = false;
@@ -1652,115 +1839,50 @@ class AudioPlayerService {
 
       if (reqId != _playRequestId) return;
 
+      await NetworkQualityService.instance.refreshNetworkProfile();
+      if (reqId != _playRequestId) return;
+      final activeQuality = NetworkQualityService.instance.effectiveTier;
+
+      // 2. Instant pre-cached playback if already warmed in temp cache
+      final preCached = await AudioPreCacheService.instance.getCachedFile(
+        track.id,
+        activeQuality,
+        allowAnyCachedTier: NetworkQualityService.instance.preference == 'auto',
+      );
+      if (reqId != _playRequestId) return;
+      if (preCached != null) {
+        if (await _tryStartCandidate(
+          track,
+          preCached.path,
+          mediaItem,
+          fadeIn,
+          reqId,
+          initialPosition: initialPosition,
+        )) {
+          return;
+        }
+      }
+
       final tried = <String>{};
 
-      if (track.id.startsWith('saavn:')) {
-        final saavnStream = await _saavn
-            .resolveStream(
-              track.title,
-              track.artist,
-              directSongId: track.id,
-              expectedDurationSec: track.durationSec,
-            )
-            .timeout(const Duration(seconds: 4), onTimeout: () => null);
-        if (reqId != _playRequestId) return;
-        if (saavnStream != null && saavnStream.url.isNotEmpty) {
-          tried.add(saavnStream.url);
-          if (await _tryStartCandidate(
-            track,
-            saavnStream.url,
-            mediaItem,
-            fadeIn,
-            reqId,
-            initialPosition: initialPosition,
-          )) {
-            return;
-          }
-        }
-      } else {
-        // Resolve the exact YouTube track FIRST while warming strict Saavn fallback in parallel
-        final saavnFuture = _saavn
-            .resolveStream(
-              track.title,
-              track.artist,
-              expectedDurationSec: track.durationSec,
-            )
-            .timeout(const Duration(milliseconds: 2500), onTimeout: () => null)
-            .catchError((_) => null);
-
-        final ytCandidates = await _yt.resolveStreamCandidates(track.cleanId);
-        if (reqId != _playRequestId) return;
-        for (final url in ytCandidates) {
-          if (tried.contains(url)) continue;
-          tried.add(url);
-          if (await _tryStartCandidate(
-            track,
-            url,
-            mediaItem,
-            fadeIn,
-            reqId,
-            initialPosition: initialPosition,
-          )) {
-            return;
-          }
-        }
-
-        // Retry direct candidates through localhost IPv4 proxy if Java/ExoPlayer failed over IPv6
-        if (ytCandidates.isNotEmpty) {
-          final proxied = await LocalAudioProxy().registerDirect(ytCandidates.first);
-          if (reqId != _playRequestId) return;
-          if (await _tryStartCandidate(
-            track,
-            proxied,
-            mediaItem,
-            fadeIn,
-            reqId,
-            initialPosition: initialPosition,
-          )) {
-            return;
-          }
-          _yt.invalidateStream(track.id);
-        }
-
-        // Adaptive AAC (itag=140) 512KB chunked loopback proxy when direct muxed streams 403
-        final bounded = await _yt
-            .resolveBoundedAudioCandidate(track.cleanId)
-            .timeout(const Duration(seconds: 5), onTimeout: () => null);
-        if (reqId != _playRequestId) return;
-        if (bounded != null && bounded.url.isNotEmpty) {
-          final boundedProxyUrl = await LocalAudioProxy().registerBounded(
-            url: bounded.url,
-            totalBytes: bounded.totalBytes,
-            contentType: bounded.contentType,
-          );
-          if (reqId != _playRequestId) return;
-          if (await _tryStartCandidate(
-            track,
-            boundedProxyUrl,
-            mediaItem,
-            fadeIn,
-            reqId,
-            initialPosition: initialPosition,
-          )) {
-            return;
-          }
-        }
-
-        // True fallback to strict Saavn match ONLY if all YouTube candidates for track.cleanId failed
-        final saavnStream = await saavnFuture;
-        if (reqId != _playRequestId) return;
-        if (saavnStream != null && saavnStream.url.isNotEmpty && !tried.contains(saavnStream.url)) {
-          tried.add(saavnStream.url);
-          if (await _tryStartCandidate(
-            track,
-            saavnStream.url,
-            mediaItem,
-            fadeIn,
-            reqId,
-            initialPosition: initialPosition,
-          )) {
-            return;
-          }
+      // 3. Resolve remote stream URLs for active quality tier
+      final remoteUrls = await _resolveRemoteUrlsForTrack(
+        track,
+        quality: activeQuality,
+      );
+      if (reqId != _playRequestId) return;
+      for (final url in remoteUrls) {
+        if (tried.contains(url)) continue;
+        tried.add(url);
+        if (await _tryStartCandidate(
+          track,
+          url,
+          mediaItem,
+          fadeIn,
+          reqId,
+          initialPosition: initialPosition,
+        )) {
+          return;
         }
       }
 
@@ -1775,7 +1897,10 @@ class AudioPlayerService {
         if (reqId != _playRequestId) return;
         if (sc.cleanId == track.cleanId) continue;
         if (!YoutubeService.isCandidateMatch(sc, track)) continue;
-        final urls = await _yt.resolveStreamCandidates(sc.cleanId);
+        final urls = await _yt.resolveStreamCandidates(
+          sc.cleanId,
+          quality: activeQuality,
+        );
         for (final u in urls) {
           if (tried.contains(u)) continue;
           tried.add(u);
@@ -1791,7 +1916,7 @@ class AudioPlayerService {
           }
         }
         final altBounded = await _yt
-            .resolveBoundedAudioCandidate(sc.cleanId)
+            .resolveBoundedAudioCandidate(sc.cleanId, quality: activeQuality)
             .timeout(const Duration(seconds: 4), onTimeout: () => null);
         if (reqId != _playRequestId) return;
         if (altBounded != null && altBounded.url.isNotEmpty) {
@@ -1886,6 +2011,7 @@ class AudioPlayerService {
         if (toAdd.isEmpty) return;
         _queue.addAll(toAdd);
         _queueChangeController.add(_queue);
+        _scheduleQueuePreCache();
         MediaNotificationBridge.updateNowPlaying(
           track: _currentTrack!,
           contextTitle: _contextTitle,
@@ -1911,6 +2037,7 @@ class AudioPlayerService {
     final insertAt = (_currentIndex + 1).clamp(0, _queue.length);
     _queue.insert(insertAt, track);
     _queueChangeController.add(_queue);
+    _scheduleQueuePreCache();
   }
 
   void shuffleRemaining() {
@@ -1919,6 +2046,7 @@ class AudioPlayerService {
     final tail = _queue.sublist(_currentIndex + 1)..shuffle();
     _queue = [...head, ...tail];
     _queueChangeController.add(_queue);
+    _scheduleQueuePreCache();
   }
 
   Future<void> cycleLoopMode() async {
@@ -2085,6 +2213,7 @@ class AudioPlayerService {
       _currentIndex = _queue.indexOf(_currentTrack!);
     }
     _queueChangeController.add(_queue);
+    _scheduleQueuePreCache();
   }
 
   void removeFromQueue(int index) {
@@ -2094,9 +2223,12 @@ class AudioPlayerService {
       _currentIndex = _queue.indexOf(_currentTrack!);
     }
     _queueChangeController.add(_queue);
+    _scheduleQueuePreCache();
   }
 
   void clearQueue() {
+    _preCacheDebounce?.cancel();
+    AudioPreCacheService.instance.cancelScheduled();
     _queue.clear();
     _currentIndex = -1;
     _queueChangeController.add(_queue);

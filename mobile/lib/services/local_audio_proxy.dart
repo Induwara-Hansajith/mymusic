@@ -2,6 +2,8 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:math';
 
+import 'network_quality_service.dart';
+
 /// Localhost IPv4 HTTP proxy for Android/Flutter ExoPlayer playback.
 /// Solves two stream failure modes on real devices and emulators:
 /// 1. IPv4-bound googlevideo URLs (`ip=<v4>`) failing with HTTP 403 when Java/ExoPlayer resolves via IPv6.
@@ -210,7 +212,20 @@ class LocalAudioProxy {
       return;
     }
 
-    await up.pipe(req.response);
+    final sw = Stopwatch()..start();
+    int totalBytes = 0;
+    await for (final chunk in up) {
+      req.response.add(chunk);
+      totalBytes += chunk.length;
+    }
+    sw.stop();
+    if (totalBytes >= 32 * 1024) {
+      NetworkQualityService.instance.recordTransferSample(
+        bytes: totalBytes,
+        elapsed: sw.elapsed,
+      );
+    }
+    await req.response.close();
   }
 
   Future<void> _serveBounded(HttpRequest req, _ProxyTarget target) async {
@@ -272,8 +287,12 @@ class LocalAudioProxy {
       req.response.headers.set(HttpHeaders.contentRangeHeader, 'bytes $start-$end/$total');
     }
 
+    final sw = Stopwatch()..start();
+    int servedBytes = 0;
+
     await for (final chunk in firstUp) {
       req.response.add(chunk);
+      servedBytes += chunk.length;
     }
     await req.response.flush();
     int cursor = firstSliceEnd + 1;
@@ -288,11 +307,29 @@ class LocalAudioProxy {
         await up.drain<void>().catchError((_) {});
         break;
       }
+      final sliceSw = Stopwatch()..start();
+      int sliceBytes = 0;
       await for (final chunk in up) {
         req.response.add(chunk);
+        sliceBytes += chunk.length;
+        servedBytes += chunk.length;
+      }
+      sliceSw.stop();
+      if (sliceBytes >= 32 * 1024) {
+        NetworkQualityService.instance.recordTransferSample(
+          bytes: sliceBytes,
+          elapsed: sliceSw.elapsed,
+        );
       }
       await req.response.flush();
       cursor = sliceEnd + 1;
+    }
+    sw.stop();
+    if (servedBytes >= 32 * 1024) {
+      NetworkQualityService.instance.recordTransferSample(
+        bytes: servedBytes,
+        elapsed: sw.elapsed,
+      );
     }
     await req.response.close();
   }

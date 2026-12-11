@@ -564,6 +564,71 @@ class YoutubeService {
         ...otherAudio.take(1),
       ];
 
+  /// Orders format candidates by target quality tier ('low', 'medium', 'high').
+  @visibleForTesting
+  static List<T> sortFormatsForQuality<T>(
+    Iterable<T> formats,
+    int Function(T) bitrateOf, {
+    String quality = 'high',
+  }) {
+    final list = formats.toList();
+    final clean = quality.trim().toLowerCase();
+    if (clean == 'low') {
+      // Pick the smallest usable bitrate (>= 40 kbps) first to save bandwidth.
+      list.sort((a, b) {
+        final ba = bitrateOf(a);
+        final bb = bitrateOf(b);
+        final aOk = ba >= 40000;
+        final bOk = bb >= 40000;
+        if (aOk != bOk) return aOk ? -1 : 1;
+        return ba.compareTo(bb);
+      });
+      return list;
+    }
+    if (clean == 'medium') {
+      // Prefer balanced streams closest to ~128-160 kbps without exceeding 192 kbps first.
+      list.sort((a, b) {
+        final ba = bitrateOf(a);
+        final bb = bitrateOf(b);
+        final aCap = ba <= 192000;
+        final bCap = bb <= 192000;
+        if (aCap != bCap) return aCap ? -1 : 1;
+        if (aCap && bCap) return bb.compareTo(ba);
+        return ba.compareTo(bb);
+      });
+      return list;
+    }
+    list.sort((a, b) => bitrateOf(b).compareTo(bitrateOf(a)));
+    return list;
+  }
+
+  /// Prioritizes direct streams for a given quality tier: 'high' prefers muxed
+  /// reliability + max bitrate; 'low'/'medium' put audio-only streams first.
+  @visibleForTesting
+  static List<T> prioritizeDirectStreamsForQuality<T>({
+    required List<T> mp4Muxed,
+    required List<T> mp4Audio,
+    required List<T> otherMuxed,
+    required List<T> otherAudio,
+    String quality = 'high',
+  }) {
+    final clean = quality.trim().toLowerCase();
+    if (clean == 'low' || clean == 'medium') {
+      return [
+        ...mp4Audio.take(3),
+        ...otherAudio.take(2),
+        ...mp4Muxed.take(1),
+        ...otherMuxed.take(1),
+      ];
+    }
+    return prioritizeDirectStreams(
+      mp4Muxed: mp4Muxed,
+      mp4Audio: mp4Audio,
+      otherMuxed: otherMuxed,
+      otherAudio: otherAudio,
+    );
+  }
+
   static final YoutubeApiClient _visionOsClient = YoutubeApiClient(
     const {
       'context': {
@@ -842,49 +907,61 @@ class YoutubeService {
   }
 
   /// Resolves verified playable stream URLs for a YouTube video ID.
-  /// Prioritizes muxed mp4 (`itag=18`) first and probes with open un-ranged GET
-  /// so ExoPlayer and Android DownloadManager never hit HTTP 403.
-  Future<List<String>> resolveStreamCandidates(String trackId) async {
+  /// Prioritizes streams according to target quality ('high' prefers muxed mp4
+  /// max bitrate; 'low'/'medium' prioritize compact audio-only streams first).
+  Future<List<String>> resolveStreamCandidates(
+    String trackId, {
+    String quality = 'high',
+  }) async {
     final cleanId = trackId.replaceFirst('yt:', '');
     if (cleanId.isEmpty || cleanId.startsWith('saavn:')) return const [];
+    final cleanQuality = quality.trim().toLowerCase().isEmpty
+        ? 'high'
+        : quality.trim().toLowerCase();
+    final cacheKey = '$cleanId:$cleanQuality';
 
-    if (_streamCache.containsKey(cleanId)) {
-      final cached = _streamCache[cleanId]!;
+    if (_streamCache.containsKey(cacheKey)) {
+      final cached = _streamCache[cacheKey]!;
       if (!cached.isExpired && cached.urls.isNotEmpty) {
         return cached.urls;
       }
-      _streamCache.remove(cleanId);
+      _streamCache.remove(cacheKey);
     }
 
     try {
       final formats = await _resolveAllFormats(cleanId);
       if (formats.isEmpty) return const [];
 
-      final mp4Muxed = formats
-          .where((f) => f.isMuxed && f.isMp4)
-          .toList()
-        ..sort((a, b) => b.bitrate.compareTo(a.bitrate));
+      final mp4Muxed = sortFormatsForQuality<_DirectFormat>(
+        formats.where((f) => f.isMuxed && f.isMp4),
+        (f) => f.bitrate,
+        quality: cleanQuality,
+      );
 
-      final mp4Audio = formats
-          .where((f) => !f.isMuxed && f.isMp4)
-          .toList()
-        ..sort((a, b) => b.bitrate.compareTo(a.bitrate));
+      final mp4Audio = sortFormatsForQuality<_DirectFormat>(
+        formats.where((f) => !f.isMuxed && f.isMp4),
+        (f) => f.bitrate,
+        quality: cleanQuality,
+      );
 
-      final otherMuxed = formats
-          .where((f) => f.isMuxed && !f.isMp4)
-          .toList()
-        ..sort((a, b) => b.bitrate.compareTo(a.bitrate));
+      final otherMuxed = sortFormatsForQuality<_DirectFormat>(
+        formats.where((f) => f.isMuxed && !f.isMp4),
+        (f) => f.bitrate,
+        quality: cleanQuality,
+      );
 
-      final otherAudio = formats
-          .where((f) => !f.isMuxed && !f.isMp4)
-          .toList()
-        ..sort((a, b) => b.bitrate.compareTo(a.bitrate));
+      final otherAudio = sortFormatsForQuality<_DirectFormat>(
+        formats.where((f) => !f.isMuxed && !f.isMp4),
+        (f) => f.bitrate,
+        quality: cleanQuality,
+      );
 
-      final ordered = prioritizeDirectStreams<_DirectFormat>(
+      final ordered = prioritizeDirectStreamsForQuality<_DirectFormat>(
         mp4Muxed: mp4Muxed,
         mp4Audio: mp4Audio,
         otherMuxed: otherMuxed,
         otherAudio: otherAudio,
+        quality: cleanQuality,
       );
 
       if (ordered.isEmpty) return const [];
@@ -900,7 +977,7 @@ class YoutubeService {
       final verified = probeResults.whereType<String>().toList();
       if (verified.isEmpty) return const [];
 
-      _streamCache[cleanId] = _CachedStreamList(
+      _streamCache[cacheKey] = _CachedStreamList(
         urls: verified,
         expiresAt: DateTime.now().add(const Duration(hours: 4, minutes: 30)),
       );
@@ -912,23 +989,38 @@ class YoutubeService {
     }
   }
 
-  /// Resolves an adaptive AAC (`mp4` / `itag=140`) or WebM audio stream validated for bounded
-  /// 512KB byte-range slicing when no un-ranged direct stream is available.
-  Future<BoundedAudioCandidate?> resolveBoundedAudioCandidate(String trackId) async {
+  /// Resolves an adaptive AAC (`mp4` / `itag=140`/`139`) or WebM audio stream
+  /// validated for bounded 512KB byte-range slicing ordered by [quality].
+  Future<BoundedAudioCandidate?> resolveBoundedAudioCandidate(
+    String trackId, {
+    String quality = 'high',
+  }) async {
     final cleanId = trackId.replaceFirst('yt:', '');
     if (cleanId.isEmpty || cleanId.startsWith('saavn:')) return null;
+    final cleanQuality = quality.trim().toLowerCase().isEmpty
+        ? 'high'
+        : quality.trim().toLowerCase();
 
     try {
       final formats = await _resolveAllFormats(cleanId);
       if (formats.isEmpty) return null;
 
       final audioCandidates = [
-        ...formats.where((f) => !f.isMuxed && f.isMp4).toList()
-          ..sort((a, b) => b.bitrate.compareTo(a.bitrate)),
-        ...formats.where((f) => !f.isMuxed && !f.isMp4).toList()
-          ..sort((a, b) => b.bitrate.compareTo(a.bitrate)),
-        ...formats.where((f) => f.isMuxed && f.isMp4).toList()
-          ..sort((a, b) => b.bitrate.compareTo(a.bitrate)),
+        ...sortFormatsForQuality<_DirectFormat>(
+          formats.where((f) => !f.isMuxed && f.isMp4),
+          (f) => f.bitrate,
+          quality: cleanQuality,
+        ),
+        ...sortFormatsForQuality<_DirectFormat>(
+          formats.where((f) => !f.isMuxed && !f.isMp4),
+          (f) => f.bitrate,
+          quality: cleanQuality,
+        ),
+        ...sortFormatsForQuality<_DirectFormat>(
+          formats.where((f) => f.isMuxed && f.isMp4),
+          (f) => f.bitrate,
+          quality: cleanQuality,
+        ),
       ];
 
       for (final stream in audioCandidates.take(3)) {
@@ -1024,7 +1116,7 @@ class YoutubeService {
 
   void invalidateStream(String trackId) {
     final cleanId = trackId.replaceFirst('yt:', '');
-    _streamCache.remove(cleanId);
+    _streamCache.removeWhere((k, _) => k == cleanId || k.startsWith('$cleanId:'));
     _formatCache.remove(cleanId);
   }
 

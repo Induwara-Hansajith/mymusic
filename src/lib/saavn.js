@@ -221,16 +221,38 @@ function isAccurateMatch(item, targetTitle, targetArtist, opts = {}) {
   return true;
 }
 
-function candidateUrls(encUrl, supports320) {
-  const raw = decryptDesEcb(encUrl);
+function selectBitrateVariants(raw, supports320, quality = 'high') {
   if (!raw || !raw.startsWith('http')) return [];
+  const rewrite = (target) => raw.replace(/_(48|96|160|320)\.(mp4|aac|mp3)/i, `_${target}.$2`);
+  const cleanQuality = String(quality || 'high').trim().toLowerCase();
   const out = [];
+  const pushUnique = (u) => { if (u && !out.includes(u)) out.push(u); };
+
+  if (cleanQuality === 'low') {
+    pushUnique(rewrite(96));
+    pushUnique(rewrite(48));
+    pushUnique(raw);
+    return out;
+  }
+  if (cleanQuality === 'medium') {
+    pushUnique(rewrite(160));
+    pushUnique(rewrite(96));
+    pushUnique(raw);
+    if (supports320) pushUnique(rewrite(320));
+    return out;
+  }
+
   if (supports320) {
     const u320 = raw.replace(/_(48|96|160)\.(mp4|aac|mp3)/i, '_320.$2');
-    if (u320 !== raw) out.push(u320);
+    if (u320 !== raw) pushUnique(u320);
   }
-  out.push(raw);
+  pushUnique(raw);
   return out;
+}
+
+function candidateUrls(encUrl, supports320, quality = 'high') {
+  const raw = decryptDesEcb(encUrl);
+  return selectBitrateVariants(raw, supports320, quality);
 }
 
 async function resolveStream(title, artist, opts = {}) {
@@ -238,6 +260,7 @@ async function resolveStream(title, artist, opts = {}) {
   const ca = cleanQuery(artist);
   if (!ct) return [];
   const q = ca && !/^unknown(?:\s+artist)?$/i.test(ca) ? `${ct} ${ca}` : ct;
+  const quality = String(opts.quality || 'high').trim().toLowerCase();
   const ctrl = new AbortController();
   const to = setTimeout(() => ctrl.abort(), 3500);
   try {
@@ -249,7 +272,11 @@ async function resolveStream(title, artist, opts = {}) {
     for (const item of results) {
       if (!isAccurateMatch(item, title, artist, opts)) continue;
       const more = item.more_info || {};
-      const urls = candidateUrls(more.encrypted_media_url, more['320kbps'] === 'true' || more['320kbps'] === true);
+      const urls = candidateUrls(
+        more.encrypted_media_url,
+        more['320kbps'] === 'true' || more['320kbps'] === true,
+        quality
+      );
       if (urls.length) return urls;
     }
   } catch {} finally {
@@ -258,4 +285,4 @@ async function resolveStream(title, artist, opts = {}) {
   return [];
 }
 
-module.exports = { decryptDesEcb, resolveStream, isAccurateMatch, cleanQuery };
+module.exports = { decryptDesEcb, selectBitrateVariants, candidateUrls, resolveStream, isAccurateMatch, cleanQuery };

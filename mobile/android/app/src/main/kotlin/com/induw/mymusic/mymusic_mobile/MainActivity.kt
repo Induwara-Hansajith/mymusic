@@ -6,6 +6,8 @@ import android.content.Context
 import android.content.pm.PackageManager
 import android.content.Intent
 import android.database.Cursor
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
@@ -287,8 +289,54 @@ class MainActivity : AudioServiceActivity() {
                         result.success(true)
                     }
 
+                    "getNetworkProfile" -> {
+                        result.success(readNetworkProfile())
+                    }
+
                     else -> result.notImplemented()
                 }
             }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun readNetworkProfile(): Map<String, Any> {
+        val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+            ?: return mapOf(
+                "isConnected" to true,
+                "isMetered" to false,
+                "isCellular" to false,
+                "isWifi" to false,
+                "downstreamKbps" to 0
+            )
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            val net = cm.activeNetwork
+            val caps = if (net != null) cm.getNetworkCapabilities(net) else null
+            val connected = caps?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) == true
+            val isWifi = caps?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true
+            val isCellular = caps?.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) == true
+            val isMetered = cm.isActiveNetworkMetered ||
+                (caps != null && !caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED))
+            val downstream = caps?.linkDownstreamBandwidthKbps ?: 0
+            return mapOf(
+                "isConnected" to connected,
+                "isMetered" to isMetered,
+                "isCellular" to isCellular,
+                "isWifi" to isWifi,
+                "downstreamKbps" to if (downstream > 0) downstream else 0
+            )
+        }
+
+        val info = cm.activeNetworkInfo
+        val connected = info?.isConnected == true
+        val isWifi = info?.type == ConnectivityManager.TYPE_WIFI
+        val isCellular = info?.type == ConnectivityManager.TYPE_MOBILE
+        return mapOf(
+            "isConnected" to connected,
+            "isMetered" to cm.isActiveNetworkMetered,
+            "isCellular" to isCellular,
+            "isWifi" to isWifi,
+            "downstreamKbps" to 0
+        )
     }
 }

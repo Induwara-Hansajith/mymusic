@@ -9,9 +9,11 @@ const { autoUpdater } = require('electron-updater');
 
 const store = require('./lib/store');
 const ytm = require('./lib/ytm');
+const precache = require('./lib/precache');
 const downloader = require('./lib/downloader');
 const importer = require('./lib/importer');
 const authSync = require('./lib/auth-sync');
+const preCacheStore = new precache.PreCacheStore();
 
 app.setAppUserModelId('com.induw.mymusic');
 
@@ -666,18 +668,95 @@ const ANDROID_YT_UA = 'com.google.android.youtube/20.10.38 (Linux; U; Android 11
 const proxyEntries = new Map();
 let audioProxyServer = null;
 let audioProxyPort = 0;
+let proxyThroughputKbps = null;
+let proxySampleAt = 0;
+
+function recordTransferSample(bytes, elapsedMs) {
+  if (!bytes || bytes < 32768 || !elapsedMs || elapsedMs < 80) return;
+  const kbps = (bytes * 8) / elapsedMs;
+  if (!Number.isFinite(kbps) || kbps <= 0) return;
+  if (proxyThroughputKbps == null) proxyThroughputKbps = kbps;
+  else {
+    const alpha = kbps < proxyThroughputKbps ? 0.55 : 0.30;
+    proxyThroughputKbps = proxyThroughputKbps * (1 - alpha) + kbps * alpha;
+  }
+  proxySampleAt = Date.now();
+}
+
+function registerProxyEntry(entry) {
+  if (!audioProxyPort || !entry) return null;
+  const token = crypto.randomBytes(12).toString('hex');
+  proxyEntries.set(token, entry);
+  while (proxyEntries.size > 240) {
+    const oldest = proxyEntries.keys().next().value;
+    proxyEntries.delete(oldest);
+  }
+  return `http://127.0.0.1:${audioProxyPort}/stream/${token}`;
+}
 
 function registerProxyUrls(urls) {
   if (!audioProxyPort || !Array.isArray(urls)) return urls;
-  return urls.map((targetUrl) => {
-    const token = crypto.randomBytes(12).toString('hex');
-    proxyEntries.set(token, targetUrl);
-    while (proxyEntries.size > 240) {
-      const oldest = proxyEntries.keys().next().value;
-      proxyEntries.delete(oldest);
+  return urls.map((targetUrl) => registerProxyEntry(targetUrl)).filter(Boolean);
+}
+
+function serveLocalCacheFile(req, res, entry) {
+  const filePath = entry && entry.filePath;
+  if (!filePath || !fs.existsSync(filePath)) {
+    res.writeHead(404);
+    res.end();
+    return;
+  }
+  let stat;
+  try {
+    stat = fs.statSync(filePath);
+  } catch {
+    res.writeHead(404);
+    res.end();
+    return;
+  }
+  const total = stat.size;
+  const contentType = entry.contentType || 'audio/mp4';
+  const baseHeaders = {
+    'Access-Control-Allow-Origin': '*',
+    'Access-Control-Allow-Headers': '*',
+    'Access-Control-Expose-Headers': '*',
+    'Access-Control-Allow-Methods': 'GET, HEAD, OPTIONS',
+    'Accept-Ranges': 'bytes',
+    'Content-Type': contentType,
+    'Cache-Control': 'no-store',
+  };
+
+  let start = 0;
+  let end = total - 1;
+  let hasRange = false;
+  const rawRange = String(req.headers.range || '');
+  const m = rawRange.match(/bytes=(\d+)-(\d*)/i);
+  if (m && total > 0) {
+    start = Math.min(total - 1, Math.max(0, parseInt(m[1], 10) || 0));
+    if (m[2]) {
+      end = Math.min(total - 1, Math.max(start, parseInt(m[2], 10) || (total - 1)));
     }
-    return `http://127.0.0.1:${audioProxyPort}/stream/${token}`;
+    hasRange = true;
+  }
+
+  const chunkLength = total > 0 ? (end - start + 1) : 0;
+  if (hasRange) {
+    baseHeaders['Content-Range'] = `bytes ${start}-${end}/${total}`;
+  }
+  baseHeaders['Content-Length'] = String(chunkLength);
+  res.writeHead(hasRange ? 206 : 200, baseHeaders);
+  if (req.method === 'HEAD' || chunkLength <= 0) {
+    res.end();
+    return;
+  }
+  const rs = fs.createReadStream(filePath, { start, end });
+  rs.on('error', () => {
+    try { if (!res.writableEnded) res.end(); } catch {}
   });
+  res.on('close', () => {
+    try { rs.destroy(); } catch {}
+  });
+  rs.pipe(res);
 }
 
 function forwardProxyRequest(req, res, targetUrl, redirectsLeft = 4, boundedAttempted = false) {
@@ -750,7 +829,13 @@ function forwardProxyRequest(req, res, targetUrl, redirectsLeft = 4, boundedAtte
       res.end();
       return;
     }
-    upRes.on('end', () => { responseEnded = true; });
+    const streamStartedAt = Date.now();
+    let streamedBytes = 0;
+    upRes.on('data', (chunk) => { streamedBytes += chunk.length; });
+    upRes.on('end', () => {
+      responseEnded = true;
+      recordTransferSample(streamedBytes, Date.now() - streamStartedAt);
+    });
     upRes.on('error', () => {
       responseEnded = true;
       try { if (!res.writableEnded) res.end(); } catch {}
@@ -796,13 +881,17 @@ function ensureAudioProxy() {
         return;
       }
       const match = String(req.url || '').match(/^\/stream\/([a-f0-9]+)$/i);
-      const targetUrl = match ? proxyEntries.get(match[1]) : null;
-      if (!targetUrl) {
+      const entry = match ? proxyEntries.get(match[1]) : null;
+      if (!entry) {
         res.writeHead(404);
         res.end();
         return;
       }
-      forwardProxyRequest(req, res, targetUrl);
+      if (typeof entry === 'object' && entry.type === 'file') {
+        serveLocalCacheFile(req, res, entry);
+        return;
+      }
+      forwardProxyRequest(req, res, entry);
     });
     server.listen(0, '127.0.0.1', () => {
       const addr = server.address();
@@ -816,11 +905,62 @@ function ensureAudioProxy() {
 }
 
 ipcMain.handle('ytm:stream', wrap(async (p) => {
-  const res = await ytm.stream(p && p.id, p || {});
+  const s = (store.getSettings && store.getSettings()) || {};
+  const pref = precache.normalizeQualityPreference(s.audioQuality);
+  const quality = precache.normalizeTier((p && p.quality) || (pref === 'auto' ? 'high' : pref));
+  const cached = p && p.id
+    ? preCacheStore.getCachedEntry(p.id, quality, { allowAny: pref === 'auto' })
+    : null;
+  if (cached) {
+    await ensureAudioProxy();
+    const localUrl = registerProxyEntry({
+      type: 'file',
+      filePath: cached.filePath,
+      contentType: cached.contentType,
+    });
+    if (localUrl) {
+      return { urls: [localUrl], cached: true, quality: cached.quality };
+    }
+  }
+  const res = await ytm.stream(p && p.id, { ...(p || {}), quality });
   if (!res || !Array.isArray(res.urls)) return res;
   await ensureAudioProxy();
-  return { urls: registerProxyUrls(res.urls) };
+  return { urls: registerProxyUrls(res.urls), cached: false, quality };
 }));
+ipcMain.handle('ytm:precache', wrap(async (p) => {
+  if (!p || !p.id) return { ok: false };
+  const s = (store.getSettings && store.getSettings()) || {};
+  const pref = precache.normalizeQualityPreference(s.audioQuality);
+  const tier = precache.normalizeTier((p && p.quality) || (pref === 'auto' ? 'medium' : pref));
+  const existing = preCacheStore.getCachedEntry(p.id, tier, { allowAny: pref === 'auto' });
+  if (existing) {
+    return { ok: true, cached: true, already: true, bytes: existing.bytes, quality: existing.quality };
+  }
+  const res = await ytm.stream(p.id, { ...p, quality: tier });
+  if (!res || !Array.isArray(res.urls) || !res.urls.length) return { ok: false };
+  for (const targetUrl of res.urls.slice(0, 3)) {
+    const saved = await preCacheStore.downloadUrl(p.id, tier, targetUrl, {
+      headers: ytm.getStreamHeaders(targetUrl),
+      onTransferSample: recordTransferSample,
+    });
+    if (saved) {
+      return { ok: true, cached: true, bytes: saved.bytes, quality: tier };
+    }
+  }
+  return { ok: false };
+}));
+ipcMain.handle('ytm:precache-stats', wrap((p) => {
+  const tier = p && p.quality ? precache.normalizeTier(p.quality) : 'auto';
+  return preCacheStore.getStats(tier);
+}));
+ipcMain.handle('ytm:precache-clear', wrap(() => {
+  preCacheStore.clear();
+  return preCacheStore.getStats();
+}));
+ipcMain.handle('ytm:network-stats', wrap(() => ({
+  throughputKbps: proxyThroughputKbps,
+  sampleAt: proxySampleAt,
+})));
 ipcMain.handle('ytm:lyrics', wrap((p) => ytm.lyrics(p.track)));
 ipcMain.handle('ytm:translate', wrap((p) => ytm.translate(p.text, p.targetLang)));
 ipcMain.handle('ytm:radio', wrap((p) => ytm.radio(p.id)));

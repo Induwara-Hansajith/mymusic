@@ -4,7 +4,9 @@ import 'package:just_audio/just_audio.dart';
 import '../models/track.dart';
 import '../models/lyrics.dart';
 import '../services/audio_player_service.dart';
+import '../services/audio_precache_service.dart';
 import '../services/lyrics_service.dart';
+import '../services/network_quality_service.dart';
 import '../services/storage_service.dart';
 import '../services/youtube_service.dart';
 import '../services/auth_sync_service.dart';
@@ -75,6 +77,13 @@ class PlayerProvider extends ChangeNotifier {
   double get djBassBoost => _playerService.djBassBoost;
   String get djReverbPreset => _playerService.djReverbPreset;
   double get djAzimuthRad => _playerService.djAzimuthRad;
+  String get audioQualityPreference => NetworkQualityService.instance.preference;
+  String get effectiveAudioQuality => NetworkQualityService.instance.effectiveTier;
+  int get preCacheCount => _playerService.preCacheCount;
+  String get networkConnectionLabel => NetworkQualityService.instance.connectionLabel;
+  int get preCachedTrackCount => AudioPreCacheService.instance.cachedTrackCount;
+  int get preCachedBytes => AudioPreCacheService.instance.totalCachedBytes;
+  bool get isPreCaching => AudioPreCacheService.instance.isPreCaching;
 
   int get currentLyricIndex {
     if (_lyrics.synced.isEmpty) return -1;
@@ -123,6 +132,8 @@ class PlayerProvider extends ChangeNotifier {
       _isLoading = _computeIsLoading();
       notifyListeners();
     });
+    NetworkQualityService.instance.addListener(_onNetworkOrCacheChanged);
+    AudioPreCacheService.instance.addListener(_onNetworkOrCacheChanged);
 
     _stateSub = _playerService.playerStateStream.listen((state) {
       _isPlaying = state.playing;
@@ -353,6 +364,23 @@ class PlayerProvider extends ChangeNotifier {
   void setDjReverbPreset(String r) => _playerService.setDjReverbPreset(r);
   void resetDjStudio() => _playerService.resetDjStudio();
 
+  void _onNetworkOrCacheChanged() => notifyListeners();
+
+  Future<void> setAudioQuality(String pref) async {
+    await _playerService.setAudioQuality(pref);
+    notifyListeners();
+  }
+
+  Future<void> setPreCacheCount(int count) async {
+    await _playerService.setPreCacheCount(count);
+    notifyListeners();
+  }
+
+  Future<void> clearPreCache() async {
+    await _playerService.clearPreCache();
+    notifyListeners();
+  }
+
   void reorderQueue(int oldIndex, int newIndex) {
     _playerService.reorderQueue(oldIndex, newIndex);
     notifyListeners();
@@ -373,6 +401,8 @@ class PlayerProvider extends ChangeNotifier {
     _queueSub?.cancel();
     _errSub?.cancel();
     _dspSub?.cancel();
+    NetworkQualityService.instance.removeListener(_onNetworkOrCacheChanged);
+    AudioPreCacheService.instance.removeListener(_onNetworkOrCacheChanged);
     super.dispose();
   }
 }

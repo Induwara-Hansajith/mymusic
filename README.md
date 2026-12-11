@@ -82,12 +82,12 @@ curl -fsSL https://raw.githubusercontent.com/Induwara-Hansajith/mymusic/main/scr
 - **Application menu**: Right-click the **My Music** icon in your application launcher and choose **Check for Updates**.
 - **Uninstall**: Run `mymusic --update.sh --uninstall` or `./install.sh --uninstall`.
 
-### Android (v1.3.1)
-The Flutter Android app is included in the [v1.3.1 release](https://github.com/Induwara-Hansajith/mymusic/releases/tag/v1.3.1). Download the universal APK, which includes support for common Android processor architectures:
+### Android (v1.3.2)
+The Flutter Android app is included in the [v1.3.2 release](https://github.com/Induwara-Hansajith/mymusic/releases/tag/v1.3.2). Download the universal APK, which includes support for common Android processor architectures:
 
-- [My.Music.Mobile.1.3.1.full.apk](https://github.com/Induwara-Hansajith/mymusic/releases/download/v1.3.1/My.Music.Mobile.1.3.1.full.apk)
+- [My.Music.Mobile.1.3.2.full.apk](https://github.com/Induwara-Hansajith/mymusic/releases/download/v1.3.2/My.Music.Mobile.1.3.2.full.apk)
 
-Includes multi-source playback fallbacks & vocal search ranking, Google Sign-In PKCE fix, sharper Ear-to-Ear 8D audio, AutoMix queue stability, Notification Like button, live Lock-Screen Notification Lyrics & Particle/Randomized Visualizers, keep-awake Lyrics view, and My Music Cosmic Engine. Android 7.0 (API 24) or newer is required.
+Includes adaptive bandwidth audio quality (`Auto`, `Low`, `Medium`, `High`), Next 5 / Next 10 song pre-caching, multi-source playback fallbacks & vocal search ranking, Google Sign-In PKCE fix, Ear-to-Ear 8D audio, AutoMix, Notification Lyrics & Visualizers, and My Music Cosmic Engine. Android 7.0 (API 24) or newer is required.
 
 Build from source: see [`mobile/`](mobile/).
 

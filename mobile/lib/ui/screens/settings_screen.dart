@@ -521,6 +521,132 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
         const SizedBox(height: 14),
 
+        // 5b. Bandwidth, Audio Quality & Pre-Cache Card
+        GlassContainer(
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Icon(Icons.network_check_rounded, color: theme.accentLight, size: 20),
+                  const SizedBox(width: 8),
+                  const Expanded(
+                    child: Text(
+                      'Bandwidth, Quality & Pre-Cache',
+                      style: TextStyle(color: AppTheme.text, fontSize: 16, fontWeight: FontWeight.bold),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 6),
+              Builder(
+                builder: (_) {
+                  final eff = player.effectiveAudioQuality;
+                  final effLabel = eff == 'low'
+                      ? 'Low (<=96 kbps)'
+                      : (eff == 'medium' ? 'Medium (160 kbps)' : 'High (Best)');
+                  final mode = player.audioQualityPreference == 'auto' ? 'Auto' : 'Fixed';
+                  return Text(
+                    '${player.networkConnectionLabel} · $mode active: $effLabel',
+                    style: const TextStyle(color: AppTheme.muted, fontSize: 12),
+                  );
+                },
+              ),
+              const SizedBox(height: 12),
+              const Text(
+                'Streaming Audio Quality',
+                style: TextStyle(color: AppTheme.text, fontSize: 13, fontWeight: FontWeight.w600),
+              ),
+              const SizedBox(height: 8),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: const [
+                  ('auto', 'Auto (Adaptive)'),
+                  ('low', 'Low (Data Saver)'),
+                  ('medium', 'Medium (Balanced)'),
+                  ('high', 'High (Best)'),
+                ].map((opt) {
+                  final isSel = player.audioQualityPreference == opt.$1;
+                  return ChoiceChip(
+                    label: Text(opt.$2),
+                    selected: isSel,
+                    selectedColor: theme.accent.withValues(alpha: 0.25),
+                    backgroundColor: AppTheme.bg3,
+                    labelStyle: TextStyle(
+                      color: isSel ? AppTheme.text : AppTheme.muted,
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                    ),
+                    onSelected: (_) => player.setAudioQuality(opt.$1),
+                  );
+                }).toList(),
+              ),
+              const Divider(color: AppTheme.line, height: 22),
+              const Text(
+                'Pre-Cache Upcoming Songs',
+                style: TextStyle(color: AppTheme.text, fontSize: 13, fontWeight: FontWeight.w600),
+              ),
+              const SizedBox(height: 4),
+              const Text(
+                'Warm upcoming queue tracks ahead of time for zero-stutter skips',
+                style: TextStyle(color: AppTheme.muted, fontSize: 12),
+              ),
+              const SizedBox(height: 8),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: const [
+                  (0, 'Off'),
+                  (5, 'Next 5'),
+                  (10, 'Next 10'),
+                ].map((opt) {
+                  final isSel = player.preCacheCount == opt.$1;
+                  return ChoiceChip(
+                    label: Text(opt.$2),
+                    selected: isSel,
+                    selectedColor: theme.accent.withValues(alpha: 0.25),
+                    backgroundColor: AppTheme.bg3,
+                    labelStyle: TextStyle(
+                      color: isSel ? AppTheme.text : AppTheme.muted,
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                    ),
+                    onSelected: (_) => player.setPreCacheCount(opt.$1),
+                  );
+                }).toList(),
+              ),
+              const SizedBox(height: 10),
+              Row(
+                children: [
+                  Expanded(
+                    child: Builder(
+                      builder: (_) {
+                        final mb = (player.preCachedBytes / (1024 * 1024)).toStringAsFixed(1);
+                        final cnt = player.preCachedTrackCount;
+                        final caching = player.isPreCaching ? ' · caching…' : '';
+                        return Text(
+                          'Pre-cached: $cnt track${cnt == 1 ? '' : 's'} ($mb MB)$caching',
+                          style: const TextStyle(color: AppTheme.muted, fontSize: 12),
+                        );
+                      },
+                    ),
+                  ),
+                  TextButton(
+                    onPressed: player.preCachedTrackCount == 0
+                        ? null
+                        : () => player.clearPreCache(),
+                    child: const Text('Clear Cache'),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+
+        const SizedBox(height: 14),
+
         // 6. AutoMix & Transitions Card
         GlassContainer(
           padding: const EdgeInsets.all(16),
