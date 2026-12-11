@@ -1,0 +1,45 @@
+name: Bug report
+description: Report broken playback, search, pre-cache stalls, or UI issues
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: dropdown
+    id: platform
+    attributes:
+      label: Platform
+      options:
+        - Windows (Setup)
+        - Windows (Portable / ZIP)
+        - Linux (tar.gz / install.sh)
+        - Android (APK)
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: App version
+      placeholder: "v1.3.3"
+    validations:
+      required: true
+  - type: textarea
+    id: description
+    attributes:
+      label: What happened
+      description: Describe the issue, which song or screen triggered it, and whether it happens on Wi-Fi or mobile data.
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Open Settings and set Quality to Auto.
+        2. Play a song...
+        3. Observe...
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs or screenshots (optional)
+      description: Paste relevant console or log output (remove any personal tokens or account details).

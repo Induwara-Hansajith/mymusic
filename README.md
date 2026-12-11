@@ -1,241 +1,217 @@
-# My Music
+<div align="center">
+  <img src="docs/assets/banner.png" alt="My Music banner" width="100%" />
 
-A Spotify-style desktop music player for **Windows & Linux**, powered by YouTube Music.
+  <p>
+    <a href="https://github.com/Induwara-Hansajith/mymusic/releases/tag/v1.3.3">
+      <img src="https://img.shields.io/badge/release-v1.3.3-f2529c?style=for-the-badge" alt="Release v1.3.3" />
+    </a>
+    <a href="LICENSE">
+      <img src="https://img.shields.io/badge/license-MIT-9d5df5?style=for-the-badge" alt="MIT License" />
+    </a>
+    <img src="https://img.shields.io/badge/platforms-Windows%20%7C%20Linux%20%7C%20Android-1cd8f3?style=for-the-badge" alt="Windows, Linux, and Android" />
+    <img src="https://img.shields.io/badge/desktop-Electron%2045-1e293b?style=for-the-badge&logo=electron&logoColor=1cd8f3" alt="Electron 45" />
+    <img src="https://img.shields.io/badge/mobile-Flutter%20Android-1e293b?style=for-the-badge&logo=flutter&logoColor=1cd8f3" alt="Flutter Android" />
+  </p>
 
-Search, browse, stream, and download songs, albums, artists, and playlists — with synced lyrics, offline downloads, playlist CSV imports, a 10-band equalizer, reactive audio visualizers, Discord Rich Presence, cloud playlist sync, and a persistent local library.
+  <p>
+    <a href="#install-and-download">Downloads</a> &bull;
+    <a href="#features">Features</a> &bull;
+    <a href="#architecture">Architecture</a> &bull;
+    <a href="#certificates-and-verification">Certificates</a> &bull;
+    <a href="mobile/README.md">Android App</a> &bull;
+    <a href="REFERENCES.md">References</a> &bull;
+    <a href="CHANGELOG.md">Changelog</a>
+  </p>
+</div>
 
----
+**My Music** is a cross-platform music player for Windows, Linux, and Android powered by YouTube Music, synced lyrics from LRCLIB, dual-deck AutoMix, 8D spatial audio DSP, adaptive Next 5/10 pre-caching, and Supabase cloud sync.
 
 ## Features
 
-- **Cross-Platform** — Native performance and desktop integration across **Windows (10/11)** and **Linux** (Debian, Ubuntu, Arch Linux, Fedora, openSUSE, Manjaro, Mint).
-- **High-Performance Catalog & Search** — Search all categories simultaneously or filter by type (Songs, Videos, Albums, Artists, Playlists). Powered by direct InnerTube protobuf queries via [youtubei.js](https://github.com/LuanRT/YouTube.js) (~700ms response time) with recursive shelf parsing and in-memory LRU caching.
-- **Optimized Search Experience** — In-place live rendering without view resets or lost input focus, 0ms tab-switching cache across categories, and autocomplete suggestions with keyboard navigation (`ArrowUp` / `ArrowDown` / `Enter`).
-- **Streaming & Resolution** — Audio stream URLs resolved via bundled cross-platform `yt-dlp` (`bin/yt-dlp.exe` on Windows, `bin/yt-dlp` on Linux) and cached for ~4.5 hours with self-pruning LRU eviction.
-- **Offline Downloader** — Download tracks directly to your local music directory with automated ID3/metadata tagging, sanitized filenames, and cover artwork embedding.
-- **Playlist CSV Importer** — Import existing playlists and song collections from CSV or plain text tracklists with fuzzy search matching.
-- **Apple Music-Style AutoMix** — Dual-deck seamless song transitions with equal-power crossfade volume curves ($\cos / \sin$), dead-air/silence trimming, dynamic duration adaptation, background lookahead pre-buffering (preloads next song ~15s early), live "MIXING" visual badge with artwork cross-dissolve, and smooth DJ skip transitions.
-- **10-Band EQ & Audio Processing** — Built-in 10-band equalizer, playback speed control (0.5x–2.0x), pitch lock, and listening analytics / play statistics.
-- **Enhanced Lyrics** — Synced line highlighting from lrclib.net with fallback to YouTube Music; click-to-seek directly on lyrics, persistent per-track millisecond offset adjustments, and one-click translation.
-- **5 Reactive Visualizers** — Liquid, Orbit, Bars (with gravity peak caps), Wave, and Silk modes responding live to Web Audio API frequencies and bass pulse.
-- **Dynamic Accent Palette** — Samples cover artwork colors to dynamically shade glass borders, glows, and theme highlights.
-- **Cloud Library & Auth Sync** — Optional account sign-in with Google OAuth or email to synchronize playlists, favorites, and settings securely via Supabase.
-- **Mini Floating Player** — Compact (380×140) always-on-top floating mode with draggable window frame and playback controls.
-- **Discord Rich Presence** — Displays current song, artist, album art, and playback timeline in your Discord profile.
-- **Local Library** — Favorites, playlists, recently played (last 100), settings, and queue restore saved atomically as JSON (`src/lib/store.js`).
-- **Automated Updates** —
-  - **Windows**: Built-in silent background updater via NSIS installer and GitHub Releases.
-  - **Linux**: In-app GitHub release notifications with one-click background downloading, desktop context menu update action, and terminal command (`mymusic --update`).
+| Capability | Desktop (Windows and Linux) | Mobile (Android) |
+| --- | --- | --- |
+| Catalog and search | Instant InnerTube search across songs, videos, albums, artists, and playlists (`youtubei.js`) | InnerTube catalog search, home shelves, album/artist views, and search radio (`ytm_innertube_service.dart`) |
+| Adaptive bandwidth and pre-cache | `Auto`, `Low`, `Medium`, `High` tiers; Next `5` or `10` queue pre-cache with `300 MB` / `120 MB` LRU limit and HTTP `Range` resume | Same quality modes (`90 MB` / `200 MB` cache) with `Range` resume, `512 KB` 403 chunk fallback, and byte-count verification |
+| Mid-track continuity | Loopback `127.0.0.1` proxy resume (`25s` timeout) plus `9s` stall and premature-end recovery | ExoPlayer `AndroidLoadControl` (`60s`/`150s` buffers), focus-safe ducking, `AudioManager.isMusicActive` recovery, and `15s` proxy retries |
+| Mixing and spatial DSP | Dual-deck equal-power AutoMix, 10-band EQ with soft-knee limiter, bass boost, and Live DJ Studio 8D HRTF spatializer | AutoMix crossfades, multi-band EQ controls, bass boost, Ear-to-Ear 8D spatial mode, and dynamic artwork theming |
+| Lyrics and visualizers | Cosmic Engine emotion typography (`src/renderer/cosmic-engine.js`), LRCLIB sync, seek-on-click, line translation, 5 canvas visualizers | Live centered synced lyrics, persistent offsets, notification panel lyrics, and animated PNG particle/random visualizers |
+| Offline library and import | ID3/cover-embedded downloads via `yt-dlp`, CSV and Spotify playlist import (`src/lib/importer.js`) | In-app offline track downloads, local cache playback, and playlist import |
+| Cloud sync and presence | Supabase library sync with Google OAuth and email login, Discord Rich Presence, mini floating window, tray controls | Supabase OAuth PKCE loopback sign-in with Cloudflare/Google DNS-over-HTTPS fallback and library merge sync |
+| App updates | Windows NSIS background updater (`latest.yml`) and Linux `mymusic --update` CLI/in-app updater | Built-in GitHub Releases APK update checker and installer prompt (`app_update_service.dart`) |
 
----
+## Install and download
 
-## Installation & Downloads
+All release binaries are published on [GitHub Releases](https://github.com/Induwara-Hansajith/mymusic/releases/tag/v1.3.3) with cryptographic hashes in `SHA256SUMS.txt`.
 
-Download the latest version from [GitHub Releases](https://github.com/Induwara-Hansajith/mymusic/releases).
+### Windows (64-bit)
 
-### Windows
+- **Installer (recommended):** Download `My.Music.Setup.1.3.3.exe` from the [v1.3.3 release](https://github.com/Induwara-Hansajith/mymusic/releases/tag/v1.3.3) for Start Menu integration and automatic background updates via `latest.yml`.
+- **Portable executable:** Download `My.Music.Portable.1.3.3.exe` to run without installation.
+- **Portable archive:** Download `My.Music-1.3.3-win.zip` to extract manually.
 
-- **Installer (`My.Music.Setup.<version>.exe`)**: Recommended. Includes desktop shortcuts, Start Menu integration, and automated background updates.
-- **Portable (`My.Music.Portable.<version>.exe`)**: Standalone single executable, no installation required.
-- **ZIP (`My Music-<version>-win.zip`)**: Portable folder extraction.
+Windows installers are signed with a self-signed Authenticode certificate (`CN=My Music (induw)`). See [Certificates and verification](#certificates-and-verification) for thumbprint verification steps.
 
-### Linux
+### Linux (64-bit, `glibc 2.31+`)
 
-#### 1-Line Universal Installer (All Distributions)
-Run this single command in your terminal (no `sudo` required):
+Run the one-line user-space installer (no `sudo` required):
+
 ```bash
-curl -fsSL https://raw.githubusercontent.com/Induwara-Hansajith/mymusic/main/scripts/install.sh | bash
-```
-This automatically downloads the latest release, installs it to `~/.local/share/mymusic`, creates the `mymusic` CLI command, integrates with your desktop application menu, and enables automatic updates via `mymusic --update`.
-
-#### Debian / Ubuntu / Linux Mint
-Download the native `.deb` package and install:
-```bash
-sudo apt install ./My.Music.<version>.deb
-# or:
-sudo dpkg -i ./My.Music.<version>.deb
+curl -fsSL https://github.com/Induwara-Hansajith/mymusic/releases/download/v1.3.3/install.sh | bash
 ```
 
-#### Fedora / RHEL / openSUSE / Universal
-Extract the universal `.tar.gz` bundle and integrate with your desktop:
-```bash
-tar -xzf My.Music.<version>.tar.gz
-cd My.Music.<version>
-./install.sh           # Integrates into desktop menu and installs CLI launcher
-./My-Music.sh          # Or run immediately without installing
-```
+This script downloads `My.Music.1.3.3.tar.gz`, installs it under `~/.local/share/mymusic`, registers the `mymusic` CLI launcher and desktop entry, and supports updates with `mymusic --update`. To uninstall, run `mymusic --uninstall`.
 
-#### Arch Linux / Manjaro
-**Via AUR / PKGBUILD:**
-```bash
-cd dist/arch
-makepkg -si
-```
-**Or via Universal Installer:**
-```bash
-curl -fsSL https://raw.githubusercontent.com/Induwara-Hansajith/mymusic/main/scripts/install.sh | bash
-```
+For manual portable extraction, unpack `My.Music.1.3.3.tar.gz` and launch `./mymusic`.
 
-#### Updating on Linux
-- **Inside the app**: When an update is detected, click **Download & Update** in the notification.
-- **Terminal**: Run `mymusic --update` anytime.
-- **Application menu**: Right-click the **My Music** icon in your application launcher and choose **Check for Updates**.
-- **Uninstall**: Run `mymusic --update.sh --uninstall` or `./install.sh --uninstall`.
+### Android (Android 7.0 / API 24+)
 
-### Android (v1.3.3)
-The Flutter Android app is included in the [v1.3.3 release](https://github.com/Induwara-Hansajith/mymusic/releases/tag/v1.3.3). Download the universal APK, which includes support for common Android processor architectures:
+Download the universal APK from the [v1.3.3 release](https://github.com/Induwara-Hansajith/mymusic/releases/tag/v1.3.3):
 
 - [My.Music.Mobile.1.3.3.full.apk](https://github.com/Induwara-Hansajith/mymusic/releases/download/v1.3.3/My.Music.Mobile.1.3.3.full.apk)
 
-Includes resilient Next 5 / Next 10 pre-cache resume & verification, mid-track stall recovery, notification-safe Android audio focus continuity, adaptive bandwidth quality (`Auto`, `Low`, `Medium`, `High`), Ear-to-Ear 8D audio, AutoMix, Notification Lyrics & Visualizers, and My Music Cosmic Engine. Android 7.0 (API 24) or newer is required.
+See the [Mobile README](mobile/README.md) for mobile-specific architecture, notification visualizer settings, and Flutter build steps.
 
-Build from source: see [`mobile/`](mobile/).
+## Architecture
 
----
+```mermaid
+flowchart LR
+  UI["Desktop UI / Flutter UI"] --> Quality["Adaptive Bandwidth Quality"]
+  UI --> Cache["Next 5/10 Pre-Cache Store"]
+  UI --> DSP["AutoMix, EQ, 8D DSP, Cosmic Lyrics"]
+  Cache --> Proxy["Loopback Audio Proxy (127.0.0.1)"]
+  Quality --> Proxy
+  Proxy --> Providers["YouTube Music InnerTube, yt-dlp, JioSaavn"]
+  UI --> Lyrics["LRCLIB and Google Translate"]
+  UI --> Sync["Supabase Auth and user_libraries RLS"]
+```
 
-## System Requirements
+For full library versions, upstream endpoints, and protocol citations, read [REFERENCES.md](REFERENCES.md).
 
-- **Windows**: Windows 10 or Windows 11 (64-bit)
-- **Linux**: Any modern 64-bit Linux distribution with `glibc 2.31+` (Debian 11+, Ubuntu 20.04+, Fedora 34+, Arch Linux, openSUSE 15+)
-- **Development**: [Node.js](https://nodejs.org/) v18+ and Python 3 (for Linux packaging scripts)
+## Certificates and verification
 
----
+Release installers and APKs are signed, and every release publishes `SHA256SUMS.txt`. Full instructions for verifying signatures, exporting public certificates, and inspecting app security boundaries live in [SECURITY.md](SECURITY.md).
 
-## Quick Start (Development)
+| Platform | Signer subject | Algorithm | Verification fingerprint (`SHA-256` / Thumbprint) |
+| --- | --- | --- | --- |
+| Windows (`Setup`, `Portable`, `mymusic.exe`) | `CN=My Music (induw)` | 3072-bit RSA (`sha256RSA`) | Thumbprint: `B87D0620424AFAE7EDD41A5068C3A86594C4DA89` |
+| Windows public cert (`build/MyMusic.cer`) | `CN=My Music (induw)` | X.509 certificate | `852BC6CD441A8668A35ECD8A12C80F9CA846138CD0BB11F038D53765DDDB976C` |
+| Android APK (`My.Music.Mobile.<version>.full.apk`) | `CN=My Music, OU=Mobile, O=Induwara Hansajith, C=LK` | 2048-bit RSA (`SHA384withRSA`) | `16:3C:CF:FA:94:84:B7:0E:E0:45:28:55:13:09:C7:FB:3F:C1:53:28:7A:8F:FF:DD:FA:1F:95:6A:B0:21:49:61` |
 
-### Windows
-Double-click **`Start My Music.bat`** — it verifies Node.js, runs `npm install` on first run if needed, and starts the app.
+To verify downloaded artifacts locally:
 
-### Linux & macOS
+```powershell
+# Windows: check Authenticode signature and file SHA-256
+Get-AuthenticodeSignature .\My.Music.Setup.1.3.3.exe
+Get-FileHash -Algorithm SHA256 .\My.Music.Setup.1.3.3.exe
+```
+
+```bash
+# Linux / macOS: check against SHA256SUMS.txt
+sha256sum --ignore-missing -c SHA256SUMS.txt
+
+# Android APK: inspect certificate fingerprint
+keytool -printcert -jarfile My.Music.Mobile.1.3.3.full.apk
+```
+
+Private signing keys (`build/cert.pfx`, `*.jks`, `*.keystore`) are excluded from version control via `.gitignore` and never stored in the repository.
+
+## Development setup
+
+### Desktop (Electron)
+
+Requires [Node.js](https://nodejs.org/) v18 or newer:
+
 ```bash
 npm install
 npm start
 ```
 
----
+On Windows, you can double-click `Start My Music.bat` to verify Node.js, install packages on first run, and start the app.
 
-## Testing
+### Android (Flutter)
+
+Requires the Flutter SDK, Android SDK, and JDK 21 (AGP `jlink` does not run reliably on JDK 25 or 26):
 
 ```bash
-# Syntax and integrity check
+cd mobile
+flutter pub get
+flutter run
+```
+
+## Verification and release builds
+
+Run checks after making changes:
+
+```bash
+# Syntax check across main, preload, lib, and renderer modules
 npm run check
 
-# Backend smoke test (search, stream URL resolution, suggestions, synced lyrics)
+# Live YouTube Music / stream / search / lyrics smoke test
 npm run smoke
 
-# Feature unit test (offline downloader directory, CSV importer parser, 10-band EQ defaults)
+# Desktop unit test suites (9 files, 43 tests)
+node --test test/test-auth-sync.mjs test/test-automix.mjs test/test-background-updater.mjs test/test-bandwidth-precache.mjs test/test-cover-quality.mjs test/test-lyrics-styles.mjs test/test-smooth-bass.mjs test/test-sonara-engine.mjs test/test-track-change-lyrics.mjs
+
+# Desktop downloader, CSV importer, and 10-band EQ checks
 node test/test-features.mjs
 
-# Full Electron E2E test via Chrome DevTools Protocol (UI, visualizers, mini mode, playback)
+# Live Electron E2E test via Chrome DevTools Protocol
 npm run test:e2e
 ```
 
----
+Run mobile analyzer and tests from `mobile/`:
 
-## Building Releases
+```bash
+flutter analyze
+flutter test
+```
 
-### Windows (Signed Build)
+Package signed release artifacts (run desktop Windows/Linux targets sequentially so `dist/` writes do not collide):
 
-Run the automated signing and packaging script:
 ```powershell
+# Signed Windows Setup, Portable, ZIP, and latest.yml
 powershell -ExecutionPolicy Bypass -File scripts\build-signed.ps1
+
+# Linux x64 archive (My.Music.<version>.tar.gz)
+npx electron-builder --linux tar.gz --x64
+
+# Android signed release APK (with JAVA_HOME pointed to JDK 21)
+cd mobile
+flutter build apk --release
 ```
 
-Or standard unsigned build:
-```bash
-npm run dist
-```
+## Project structure
 
-Outputs are generated in `dist/`:
-- `My.Music.Setup.<version>.exe` — Windows NSIS installer with desktop/Start Menu shortcuts and auto-updater.
-- `My.Music.Portable.<version>.exe` — Self-contained portable executable.
-- `My Music-<version>-win.zip` — Portable directory archive.
-- `latest.yml` — Windows auto-updater release manifest.
-
-### Linux Packages
-
-Run the Linux build and packaging pipeline:
-```powershell
-powershell -ExecutionPolicy Bypass -File scripts\build-linux.ps1
-```
-Or directly invoke the packager:
-```bash
-python scripts/pack-linux.py
-```
-
-Outputs are generated in `dist/`:
-- `My.Music.<version>.deb` — Native Debian/Ubuntu package with desktop shortcut, icons, and launcher wrapper.
-- `My.Music.<version>.tar.gz` — Universal portable Linux archive with 1-click desktop integration (`install.sh`, `My-Music.sh`).
-- `dist/arch/` — Arch Linux package directory containing `PKGBUILD`, `.SRCINFO`, `.desktop`, and icon.
-
-### Release Asset Organizer
-
-Organize all built Windows and Linux release assets into structured folders with cryptographic checksums:
-```bash
-python scripts/organize-releases.py
-```
-Outputs organized folders `dist/1.1.7/` and `dist/1.1.8/` with `SHA256SUMS.txt`.
-
----
-
-## Project Structure
-
-```
+```text
 mymusic/
-├── Start My Music.bat          # One-click launcher (Windows)
-├── bin/
-│   ├── yt-dlp.exe              # Audio stream resolver (Windows x64)
-│   └── yt-dlp                  # Audio stream resolver (Linux x64)
-├── build/
-│   ├── icon.ico                # Windows application icon
-│   ├── icon.png                # Linux high-resolution icon (512x512)
-│   ├── cert.pfx                # Code-signing certificate (git-ignored)
-│   └── MyMusic.cer             # Public certificate for trust installation
-├── dist/                       # Packaged release binaries (.exe, .deb, .tar.gz, arch/)
-├── scripts/
-│   ├── install.sh              # Universal Linux 1-line installer & updater
-│   ├── build-signed.ps1        # DPAPI-authenticated signed Windows release build
-│   ├── build-linux.ps1         # Linux build automation script
-│   ├── pack-linux.py           # Bit-perfect .deb and .tar.gz Linux packager
-│   ├── organize-releases.py    # Release folder grouping and SHA256SUMS generator
-│   ├── rotate-signing-cert.ps1 # Certificate generation & DPAPI key rotation
-│   └── install-cert.bat        # Trust cert installer for Windows
-├── sql/
-│   └── supabase-schema.sql     # Supabase database schema for cloud playlist sync
+├── bin/                        # Bundled yt-dlp stream resolver binaries (Windows and Linux)
+├── build/                      # App icons (icon.ico, icon.png) and git-ignored signing files
+├── docs/assets/                # Repository visual assets (banner.png)
+├── mobile/                     # Active Flutter Android app (v1.3.x releases)
+├── android/                    # Earlier Kotlin / Jetpack Compose Android app (v1.1.8)
+├── scripts/                    # Installers (install.sh), signing helpers, and packagers
+├── sql/                        # Supabase user_libraries PostgreSQL schema and RLS policies
 ├── src/
-│   ├── main.js                 # Electron main process, IPC handlers, Linux/Win auto-updaters
-│   ├── preload.js              # Allowlisted contextBridge IPC security bridge
-│   ├── lib/
-│   │   ├── ytm.js              # YouTube Music client (protobuf search, streaming, lyrics, LRU caches)
-│   │   ├── downloader.js       # Offline track downloader with metadata tagging
-│   │   ├── importer.js         # CSV / text playlist importer and parser
-│   │   ├── auth-sync.js        # Supabase authentication and cloud playlist synchronization
-│   │   └── store.js            # Atomic JSON library persistence (playlists, EQ, favorites)
-│   └── renderer/
-│       ├── index.html          # App shell + strict Content Security Policy
-│       ├── app.js              # Spotify-style UI logic, visualizers, AutoMix, updater UI
-│       └── styles.css          # Dark glass theme & animations
-└── test/
-    ├── smoke.mjs               # Backend API and streaming smoke tests
-    ├── test-features.mjs       # Downloader, CSV importer, and store unit tests
-    └── e2e-live.mjs            # End-to-end Electron CDP test suite
+│   ├── main.js                 # Electron main process, loopback proxy, IPC handlers, auto-updaters
+│   ├── preload.js              # Allowlisted contextBridge IPC channel and event gates
+│   ├── lib/                    # ytm.js, saavn.js, precache.js, downloader.js, importer.js, auth-sync.js, store.js
+│   └── renderer/               # App shell (CSP), styles, AutoMix, Cosmic Engine, Live DJ Studio 8D
+└── test/                       # Unit suites (test-*.mjs), live smoke test (smoke.mjs), E2E suite (e2e-live.mjs)
 ```
 
----
+## Documentation and references
 
-## Security Model
-
-- **Context Isolation & Sandbox** — `contextIsolation: true` and `nodeIntegration: false` in the renderer; all capabilities are gated through `preload.js` with IPC channel allowlisting.
-- **Strict Content Security Policy** — `script-src 'self'` with no external script or style evaluation allowed.
-- **Remote Content Escaping** — Every remote string (metadata, titles, artist names, suggestions, lyrics) is HTML-escaped before DOM insertion.
-- **Navigation & Popup Hardening** — `setWindowOpenHandler` denies all popups; `will-navigate` blocks navigation away from internal `file://` URLs.
-- **Input & Parameter Validation** — Track IDs are validated against strict 11-character YouTube video ID regex before invoking `yt-dlp`; processes are spawned using argument arrays without shell expansion.
-- **Cross-Platform Path Resolution** — Dynamically locates binaries (`yt-dlp`, `ffmpeg`) across packaged paths, dev paths, and Unix system paths (`/usr/bin/`).
-- **DPAPI Certificate Protection** — Code-signing PFX passwords on Windows are stored DPAPI-encrypted in `%LOCALAPPDATA%`, keeping secrets out of the repository.
-- **Zero Windows Defender Alerts** — Hardened process execution and signed Windows binaries conform to strict security standards.
-
----
+| Document | Contents |
+| --- | --- |
+| [SECURITY.md](SECURITY.md) | Code-signing certificates, `SHA256SUMS.txt` verification, Electron CSP/IPC boundaries, and vulnerability reporting |
+| [REFERENCES.md](REFERENCES.md) | Complete catalog of npm/Flutter dependencies, upstream APIs, RFC standards, and DSP algorithms |
+| [CHANGELOG.md](CHANGELOG.md) | Release history from `v1.1.8` through `v1.3.3` |
+| [CONTRIBUTING.md](CONTRIBUTING.md) | Setup steps, test commands, and dot-delimited release naming conventions |
+| [mobile/README.md](mobile/README.md) | Flutter Android architecture, notification visualizers, load control, and APK builds |
+| [android/README.md](android/README.md) | Legacy Kotlin/Compose Android reference (`v1.1.8`) |
+| [sql/supabase-schema.sql](sql/supabase-schema.sql) | Supabase `public.user_libraries` schema and Row Level Security policies |
+| [LICENSE](LICENSE) | MIT License |
 
 ## License
 
-MIT (see [package.json](package.json)).
+Released under the [MIT License](LICENSE). See [package.json](package.json) for package metadata.

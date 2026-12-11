@@ -1,0 +1,29 @@
+name: Feature request
+description: Propose an improvement for My Music Desktop or Mobile
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: dropdown
+    id: scope
+    attributes:
+      label: Target platform
+      options:
+        - Both Desktop and Android
+        - Desktop (Windows and Linux)
+        - Mobile (Android)
+    validations:
+      required: true
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem or use case
+      description: Describe what workflow is missing or feels slow today.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed behavior
+      description: Describe how you expect the feature or setting to behave.
+    validations:
+      required: true

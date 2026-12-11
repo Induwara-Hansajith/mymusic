@@ -7,6 +7,24 @@
   "main": "src/main.js",
   "author": "Induwara Hansajith <induwarahansajith10@gmail.com>",
   "license": "MIT",
+  "homepage": "https://github.com/Induwara-Hansajith/mymusic#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Induwara-Hansajith/mymusic.git"
+  },
+  "bugs": {
+    "url": "https://github.com/Induwara-Hansajith/mymusic/issues"
+  },
+  "keywords": [
+    "music-player",
+    "electron",
+    "flutter",
+    "youtube-music",
+    "synced-lyrics",
+    "equalizer",
+    "automix",
+    "spatial-audio"
+  ],
   "scripts": {
     "start": "electron .",
     "check": "node -c src/main.js src/preload.js src/lib/store.js src/lib/auth-sync.js src/lib/ytm.js src/lib/saavn.js src/lib/precache.js src/lib/downloader.js src/lib/importer.js src/renderer/app.js src/renderer/cosmic-engine.js src/renderer/sonara-engine.js src/renderer/automix-engine.js src/renderer/live-dj-studio.js",
