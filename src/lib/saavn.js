@@ -128,47 +128,96 @@ function unescapeHtml(s) {
 
 function cleanQuery(s) {
   return unescapeHtml(s)
-    .replace(/\([^)]*\)|\[[^\]]*\]/g, '')
-    .replace(/\b(?:feat\.|ft\.|official).*/gi, '')
+    .replace(/\([^)]*\)|\[[^\]]*\]/g, ' ')
+    .replace(/\b(?:feat\.?|ft\.?|official(?:\s+(?:audio|video|music\s+video|lyric(?:s)?\s+video|visualizer))?)\b.*/gi, '')
+    .replace(/\s+/g, ' ')
     .trim();
 }
 
-function tokens(s) {
+const ARTIST_STOP_WORDS = new Set([
+  'the', 'and', 'for', 'with', 'from', 'feat', 'ft', 'you', 'are', 'was',
+  'various', 'artists', 'artist', 'official', 'music', 'topic', 'vevo'
+]);
+
+function tokens(s, stripStopWords = false) {
   return new Set(
     unescapeHtml(s)
       .toLowerCase()
       .replace(/[^a-z0-9\s]/g, ' ')
       .split(/\s+/)
-      .filter(w => w.length >= 2)
+      .filter(w => w.length >= 2 && (!stripStopWords || !ARTIST_STOP_WORDS.has(w)))
   );
 }
 
-const UNWANTED_MOD_RE = /\b(?:nightcore|slowed|reverb|sped up|instrumental|karaoke|8d audio|8d|lofi flip|cover)\b/i;
+const UNWANTED_MOD_RE = /\b(?:nightcore|slowed|reverb|sped\s*up|instrumental|karaoke|bgm|ringtone|8d\s*audio|8d|lofi|lo-fi|unplugged|reprise|emulation|lullaby|originally\s+performed|originally\s+perfomed|guide\s*melody|off\s*vocal|8[-\s]?bit|16[-\s]?bit|piano|violin|flute|saxophone|cello|music\s*box|orchestra|orchestral|techno|hypertechno|hardtekk|mashup|tribute|parody|cover)\b/i;
+const UNWANTED_VERSION_RE = /\b(?:piano|violin|guitar|acoustic|instrumental|karaoke|lullaby|melody|8-?bit|16-?bit|emulation|lofi|lo-fi|techno|orchestral|tribute|cover|club|trap|remix|slowed|reverb)\s+version\b/i;
+const UNWANTED_ARTIST_RE = /\b(?:karaoke|instrumental|8-?bit|arcade\s+player|piano\s+guys|atlantic\s+(?:notes|lights)|key\s+by\s+key|capybara\s+piano|lullaby|zzang|lofi|nightcore|tribute)\b/i;
 
-function isAccurateMatch(item, targetTitle, targetArtist) {
+function isAccurateMatch(item, targetTitle, targetArtist, opts = {}) {
+  const expectedDurationSec = typeof opts === 'number'
+    ? opts
+    : Number((opts && opts.expectedDurationSec) || 0);
+  const more = (item && item.more_info) || {};
   const candTitle = unescapeHtml(item && item.title);
-  if (!UNWANTED_MOD_RE.test(targetTitle || '') && UNWANTED_MOD_RE.test(candTitle)) {
+  const candAlbum = unescapeHtml(more.album || '');
+
+  const wantNormTitle = String(targetTitle || '');
+  if (!UNWANTED_MOD_RE.test(wantNormTitle) && (UNWANTED_MOD_RE.test(candTitle) || UNWANTED_VERSION_RE.test(candTitle))) {
     return false;
   }
+  if (!UNWANTED_MOD_RE.test(wantNormTitle) && /\b(?:instrumental|karaoke|bgm|ringtone|emulation|8-?bit|16-?bit|tribute|cover)\b/i.test(candAlbum)) {
+    return false;
+  }
+
   const wantTitle = tokens(cleanQuery(targetTitle));
   const gotTitle = tokens(cleanQuery(candTitle));
   if (!wantTitle.size || !gotTitle.size) return false;
   let overlap = 0;
   for (const w of wantTitle) if (gotTitle.has(w)) overlap++;
   if (overlap === 0) return false;
-  if (wantTitle.size >= 2 && overlap < Math.ceil(wantTitle.size * 0.5)) return false;
+  const minOverlap = wantTitle.size <= 2
+    ? wantTitle.size
+    : Math.max(2, Math.ceil(wantTitle.size * 0.75));
+  if (overlap < minOverlap) return false;
 
-  if (targetArtist) {
-    const more = (item && item.more_info) || {};
-    const pa = ((more.artistMap && more.artistMap.primary_artists) || []).map(a => a && a.name).filter(Boolean).join(' ');
-    const candArtists = tokens(`${pa} ${more.music || ''} ${item.subtitle || ''}`);
-    const wantArtists = tokens(cleanQuery(targetArtist));
-    if (wantArtists.size && candArtists.size) {
+  // Guard against unrelated short or long title collisions like "Shape" vs "Shape of My Heart"
+  if (gotTitle.size > wantTitle.size + 3) return false;
+
+  // Verify performing primary artists/singers (NEVER songwriter credits in more.music!)
+  const paList = ((more.artistMap && more.artistMap.primary_artists) || [])
+    .map(a => a && a.name)
+    .filter(Boolean);
+  const singerList = ((more.artistMap && more.artistMap.singers) || [])
+    .map(a => a && a.name)
+    .filter(Boolean);
+  const rawPerformers = paList.length
+    ? paList.join(' ')
+    : (singerList.length ? singerList.join(' ') : String(item.subtitle || '').split(/\s+-\s+/)[0]);
+
+  if (!UNWANTED_ARTIST_RE.test(targetArtist || '') && UNWANTED_ARTIST_RE.test(rawPerformers)) {
+    return false;
+  }
+
+  const cleanTargetArtist = String(targetArtist || '').trim();
+  if (cleanTargetArtist && !/^unknown(?:\s+artist)?$/i.test(cleanTargetArtist)) {
+    const candArtists = tokens(cleanQuery(rawPerformers), true);
+    const wantArtists = tokens(cleanQuery(cleanTargetArtist), true);
+    if (wantArtists.size) {
+      if (!candArtists.size) return false;
       let aMatch = false;
       for (const a of wantArtists) if (candArtists.has(a)) { aMatch = true; break; }
       if (!aMatch) return false;
     }
   }
+
+  if (expectedDurationSec > 20) {
+    const candDur = Number(more.duration || (item && item.duration) || 0);
+    if (candDur > 20) {
+      const tolerance = Math.max(22, expectedDurationSec * 0.25);
+      if (Math.abs(candDur - expectedDurationSec) > tolerance) return false;
+    }
+  }
+
   return true;
 }
 
@@ -184,21 +233,21 @@ function candidateUrls(encUrl, supports320) {
   return out;
 }
 
-async function resolveStream(title, artist) {
+async function resolveStream(title, artist, opts = {}) {
   const ct = cleanQuery(title);
   const ca = cleanQuery(artist);
   if (!ct) return [];
-  const q = ca ? `${ct} ${ca}` : ct;
+  const q = ca && !/^unknown(?:\s+artist)?$/i.test(ca) ? `${ct} ${ca}` : ct;
   const ctrl = new AbortController();
   const to = setTimeout(() => ctrl.abort(), 3500);
   try {
-    const uri = `${SAAVN_BASE}?__call=search.getResults&_format=json&_marker=0&api_version=4&ctx=android&q=${encodeURIComponent(q)}&p=1&n=6`;
+    const uri = `${SAAVN_BASE}?__call=search.getResults&_format=json&_marker=0&api_version=4&ctx=web6dot0&q=${encodeURIComponent(q)}&p=1&n=8`;
     const res = await fetch(uri, { headers: HEADERS, signal: ctrl.signal });
     if (!res.ok) return [];
     const data = await res.json();
     const results = (data && Array.isArray(data.results)) ? data.results : [];
     for (const item of results) {
-      if (!isAccurateMatch(item, title, artist)) continue;
+      if (!isAccurateMatch(item, title, artist, opts)) continue;
       const more = item.more_info || {};
       const urls = candidateUrls(more.encrypted_media_url, more['320kbps'] === 'true' || more['320kbps'] === true);
       if (urls.length) return urls;
@@ -209,4 +258,4 @@ async function resolveStream(title, artist) {
   return [];
 }
 
-module.exports = { decryptDesEcb, resolveStream, isAccurateMatch };
+module.exports = { decryptDesEcb, resolveStream, isAccurateMatch, cleanQuery };

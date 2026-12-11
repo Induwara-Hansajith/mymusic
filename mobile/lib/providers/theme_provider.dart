@@ -4,6 +4,7 @@ import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 import '../services/storage_service.dart';
+import '../services/audio_player_service.dart';
 import '../ui/theme.dart';
 
 class ThemeProvider extends ChangeNotifier {
@@ -19,6 +20,8 @@ class ThemeProvider extends ChangeNotifier {
   String _lyricsStyle = 'random';
   String _viz = 'liquid';
   String _fsViz = 'stardust';
+  bool _notifLyrics = true;
+  String _notifViz = 'random';
 
   ThemeProvider() {
     load();
@@ -33,6 +36,8 @@ class ThemeProvider extends ChangeNotifier {
   String get lyricsStyle => _lyricsStyle;
   String get viz => _viz;
   String get fsViz => _fsViz;
+  bool get notifLyrics => _notifLyrics;
+  String get notifViz => _notifViz;
 
   Color get accent => AppTheme.accentFromHue(_hue);
   Color get accentLight => AppTheme.accentLightFromHue(_hue);
@@ -48,6 +53,8 @@ class ThemeProvider extends ChangeNotifier {
     _lyricsStyle = s['lyricsStyle'] as String? ?? 'random';
     _viz = s['viz'] as String? ?? 'liquid';
     _fsViz = s['fsViz'] as String? ?? 'stardust';
+    _notifLyrics = s['notifLyrics'] != false;
+    _notifViz = s['notifViz'] as String? ?? 'random';
 
     if (_accentHueSetting != 'auto' && _accentHueSetting is num) {
       _hue = (_accentHueSetting as num).toDouble().clamp(0, 360);
@@ -122,6 +129,20 @@ class ThemeProvider extends ChangeNotifier {
   Future<void> setFsViz(String v) async {
     _fsViz = v;
     await _storage.patchSettings({'fsViz': v});
+    notifyListeners();
+  }
+
+  Future<void> setNotifLyrics(bool on) async {
+    _notifLyrics = on;
+    await _storage.patchSettings({'notifLyrics': on});
+    AudioPlayerService().reloadFromSyncedSettings();
+    notifyListeners();
+  }
+
+  Future<void> setNotifViz(String mode) async {
+    _notifViz = mode;
+    await _storage.patchSettings({'notifViz': mode});
+    AudioPlayerService().reloadFromSyncedSettings();
     notifyListeners();
   }
 

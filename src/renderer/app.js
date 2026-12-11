@@ -275,9 +275,13 @@ function renderDeviceModal() {
 }
 
 const automixS = {
+  starting: false,
   mixing: false,
+  token: 0,
+  targetPos: -1,
   preloadedPos: -1,
   preloadedId: null,
+  preloadedUrls: null,
   preloading: false,
   raf: 0,
   startTime: 0,
@@ -305,8 +309,8 @@ function initAutoMixEngine() {
       preferWebAudio: true
     });
     const analyserNode = autoMixEngine.getAnalyser();
-    if (analyserNode && typeof SonaraEngine !== 'undefined') {
-      SonaraEngine.setAudioSource(analyserNode);
+    if (analyserNode && typeof CosmicEngine !== 'undefined') {
+      CosmicEngine.setAudioSource(analyserNode);
     }
     const savedDevId = settings().outputDeviceId || 'default';
     if (savedDevId && typeof autoMixEngine.setSinkId === 'function') {
@@ -481,7 +485,7 @@ async function boot() {
             if (t.localPath) {
               curAudio.src = 'file:///' + t.localPath.replace(/\\/g, '/');
             } else {
-              const r = await call('ytm:stream', { id: t.id, title: t.title, artist: t.artist });
+              const r = await call('ytm:stream', { id: t.id, title: t.title, artist: t.artist, duration: t.duration || 0 });
               if (!r || !r.urls || !r.urls.length) return;
               curAudio.src = r.urls[0];
             }
@@ -688,7 +692,7 @@ function buildShell() {
                     <span class="fs-lyrics-style-label">${icon('lyrics')}</span>
                     <select id="fs-lyrics-style-select" class="fs-select" title="Lyrics Style">
                       <option value="random">🔀 Auto-Randomize per Song</option>
-                      <option value="cinematic">✨ Cinematic Story (SONARA)</option>
+                      <option value="cinematic">✨ Cinematic Story (My Music Cosmic Engine)</option>
                       <option value="apple-music">🎵 Apple Music Kinetic</option>
                       <option value="verci-visual">✨ Verci Visual (with Emojis)</option>
                       <option value="verci-chat">💬 Verci iMessage Chat</option>
@@ -724,7 +728,7 @@ function buildShell() {
                 </div>
               </div>
 
-              <!-- SONARA Cinematic Lyric Animation Canvas Stage -->
+              <!-- My Music Cosmic Engine Cinematic Lyric Animation Canvas Stage -->
               <div id="fs-cinematic-stage" class="fs-cinematic-stage">
                 <canvas id="fs-cinematic-canvas"></canvas>
                 <div id="fs-cinematic-subtitles" class="fs-cinematic-subtitles">
@@ -1652,9 +1656,13 @@ function getAutomixDuration(trackDuration) {
 }
 
 function cancelAutoMix() {
-  if (!automixS.mixing) return;
+  automixS.token++;
+  if (!automixS.mixing && !automixS.starting) return;
   if (automixS.raf) cancelAnimationFrame(automixS.raf);
+  automixS.raf = 0;
+  automixS.starting = false;
   automixS.mixing = false;
+  automixS.targetPos = -1;
   try {
     standbyAudio.pause();
     standbyAudio.src = '';
@@ -1663,6 +1671,7 @@ function cancelAutoMix() {
   if (autoMixEngine) autoMixEngine.resetDeckDsp();
   automixS.preloadedMeta = null;
   automixS.preloadedLyrics = null;
+  automixS.preloadedUrls = null;
 
   const mVol = Math.min(1, Math.max(0, settings().volume ?? 0.8));
   curAudio.volume = mVol;
@@ -1677,28 +1686,29 @@ function cancelAutoMix() {
 }
 
 async function preloadNextTrack(nextPos) {
-  if (automixS.preloading || automixS.mixing) return;
+  if (automixS.preloading || automixS.mixing || automixS.starting) return;
   const nextIdx = S.order[nextPos];
   if (nextIdx == null || !S.queue[nextIdx]) return;
   const t = S.queue[nextIdx];
-  if (automixS.preloadedPos === nextPos && automixS.preloadedId === t.id && standbyAudio.src) return;
+  if (automixS.preloadedPos === nextPos && automixS.preloadedId === t.id && standbyAudio.src && !standbyAudio.error) return;
 
   automixS.preloading = true;
   try {
-    let url = null;
+    let urls = [];
     if (t.localPath) {
-      url = 'file:///' + t.localPath.replace(/\\/g, '/');
+      urls = ['file:///' + t.localPath.replace(/\\/g, '/')];
     } else {
-      const r = await call('ytm:stream', { id: t.id, title: t.title, artist: t.artist });
-      if (r && r.urls && r.urls.length) url = r.urls[0];
+      const r = await call('ytm:stream', { id: t.id, title: t.title, artist: t.artist, duration: t.duration || 0 });
+      if (r && r.urls && r.urls.length) urls = r.urls;
     }
-    if (url) {
-      standbyAudio.src = url;
+    if (urls.length && !automixS.mixing && !automixS.starting) {
+      standbyAudio.src = urls[0];
       standbyAudio.preload = 'auto';
       standbyAudio.volume = 0;
       standbyAudio.load();
       automixS.preloadedPos = nextPos;
       automixS.preloadedId = t.id;
+      automixS.preloadedUrls = urls;
       console.log('[automix] pre-buffered next track on standby deck:', t.title);
 
       // Pre-analyze DSP & pre-fetch lyrics in memory
@@ -1724,36 +1734,53 @@ async function preloadNextTrack(nextPos) {
 }
 
 async function startAutoMix(nextPos, isQuick = false) {
-  if (automixS.mixing) return;
+  if (automixS.mixing || automixS.starting) return;
   const nextIdx = S.order[nextPos];
   if (nextIdx == null || !S.queue[nextIdx]) return;
   const nextTrack = S.queue[nextIdx];
   const curT = curTrack();
 
+  const mixToken = ++automixS.token;
+  automixS.starting = true;
+  automixS.targetPos = nextPos;
+
   initAutoMixEngine();
 
   // If standbyAudio doesn't have the next track preloaded, load it now
-  if (automixS.preloadedPos !== nextPos || !standbyAudio.src) {
+  let candidateUrls = (automixS.preloadedPos === nextPos && automixS.preloadedId === nextTrack.id && Array.isArray(automixS.preloadedUrls))
+    ? [...automixS.preloadedUrls]
+    : [];
+  if (automixS.preloadedPos !== nextPos || automixS.preloadedId !== nextTrack.id || !standbyAudio.src || standbyAudio.error) {
     try {
-      let url = null;
       if (nextTrack.localPath) {
-        url = 'file:///' + nextTrack.localPath.replace(/\\/g, '/');
+        candidateUrls = ['file:///' + nextTrack.localPath.replace(/\\/g, '/')];
       } else {
-        const r = await call('ytm:stream', { id: nextTrack.id, title: nextTrack.title, artist: nextTrack.artist });
-        if (r && r.urls && r.urls.length) url = r.urls[0];
+        const r = await call('ytm:stream', { id: nextTrack.id, title: nextTrack.title, artist: nextTrack.artist, duration: nextTrack.duration || 0 });
+        if (automixS.token !== mixToken) return;
+        if (r && r.urls && r.urls.length) candidateUrls = r.urls;
       }
-      if (!url) {
-        playIndex(nextPos);
+      if (!candidateUrls.length) {
+        automixS.starting = false;
+        automixS.targetPos = -1;
+        if (S.curTrack && curT && S.curTrack.id === curT.id) playIndex(nextPos);
         return;
       }
-      standbyAudio.src = url;
+      standbyAudio.src = candidateUrls[0];
+      standbyAudio.preload = 'auto';
+      standbyAudio.load();
       automixS.preloadedPos = nextPos;
       automixS.preloadedId = nextTrack.id;
+      automixS.preloadedUrls = candidateUrls;
     } catch {
+      if (automixS.token !== mixToken) return;
+      automixS.starting = false;
+      automixS.targetPos = -1;
       playIndex(nextPos);
       return;
     }
   }
+
+  if (automixS.token !== mixToken) return;
 
   // Determine mix decision: sequential album vs beat-match vs equal-power crossfade
   const isSequential = !!(curT && nextTrack && curT.album && nextTrack.album &&
@@ -1780,28 +1807,57 @@ async function startAutoMix(nextPos, isQuick = false) {
 
   const duration = isQuick ? 1.5 : (decision ? decision.durationSec : getAutomixDuration(curAudio.duration));
 
+  // Apply speed, pitch lock and cue in (only seek cueIn once metadata is ready so streams start immediately)
+  const targetRate = (decision && decision.tempoRatio) ? decision.tempoRatio : (curAudio.playbackRate || 1.0);
+  standbyAudio.playbackRate = targetRate;
+  standbyAudio.preservesPitch = true;
+  standbyAudio.volume = 0;
+  const desiredCueIn = (decision && decision.cueInSec) ? Math.min(2.4, decision.cueInSec) : 0;
+  if (desiredCueIn > 0 && standbyAudio.readyState >= 1) {
+    try { standbyAudio.currentTime = desiredCueIn; } catch {}
+  }
+
+  let playedOk = false;
+  for (let uIdx = 0; uIdx < Math.max(1, candidateUrls.length); uIdx++) {
+    if (uIdx > 0) {
+      standbyAudio.src = candidateUrls[uIdx];
+      standbyAudio.load();
+    }
+    try {
+      await standbyAudio.play();
+      playedOk = true;
+      break;
+    } catch (err) {
+      console.log(`[automix] standby play attempt ${uIdx + 1} failed:`, (err && err.message) || err);
+      if (automixS.token !== mixToken) return;
+    }
+  }
+
+  if (automixS.token !== mixToken) {
+    try { standbyAudio.pause(); standbyAudio.src = ''; } catch {}
+    return;
+  }
+
+  const mVol = Math.min(1, Math.max(0, settings().volume ?? 0.8));
+
+  if (!playedOk) {
+    automixS.starting = false;
+    automixS.mixing = false;
+    automixS.targetPos = -1;
+    curAudio.volume = mVol;
+    if (curAudio.ended || (curAudio.duration && curAudio.duration - curAudio.currentTime <= 0.8)) {
+      playIndex(nextPos);
+    }
+    return;
+  }
+
+  automixS.starting = false;
   automixS.mixing = true;
   automixS.startTime = performance.now();
   automixS.duration = duration;
   automixS.progress = 0;
   automixS.swappedMeta = false;
   automixS.quick = isQuick;
-
-  // Apply speed, pitch lock and cue in
-  const targetRate = (decision && decision.tempoRatio) ? decision.tempoRatio : (curAudio.playbackRate || 1.0);
-  standbyAudio.playbackRate = targetRate;
-  standbyAudio.preservesPitch = true;
-  standbyAudio.currentTime = (decision && decision.cueInSec) ? decision.cueInSec : 0;
-  standbyAudio.volume = 0;
-
-  try {
-    await standbyAudio.play();
-  } catch (err) {
-    console.log('[automix] standby play failed, falling back:', err);
-    automixS.mixing = false;
-    curAudio.volume = mVol;
-    return;
-  }
 
   // Visual cues: "MIXING" badge on playerbar thumbnail + pulsing glow on automix button
   const badge = $('#np-mixing-badge');
@@ -1815,10 +1871,8 @@ async function startAutoMix(nextPos, isQuick = false) {
 
   if (automixS.raf) cancelAnimationFrame(automixS.raf);
 
-  const mVol = Math.min(1, Math.max(0, settings().volume ?? 0.8));
-
   function mixStep(now) {
-    if (!automixS.mixing) return;
+    if (!automixS.mixing || automixS.token !== mixToken) return;
     const elapsed = (now - automixS.startTime) / 1000;
     const p = Math.min(1, Math.max(0, elapsed / automixS.duration));
     automixS.progress = p;
@@ -1830,10 +1884,10 @@ async function startAutoMix(nextPos, isQuick = false) {
     if (autoMixEngine && decision) {
       autoMixEngine.applyTransitionStep(curDeckId, standbyDeckId, p, decision, mVol);
     } else {
-      const outCurve = Math.pow(Math.cos(p * (Math.PI * 0.5)), 0.78);
-      const inCurve = Math.pow(Math.sin(p * (Math.PI * 0.5)), 1.22);
-      const energyBoost = 1.0 + 0.06 * Math.sin(p * Math.PI);
-      curAudio.volume = Math.max(0, Math.min(1, mVol * outCurve * energyBoost));
+      const outCurve = Math.pow(Math.cos(p * (Math.PI * 0.5)), 0.95);
+      const inCurve = Math.pow(Math.sin(p * (Math.PI * 0.5)), 0.85);
+      const energyBoost = 1.0 + 0.08 * Math.sin(p * Math.PI);
+      curAudio.volume = curAudio.ended ? 0 : Math.max(0, Math.min(1, mVol * outCurve * energyBoost));
       standbyAudio.volume = Math.max(0, Math.min(1, mVol * inCurve * energyBoost));
     }
 
@@ -1864,11 +1918,11 @@ async function startAutoMix(nextPos, isQuick = false) {
       }
     }
 
-    if (p < 1 && S.playing && !curAudio.paused) {
+    if (p < 1 && S.playing && (!curAudio.paused || !standbyAudio.paused)) {
       automixS.raf = requestAnimationFrame(mixStep);
-    } else if (p >= 1) {
+    } else if (p >= 1 || (S.playing && !standbyAudio.paused)) {
       finishAutoMix(nextPos, nextTrack);
-    } else if (!S.playing) {
+    } else {
       cancelAutoMix();
     }
   }
@@ -1878,7 +1932,10 @@ async function startAutoMix(nextPos, isQuick = false) {
 
 function finishAutoMix(nextPos, nextTrack) {
   if (automixS.raf) cancelAnimationFrame(automixS.raf);
+  automixS.raf = 0;
+  automixS.starting = false;
   automixS.mixing = false;
+  automixS.targetPos = -1;
 
   const mVol = Math.min(1, Math.max(0, settings().volume ?? 0.8));
 
@@ -1905,18 +1962,21 @@ function finishAutoMix(nextPos, nextTrack) {
     curAudio.play().catch(() => {});
   }
 
-  // Update playback state
-  S.oi = nextPos;
+  // Update playback state cleanly (exact position for nextTrack without double-skipping)
+  let resolvedPos = nextPos;
+  if (S.order[resolvedPos] == null || S.queue[S.order[resolvedPos]]?.id !== nextTrack.id) {
+    const foundPos = S.order.findIndex(idx => S.queue[idx]?.id === nextTrack.id);
+    if (foundPos >= 0) resolvedPos = foundPos;
+  }
+  S.oi = resolvedPos;
   S.curTrack = nextTrack;
   S.playToken++;
   saveLastQueue();
   recordListening(nextTrack, curAudio.duration || 0);
 
-  // If metadata wasn't swapped yet, swap now
-  if (!automixS.swappedMeta) {
-    setNowPlaying(nextTrack);
-    renderQueuePanel();
-  }
+  // Always refresh now playing/queue on completion so UI index matches S.oi
+  setNowPlaying(nextTrack);
+  renderQueuePanel();
 
   // Hide mixing UI indicators
   const badge = $('#np-mixing-badge');
@@ -1935,6 +1995,7 @@ function finishAutoMix(nextPos, nextTrack) {
   automixS.curMeta = automixS.preloadedMeta;
   automixS.preloadedPos = -1;
   automixS.preloadedId = null;
+  automixS.preloadedUrls = null;
   automixS.preloadedMeta = null;
   automixS.preloadedLyrics = null;
 
@@ -1945,16 +2006,16 @@ function finishAutoMix(nextPos, nextTrack) {
 }
 
 function handleAutomixTimeupdate(ct, d) {
-  if (!settings().automix || S.seeking) return;
+  if (!settings().automix || S.seeking || automixS.mixing || automixS.starting) return;
 
   const t = curTrack();
-  const expectedDuration = (t && t.duration && t.duration > 10) ? t.duration : d;
-  const effectiveDuration = Math.max(d || 0, expectedDuration || 0);
+  const metaDur = (t && t.duration && t.duration > 10) ? t.duration : 0;
+  // Prefer actual HTMLAudioElement stream duration so metadata overestimates never make AutoMix miss EOF
+  const effectiveDuration = (Number.isFinite(d) && d > 15) ? d : metaDur;
   if (!Number.isFinite(effectiveDuration) || effectiveDuration <= 15) return;
 
-  // Crucial guard: Never trigger AutoMix in the first 75% of a track!
-  // Prevents premature transitions if streaming audio duration fluctuates or is incomplete
-  if (ct < effectiveDuration * 0.75) return;
+  // Crucial guard: Never trigger AutoMix in the first 72% of a track
+  if (ct < effectiveDuration * 0.72) return;
 
   const remain = effectiveDuration - ct;
   if (remain <= 0) return;
@@ -1973,16 +2034,16 @@ function handleAutomixTimeupdate(ct, d) {
     }
   }
 
-  // 1. Lookahead pre-buffering (20s before track end for zero latency)
-  if (remain <= 20 && !automixS.mixing && !automixS.preloading && automixS.preloadedPos !== nextPos) {
+  // 1. Lookahead pre-buffering (26s before track end so stream is ready on slow networks)
+  if (remain <= 26 && !automixS.preloading && (automixS.preloadedPos !== nextPos || standbyAudio.error)) {
     preloadNextTrack(nextPos);
   }
 
   // 2. Trigger AutoMix transition (duration + early quiet-outro energy sensing)
-  if (!automixS.mixing && remain > 0.4) {
+  if (remain > 0.35) {
     const targetPos = settings().repeat === 'one' ? S.oi : nextPos;
     const mixDur = getAutomixDuration(effectiveDuration);
-    const triggerLead = (effectiveDuration > 120) ? 1.4 : 0.8;
+    const triggerLead = (effectiveDuration > 120) ? 1.5 : 0.9;
     let quietOutroTrigger = false;
     if (remain <= Math.min(18, mixDur + 6.5) && remain > mixDur + triggerLead && autoMixEngine && autoMixEngine.analyser) {
       try {
@@ -2051,7 +2112,7 @@ async function playIndex(pos) {
   }
 
   try {
-    const r = await call('ytm:stream', { id: t.id, title: t.title, artist: t.artist });
+    const r = await call('ytm:stream', { id: t.id, title: t.title, artist: t.artist, duration: t.duration || 0 });
     if (token !== S.playToken) return;
     S.curUrls = r.urls;
     startUrl(0);
@@ -2106,6 +2167,16 @@ function togglePlay() {
 
 async function next(auto = false) {
   if (!S.order.length) return;
+  if (!auto && (automixS.mixing || automixS.starting) && automixS.targetPos >= 0) {
+    const tPos = automixS.targetPos;
+    const swapped = automixS.swappedMeta;
+    cancelAutoMix();
+    if (!swapped) {
+      playIndex(tPos);
+      return;
+    }
+    S.oi = tPos;
+  }
   if (auto && settings().repeat === 'one') {
     if (settings().automix) {
       startAutoMix(S.oi, false);
@@ -2357,9 +2428,9 @@ function setNowPlaying(t, restoreOnly = false) {
     S._lastLy = -1;
     S._lastFsLy = -1;
 
-    if (typeof SonaraEngine !== 'undefined') {
-      SonaraEngine.clear();
-      SonaraEngine.statusText = 'Loading lyrics…';
+    if (typeof CosmicEngine !== 'undefined') {
+      CosmicEngine.clear();
+      CosmicEngine.statusText = 'Loading lyrics…';
     }
 
     const cineCur = $('#fs-cine-cur');
@@ -2505,8 +2576,8 @@ function applyLowResourceMode(enable) {
   if (enable) {
     vizStop();
     if (typeof fsVizStop === 'function') fsVizStop();
-    if (typeof SonaraEngine !== 'undefined' && SonaraEngine.running) {
-      SonaraEngine.stop();
+    if (typeof CosmicEngine !== 'undefined' && CosmicEngine.running) {
+      CosmicEngine.stop();
     }
   } else {
     if (S.playing && vizS.mode !== 'off') vizStart();
@@ -3522,7 +3593,7 @@ const LYRIC_STYLE_POOL = [
 
 const LYRIC_STYLE_LABELS = {
   'random': 'Auto-Randomize per Song',
-  'cinematic': 'Cinematic Story (SONARA)',
+  'cinematic': 'Cinematic Story (My Music Cosmic Engine)',
   'apple-music': 'Apple Music Kinetic Blur',
   'neon-pulse': 'Neon Synthwave Pulse',
   'vinyl-sleeve': 'Editorial Vinyl Liner',
@@ -3601,15 +3672,15 @@ function renderFsLyrics(t) {
 
   const hasLyrics = !!(r && ((r.synced && r.synced.length) || (r.plain && typeof r.plain === 'string' && r.plain.trim().length > 0)));
 
-  // Feed SONARA Engine
-  if (typeof SonaraEngine !== 'undefined') {
+  // Feed My Music Cosmic Engine
+  if (typeof CosmicEngine !== 'undefined') {
     if (hasLyrics) {
-      SonaraEngine.setLyrics(r, t ? t.id : '');
+      CosmicEngine.setLyrics(r, t ? t.id : '');
     } else {
-      SonaraEngine.clear();
-      SonaraEngine.statusText = r === null ? 'Loading lyrics…' : 'No lyrics found for this track';
+      CosmicEngine.clear();
+      CosmicEngine.statusText = r === null ? 'Loading lyrics…' : 'No lyrics found for this track';
     }
-    const mood = SonaraEngine.getMood();
+    const mood = CosmicEngine.getMood();
     const moodBadge = $('#fs-cinematic-mood-badge');
     if (moodBadge) {
       moodBadge.classList.toggle('hidden', !hasLyrics);
@@ -3638,7 +3709,7 @@ function renderFsLyrics(t) {
       lastLit: -1
     }));
   } else if (hasLyrics && r.plain) {
-    body.innerHTML = `<div class="fs-lyrics-plain" style="font-size:22px;line-height:1.8;white-space:pre-wrap;color:rgba(255,255,255,0.85);">${esc(r.plain)}</div>`;
+    body.innerHTML = `<div class="fs-lyrics-plain" style="font-size:25px;line-height:1.85;white-space:pre-wrap;color:rgba(255,255,255,0.88);">${esc(r.plain)}</div>`;
     S._fsLines = [];
   } else {
     body.innerHTML = '<div class="fs-lyrics-empty">No lyrics found for this track</div>';
@@ -3661,20 +3732,20 @@ function renderFsLyrics(t) {
     cineStage?.classList.remove('hidden');
     body.classList.add('hidden');
     fsVizStop();
-    if (typeof SonaraEngine !== 'undefined') {
+    if (typeof CosmicEngine !== 'undefined') {
       const c = $('#fs-cinematic-canvas');
-      if (c && (!SonaraEngine.canvas || SonaraEngine.canvas !== c)) {
-        SonaraEngine.init(c);
+      if (c && (!CosmicEngine.canvas || CosmicEngine.canvas !== c)) {
+        CosmicEngine.init(c);
         ensureTap();
-        if (vizS.analyser) SonaraEngine.setAudioSource(vizS.analyser);
+        if (vizS.analyser) CosmicEngine.setAudioSource(vizS.analyser);
       }
-      SonaraEngine.resize();
-      SonaraEngine.start();
+      CosmicEngine.resize();
+      CosmicEngine.start();
     }
   } else {
     cineStage?.classList.add('hidden');
     body.classList.remove('hidden');
-    if (typeof SonaraEngine !== 'undefined') SonaraEngine.stop();
+    if (typeof CosmicEngine !== 'undefined') CosmicEngine.stop();
     body.className = `fs-lyrics-scroll-body lyrics-style-${curStyle}`;
     if (S.fsOpen && fsVizS.mode !== 'off') {
       fsVizStart();
@@ -3760,7 +3831,7 @@ function openNowPlayingOverlay() {
     if (S.lyricsId !== t.id) {
       S.lyrics = null;
       S.lyricsId = t.id;
-      if (typeof SonaraEngine !== 'undefined') SonaraEngine.clear();
+      if (typeof CosmicEngine !== 'undefined') CosmicEngine.clear();
     }
     updateFsNowPlaying(t);
     if (!S.lyrics || S.lyricsId !== t.id) {
@@ -3783,7 +3854,7 @@ function closeNowPlayingOverlay() {
     overlay.classList.remove('fs-leaving');
     overlay.classList.add('hidden');
     fsVizStop();
-    if (typeof SonaraEngine !== 'undefined') SonaraEngine.stop();
+    if (typeof CosmicEngine !== 'undefined') CosmicEngine.stop();
   }, 280);
 }
 
@@ -3795,7 +3866,7 @@ function switchFsTab(tabName) {
   if (tabName === 'lyrics') {
     renderFsLyrics(t);
   } else {
-    if (typeof SonaraEngine !== 'undefined') SonaraEngine.stop();
+    if (typeof CosmicEngine !== 'undefined') CosmicEngine.stop();
     if (fsVizS.mode !== 'off') {
       fsVizStart();
     }
@@ -4222,7 +4293,7 @@ function bindDeckEvents(deckEl) {
     if (t) recordListening(t, deckEl.duration || deckEl.currentTime);
     syncPresence();
     syncTaskbarTray();
-    if (automixS.mixing) return;
+    if (automixS.mixing || automixS.starting) return;
     next(true);
   });
 
@@ -4246,7 +4317,7 @@ function bindDeckEvents(deckEl) {
       deckEl._errRetry = (deckEl._errRetry || 0) + 1;
       const resumeSec = deckEl.currentTime;
       console.log(`[player] Stream dropped at ${resumeSec.toFixed(1)}s, refreshing stream URL for ${t.title}...`);
-      call('ytm:stream', { id: t.id, title: t.title, artist: t.artist }).then(r => {
+      call('ytm:stream', { id: t.id, title: t.title, artist: t.artist, duration: t.duration || 0 }).then(r => {
         if (token === S.playToken && r && r.urls && r.urls.length) {
           S.curUrls = r.urls;
           S.curUrlIdx = 0;
@@ -4344,9 +4415,9 @@ document.addEventListener('visibilitychange', () => {
   if (document.hidden) {
     if (vizS.raf) { cancelAnimationFrame(vizS.raf); vizS.raf = 0; vizS._wasRunning = true; }
     if (fsVizS.raf) { cancelAnimationFrame(fsVizS.raf); fsVizS.raf = 0; fsVizS._wasRunning = true; }
-    if (typeof SonaraEngine !== 'undefined' && SonaraEngine.running) {
-      SonaraEngine.stop();
-      SonaraEngine._wasRunning = true;
+    if (typeof CosmicEngine !== 'undefined' && CosmicEngine.running) {
+      CosmicEngine.stop();
+      CosmicEngine._wasRunning = true;
     }
   } else {
     if (vizS._wasRunning) { vizS._wasRunning = false; vizStart(); }
@@ -4357,11 +4428,12 @@ document.addEventListener('visibilitychange', () => {
         fsVizStart();
       }
     }
-    if (typeof SonaraEngine !== 'undefined' && SonaraEngine._wasRunning && S.fsOpen && S.fsTab === 'lyrics' && getEffectiveLyricsStyle(curTrack()) === 'cinematic') {
-      SonaraEngine._wasRunning = false;
-      SonaraEngine.start();
+    if (typeof CosmicEngine !== 'undefined' && CosmicEngine._wasRunning && S.fsOpen && S.fsTab === 'lyrics' && getEffectiveLyricsStyle(curTrack()) === 'cinematic') {
+      CosmicEngine._wasRunning = false;
+      CosmicEngine.start();
     }
   }
+  syncLyricsKeepAwake();
 });
 
 // ---------- queue panel ----------
@@ -4418,7 +4490,7 @@ function renderLyricsHeader(t) {
   const head = $('#lyricsPanel .panel-head');
   if (!head) return;
   const hasLyrics = S.lyrics && (S.lyrics.synced?.length || S.lyrics.plain);
-  const mood = (typeof SonaraEngine !== 'undefined') ? SonaraEngine.getMood() : null;
+  const mood = (typeof CosmicEngine !== 'undefined') ? CosmicEngine.getMood() : null;
   const moodHtml = (mood && hasLyrics) ? `<span class="ly-mood-badge" style="color:${mood.accent};border-color:${mood.accent};">${mood.icon} ${mood.name}</span>` : '';
   head.innerHTML = `
     <div style="display:flex;align-items:center;gap:8px;">
@@ -4445,8 +4517,8 @@ function renderLyricsContent(t) {
   const curStyle = getEffectiveLyricsStyle(t);
   el.className = 'panel-body lyrics-style-' + curStyle;
 
-  if (typeof SonaraEngine !== 'undefined' && r) {
-    SonaraEngine.setLyrics(r, t ? t.id : '');
+  if (typeof CosmicEngine !== 'undefined' && r) {
+    CosmicEngine.setLyrics(r, t ? t.id : '');
   }
 
   if (!r) {
@@ -4574,9 +4646,9 @@ async function loadLyrics(t) {
   } catch {
     if (S.lyricsId === t.id) {
       S.lyrics = { synced: null, plain: null };
-      if (typeof SonaraEngine !== 'undefined') {
-        SonaraEngine.clear();
-        SonaraEngine.statusText = 'Lyrics unavailable';
+      if (typeof CosmicEngine !== 'undefined') {
+        CosmicEngine.clear();
+        CosmicEngine.statusText = 'Lyrics unavailable';
       }
       renderLyricsHeader(t);
       if (el) el.innerHTML = '<div class="ly-load">Lyrics unavailable.</div>';
@@ -4616,7 +4688,18 @@ function smoothScrollToCenter(container, targetEl, duration = 420) {
 }
 
 let lyricsRafId = null;
+let _keepAwakeOn = false;
+function syncLyricsKeepAwake() {
+  const want = Boolean(!document.hidden && S.playing && (S.lyricsOpen || (S.fsOpen && S.fsTab === 'lyrics')));
+  if (_keepAwakeOn === want) return;
+  _keepAwakeOn = want;
+  try {
+    Promise.resolve(call('window:setKeepAwake', { enable: want })).catch(() => {});
+  } catch (_) {}
+}
+
 function checkLyricsLoop() {
+  syncLyricsKeepAwake();
   const shouldRun = (S.lyricsOpen || S.fsOpen) && S.playing && curAudio && !curAudio.paused;
   if (shouldRun && !lyricsRafId) {
     function tick() {
@@ -4671,17 +4754,17 @@ function highlightLyric(time) {
   const currentT = time != null ? time : (curAudio ? curAudio.currentTime : 0);
   const adjustedTime = currentT + (offsetMs / 1000);
 
-  // Sync SONARA AI Engine
-  if (typeof SonaraEngine !== 'undefined') {
-    SonaraEngine.syncTime(adjustedTime);
+  // Sync My Music Cosmic Engine
+  if (typeof CosmicEngine !== 'undefined') {
+    CosmicEngine.syncTime(adjustedTime);
 
     // Update subtitles in cinematic stage
     const cineCur = $('#fs-cine-cur');
     if (cineCur) {
       const cinePrev = $('#fs-cine-prev');
       const cineNext = $('#fs-cine-next');
-      const lines = SonaraEngine.lineAnalysis;
-      const idx = SonaraEngine.activeLineIdx;
+      const lines = CosmicEngine.lineAnalysis;
+      const idx = CosmicEngine.activeLineIdx;
 
       if (lines && lines.length && idx >= 0 && lines[idx]) {
         if (cinePrev) {
@@ -5169,10 +5252,10 @@ function bindShellEvents() {
 
   const doLiveSearch = debounce(() => {
     const q = input.value.trim();
-    if (q && q !== S.search.q) {
+    if (S.view === 'search' && q && q !== S.search.q) {
       doSearch(q, { live: true });
     }
-  }, 350);
+  }, 400);
 
   const searchClearBtn = $('#searchClearBtn');
   const syncSearchClear = () => {
@@ -5353,7 +5436,7 @@ function doSearch(q, opts = {}) {
   const input = $('#searchInput');
   if (input && document.activeElement !== input) input.value = q;
   const sugg = $('#sugg');
-  if (sugg) sugg.classList.remove('open');
+  if (sugg && !opts.live) sugg.classList.remove('open');
 
   const queryChanged = S.search.q !== q;
   if (queryChanged) {
@@ -7682,7 +7765,7 @@ function renderSettings(tok) {
           </div>
           <select id="settingLyricsStyle" class="fs-select" style="padding:7px 14px;border-radius:8px;background:var(--bg3);border:1px solid var(--line);color:var(--text);font-weight:600">
             <option value="random" ${(!s.lyricsStyle || s.lyricsStyle === 'random') ? 'selected' : ''}>🔀 Auto-Randomize per Song</option>
-            <option value="cinematic" ${s.lyricsStyle === 'cinematic' ? 'selected' : ''}>✨ Cinematic Story (SONARA AI Engine)</option>
+            <option value="cinematic" ${s.lyricsStyle === 'cinematic' ? 'selected' : ''}>✨ Cinematic Story (My Music Cosmic Engine)</option>
             <option value="apple-music" ${s.lyricsStyle === 'apple-music' ? 'selected' : ''}>🎵 Apple Music Kinetic Blur</option>
             <option value="verci-visual" ${s.lyricsStyle === 'verci-visual' ? 'selected' : ''}>✨ Verci Visual (with Animated Emojis)</option>
             <option value="verci-chat" ${s.lyricsStyle === 'verci-chat' ? 'selected' : ''}>💬 Verci iMessage Chat (iOS Bubbles)</option>
@@ -7755,10 +7838,10 @@ function renderSettings(tok) {
         <div style="display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap">
           <div>
             <div style="display:flex;align-items:center;gap:8px;margin-bottom:4px">
-              <span style="background:rgba(139, 92, 246, 0.2);color:#c4b5fd;font-weight:700;font-size:11px;padding:2px 8px;border-radius:999px;border:1px solid rgba(139, 92, 246, 0.4)">v1.3.0 UPDATE</span>
+              <span style="background:rgba(139, 92, 246, 0.2);color:#c4b5fd;font-weight:700;font-size:11px;padding:2px 8px;border-radius:999px;border:1px solid rgba(139, 92, 246, 0.4)">v1.3.1 UPDATE</span>
               <h3 style="margin:0;font-size:15px;font-weight:700">What's New in MyMusic</h3>
             </div>
-            <p class="settings-desc" style="margin:0">Ear-to-Ear 8D spatial audio, Club Sub-Bass Boost, Dual-Deck Smart AutoMix, 15 Lyrics Styles, Endless Home Feed & Suggestions, and collapsible Studio Navigation.</p>
+            <p class="settings-desc" style="margin:0">Reliable song playback & accurate search ranking, fixed AutoMix next-track transitions, sharper Ear-to-Ear 8D spatial audio, bigger keep-awake Lyrics view, and My Music Cosmic Engine.</p>
           </div>
           <button id="relaunchIntroBtn" class="primarybtn" style="background:linear-gradient(135deg,#7c3aed,#06b6d4);color:#fff;font-weight:600;padding:8px 18px;border-radius:999px;border:none;cursor:pointer;display:inline-flex;align-items:center;gap:6px">
             <svg class="ic" viewBox="0 0 24 24" fill="currentColor" style="width:16px;height:16px"><polygon points="5 3 19 12 5 21 5 3"/></svg> Watch Premiere Intro

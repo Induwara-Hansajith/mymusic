@@ -5,7 +5,7 @@
  * 1. Stream Resolvers: YouTube Music (Innertube / youtubei.js) and local offline files (Music/My Music).
  * 2. Expanding / Fullscreen Player UI: artwork cross-dissolve, seek bar, and title updates.
  * 3. Lyrics Controller: LRCLIB time-synced lyrics with YouTube Music fallback.
- * 4. Audio-Reactive Visualizers: routing the shared masterBus AnalyserNode into SonaraEngine.
+ * 4. Audio-Reactive Visualizers: routing the shared masterBus AnalyserNode into CosmicEngine.
  * 5. Player State Controls: manual seek, pause, and skip edge cases.
  */
 
@@ -33,8 +33,8 @@ export function setupAutoMix(deckAEl: HTMLAudioElement, deckBEl: HTMLAudioElemen
 
   // Connect Shared Master Visualizer Bus
   const analyserNode = engine.getAnalyser();
-  if (analyserNode && typeof (window as unknown as { SonaraEngine?: { setAudioSource: (node: AnalyserNode) => void } }).SonaraEngine !== 'undefined') {
-    (window as unknown as { SonaraEngine: { setAudioSource: (node: AnalyserNode) => void } }).SonaraEngine.setAudioSource(analyserNode);
+  if (analyserNode && typeof (window as unknown as { CosmicEngine?: { setAudioSource: (node: AnalyserNode) => void } }).CosmicEngine !== 'undefined') {
+    (window as unknown as { CosmicEngine: { setAudioSource: (node: AnalyserNode) => void } }).CosmicEngine.setAudioSource(analyserNode);
   }
 
   // ==========================================================================

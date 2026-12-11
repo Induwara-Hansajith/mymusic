@@ -208,13 +208,13 @@ public final class SpatialDspAudioProcessor extends BaseAudioProcessor {
         // 8D orbit angular step per sample
         double omega = 0.0;
         final boolean isEar2Ear = "ear2ear".equals(orbitMode);
-        if ("ear2ear".equals(orbitMode)) omega = TWO_PI / (7.5 * sr);
+        if ("ear2ear".equals(orbitMode)) omega = TWO_PI / (6.4 * sr);
         else if ("slow".equals(orbitMode)) omega = TWO_PI / (16.0 * sr);
         else if ("club".equals(orbitMode)) omega = TWO_PI / (10.0 * sr);
         else if ("fast".equals(orbitMode)) omega = TWO_PI / (5.0 * sr);
         else if ("manual".equals(orbitMode)) orbitPhase = SpatialDspEngine.manualAngleRad;
 
-        // Reverb parameters
+        // Reverb parameters (keep Ear-to-Ear crisp & intimate rather than hall-washed)
         float revFeedback = 0.72f;
         float revDamp = 0.25f;
         float revWet = 0f;
@@ -224,10 +224,15 @@ public final class SpatialDspAudioProcessor extends BaseAudioProcessor {
             else if ("club".equals(reverbPreset)) { revFeedback = 0.80f; revDamp = 0.22f; }
             else if ("arena".equals(reverbPreset)) { revFeedback = 0.86f; revDamp = 0.14f; }
         } else if (has8d) {
-            // Subtle spatial room aura during 8D
-            revFeedback = 0.73f;
-            revDamp = 0.28f;
-            revWet = 0.14f;
+            if (isEar2Ear) {
+                revFeedback = 0.56f;
+                revDamp = 0.45f;
+                revWet = 0.03f;
+            } else {
+                revFeedback = 0.73f;
+                revDamp = 0.28f;
+                revWet = 0.14f;
+            }
         }
         final float revDry = (float) Math.sqrt(Math.max(0.4f, 1.0f - revWet * 0.65f));
 
@@ -290,7 +295,7 @@ public final class SpatialDspAudioProcessor extends BaseAudioProcessor {
                 r = mid - sideOut;
             }
 
-            // 5. True Ear-to-Ear 8D Spatializer
+            // 5. True Ear-to-Ear & Circular 8D Spatializer
             if (has8d) {
                 if (omega > 0.0) {
                     orbitPhase = (orbitPhase + omega) % TWO_PI;
@@ -298,9 +303,9 @@ public final class SpatialDspAudioProcessor extends BaseAudioProcessor {
                 float angle = (float) orbitPhase;
                 float rawP = (float) Math.sin(angle);
                 float P = isEar2Ear
-                    ? clamp((float) (Math.tanh(rawP * 1.48f * orbitIntensity) / Math.tanh(1.48f)), -1f, 1f)
+                    ? clamp((float) (Math.tanh(rawP * 2.55f * orbitIntensity) / Math.tanh(2.55f)), -1f, 1f)
                     : clamp(rawP * Math.min(1.25f, orbitIntensity), -1f, 1f);
-                float B = Math.max(0f, -(float) Math.cos(angle));
+                float B = isEar2Ear ? 0f : Math.max(0f, -(float) Math.cos(angle));
 
                 // Split <120Hz mono sub-bass anchor vs spatial highs
                 subLpL += alphaSub * (l - subLpL);
@@ -309,32 +314,52 @@ public final class SpatialDspAudioProcessor extends BaseAudioProcessor {
                 float hiL = l - subLpL;
                 float hiR = r - subLpR;
 
-                // Dynamic ITD micro-delay (up to 0.85ms in ear2ear, 0.65ms in circular)
+                // Dynamic ITD micro-delay (up to 0.95ms in ear2ear, 0.65ms in circular)
                 itdBufL[itdIdx] = hiL;
                 itdBufR[itdIdx] = hiR;
-                float maxItdSec = (isEar2Ear ? 0.00085f : 0.00065f) * Math.min(1.35f, orbitIntensity);
+                float maxItdSec = (isEar2Ear ? 0.00095f : 0.00065f) * Math.min(1.35f, orbitIntensity);
                 float delaySamplesL = P > 0f ? (P * maxItdSec * sr) : 0f;
                 float delaySamplesR = P < 0f ? (-P * maxItdSec * sr) : 0f;
                 float dL = readFrac(itdBufL, itdIdx, delaySamplesL);
                 float dR = readFrac(itdBufR, itdIdx, delaySamplesR);
                 itdIdx = (itdIdx + 1) % ITD_CAP;
 
-                // Rear Head/Pinna Shadowing Occlusion LPF (20kHz -> 4.2kHz behind head)
+                // Rear Head/Pinna Shadowing Occlusion LPF (circular only; ear2ear stays bright)
                 float occHz = B > 0.05f ? Math.max(4200f, 20000f - B * 15800f) : 20000f;
                 float alphaOcc = (float) (1.0 - Math.exp(-TWO_PI * occHz / sr));
                 occLpL += alphaOcc * (dL - occLpL);
                 occLpR += alphaOcc * (dR - occLpR);
 
-                // Dynamic ILD ear steering (sine-law with low opposite-ear bleed)
-                float baseBleed = isEar2Ear ? 0.045f : 0.14f;
-                float bleed = Math.max(0.03f, baseBleed / Math.max(0.75f, orbitIntensity));
-                double theta = (P + 1.0f) * Math.PI * 0.25;
-                float gainL = bleed + (1.0f - bleed) * (float) Math.cos(theta);
-                float gainR = bleed + (1.0f - bleed) * (float) Math.sin(theta);
+                float srcL = occLpL;
+                float srcR = occLpR;
+                if (isEar2Ear) {
+                    // Fold opposite stereo instruments into the active ear near extremes for full ear-to-ear sweep
+                    float absP = Math.abs(P);
+                    float fold = absP * absP * 0.72f;
+                    float focusedMono = (occLpL + occLpR) * 0.56f;
+                    srcL = occLpL * (1f - fold) + focusedMono * fold;
+                    srcR = occLpR * (1f - fold) + focusedMono * fold;
+                }
 
-                // Mild cross-channel binaural image glue + grounded sub-bass center
-                l = subMono + occLpL * gainL + occLpR * (0.08f * gainL);
-                r = subMono + occLpR * gainR + occLpL * (0.08f * gainR);
+                // Dynamic ILD ear steering (ultra-tight opposite-ear cancellation in ear2ear)
+                float baseBleed = isEar2Ear ? 0.008f : 0.14f;
+                float minBleed = isEar2Ear ? 0.004f : 0.03f;
+                float bleed = Math.max(minBleed, baseBleed / Math.max(0.75f, orbitIntensity));
+                double theta = (P + 1.0f) * Math.PI * 0.25;
+                float cosPan = (float) Math.cos(theta);
+                float sinPan = (float) Math.sin(theta);
+                if (isEar2Ear) {
+                    cosPan = (float) Math.pow(Math.max(0f, cosPan), 1.35);
+                    sinPan = (float) Math.pow(Math.max(0f, sinPan), 1.35);
+                }
+                float gainL = bleed + (1.0f - bleed) * cosPan;
+                float gainR = bleed + (1.0f - bleed) * sinPan;
+
+                // Grounded sub-bass anchor drops slightly at extreme ear2ear hold to heighten lateral sensation
+                float subAnchor = isEar2Ear ? (subMono * (1.0f - 0.35f * Math.abs(P))) : subMono;
+                float crossGlue = isEar2Ear ? 0.0f : 0.08f;
+                l = subAnchor + srcL * gainL + srcR * (crossGlue * gainL);
+                r = subAnchor + srcR * gainR + srcL * (crossGlue * gainR);
             }
 
             // 6. Schroeder Room Reverb (Studio / Club / Arena or subtle 8D room aura)

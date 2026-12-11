@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'dart:async';
 import 'dart:io';
 
@@ -11,9 +12,12 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:mymusic_mobile/main.dart';
 import 'package:mymusic_mobile/models/track.dart';
+import 'package:mymusic_mobile/models/lyrics.dart';
 import 'package:mymusic_mobile/models/ytm_models.dart';
 import 'package:mymusic_mobile/services/app_update_service.dart';
+import 'package:audio_service/audio_service.dart';
 import 'package:mymusic_mobile/services/audio_player_service.dart';
+import 'package:mymusic_mobile/services/media_handler.dart';
 import 'package:mymusic_mobile/services/storage_service.dart';
 import 'package:mymusic_mobile/services/ytm_innertube_service.dart';
 import 'package:mymusic_mobile/ui/screens/settings_screen.dart';
@@ -326,6 +330,56 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 350));
     expect(find.text('Sync'), findsOneWidget);
+    expect(find.textContaining('SONARA'), findsNothing);
+  });
+
+  testWidgets('NowPlayingSheet keeps screen awake only while Lyrics tab is open and uses Cosmic Engine branding',
+      (WidgetTester tester) async {
+    const channel = MethodChannel('com.induw.mymusic/native');
+    final keepAwakeCalls = <bool>[];
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(channel, (MethodCall call) async {
+      if (call.method == 'setKeepScreenOn') {
+        final args = call.arguments as Map?;
+        keepAwakeCalls.add(args?['enable'] == true);
+        return true;
+      }
+      return null;
+    });
+    addTearDown(() {
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, null);
+    });
+
+    await StorageService().patchSettings({'lyricsStyle': 'cinematic'});
+    await tester.pumpWidget(const MyMusicApp());
+    await tester.pump();
+
+    await tester.tap(find.byType(MiniPlayer));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 350));
+    expect(keepAwakeCalls, isEmpty);
+
+    await tester.tap(find.text('Lyrics'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 200));
+    expect(keepAwakeCalls, [true]);
+    expect(find.textContaining('My Music Cosmic Engine'), findsWidgets);
+    expect(find.textContaining('SONARA'), findsNothing);
+
+    await tester.tap(find.text('Up Next'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 200));
+    expect(keepAwakeCalls, [true, false]);
+
+    await tester.tap(find.text('Lyrics'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 200));
+    expect(keepAwakeCalls, [true, false, true]);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump();
+    expect(keepAwakeCalls.last, isFalse);
   });
 
   testWidgets('Startup restores saved listening timestamp and shows Home discovery songs immediately', (WidgetTester tester) async {
@@ -483,6 +537,102 @@ void main() {
       expect(dohCalls, greaterThanOrEqualTo(1));
       expect(serverHits, 2);
     }, _PassthroughHttpOverrides());
+  });
+
+  testWidgets('Notification panel Like action stays synced with MiniPlayer favorite button',
+      (WidgetTester tester) async {
+    await tester.pumpWidget(const MyMusicApp());
+    await tester.pump();
+
+    final track = AudioPlayerService().currentTrack!;
+    expect(StorageService().isFavorite(track.id), isFalse);
+    expect(MediaNotificationBridge.debugLatestPlaybackState?.controls[3].action, MediaAction.custom);
+    expect(MediaNotificationBridge.debugLatestPlaybackState?.controls[3].label, 'Like');
+    expect(
+      MediaNotificationBridge.debugLatestPlaybackState?.controls[3].androidIcon,
+      'drawable/ic_action_favorite_border',
+    );
+    expect(
+      find.descendant(
+        of: find.byType(MiniPlayer),
+        matching: find.byIcon(Icons.favorite_border_rounded),
+      ),
+      findsOneWidget,
+    );
+
+    // Tapping Like from notification panel updates storage, notification icon, and in-app UI
+    await AudioPlayerService().toggleCurrentTrackFavorite();
+    await tester.pump(const Duration(milliseconds: 50));
+    expect(StorageService().isFavorite(track.id), isTrue);
+    expect(MediaNotificationBridge.debugLatestPlaybackState?.controls[3].label, 'Unlike');
+    expect(
+      MediaNotificationBridge.debugLatestPlaybackState?.controls[3].androidIcon,
+      'drawable/ic_action_favorite',
+    );
+    expect(
+      find.descendant(
+        of: find.byType(MiniPlayer),
+        matching: find.byIcon(Icons.favorite_rounded),
+      ),
+      findsOneWidget,
+    );
+
+    // Tapping Like inside the app updates the notification button back to Like
+    await tester.tap(
+      find.descendant(
+        of: find.byType(MiniPlayer),
+        matching: find.byIcon(Icons.favorite_rounded),
+      ),
+    );
+    await tester.pump(const Duration(milliseconds: 50));
+    expect(StorageService().isFavorite(track.id), isFalse);
+    expect(MediaNotificationBridge.debugLatestPlaybackState?.controls[3].label, 'Like');
+    expect(
+      MediaNotificationBridge.debugLatestPlaybackState?.controls[3].androidIcon,
+      'drawable/ic_action_favorite_border',
+    );
+  });
+
+  testWidgets('AudioPlayerService syncs live lyrics to lock-screen MediaItem and Settings exposes notification controls',
+      (WidgetTester tester) async {
+    await tester.pumpWidget(const MyMusicApp());
+    await tester.pump();
+
+    final track = AudioPlayerService().currentTrack!;
+    AudioPlayerService().setNotificationLyricsForTest(
+      track.id,
+      const LyricsData(
+        synced: [
+          LyricLine(timeSec: 0, text: 'Glow in the midnight'),
+          LyricLine(timeSec: 12, text: 'Shadows fade away'),
+        ],
+      ),
+    );
+    expect(MediaNotificationBridge.debugLatestMediaItem?.artist, '♪ Glow in the midnight');
+    expect(
+      MediaNotificationBridge.debugLatestMediaItem?.displayDescription,
+      '${track.artist} • ♪ Shadows fade away',
+    );
+
+    await tester.tap(find.text('Settings'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 350));
+
+    await tester.scrollUntilVisible(
+      find.text('Lock-Screen Notification Lyrics'),
+      300,
+      scrollable: find.descendant(
+        of: find.byType(SettingsScreen),
+        matching: find.byType(Scrollable),
+      ).first,
+    );
+    await tester.pump();
+    expect(find.text('Lock-Screen Notification Lyrics'), findsOneWidget);
+    expect(find.text('Lock-Screen & Notification Visualizer'), findsOneWidget);
+
+    await tester.tap(find.text('Lock-Screen Notification Lyrics'));
+    await tester.pump();
+    expect(MediaNotificationBridge.debugLatestMediaItem?.artist, track.artist);
   });
 
   testWidgets('All 5 tabs render at 360x780 @ 1.25x scale with zero RenderFlex overflows',

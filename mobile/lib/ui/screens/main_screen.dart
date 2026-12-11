@@ -57,6 +57,7 @@ class _MainScreenState extends State<MainScreen> {
   bool _showSuggestions = false;
   StreamSubscription<String?>? _errSub;
   bool _updateDialogOpen = false;
+  Timer? _liveSearchTimer;
 
   _NavRoute? get _currentOverlay {
     final stack = _tabStacks[_activeTab];
@@ -224,6 +225,7 @@ class _MainScreenState extends State<MainScreen> {
 
   @override
   void dispose() {
+    _liveSearchTimer?.cancel();
     _errSub?.cancel();
     _auth.removeListener(_onAuthChanged);
     _updater.removeListener(_onUpdateChanged);
@@ -296,6 +298,7 @@ class _MainScreenState extends State<MainScreen> {
   }
 
   void _submitSearch(String q) {
+    _liveSearchTimer?.cancel();
     final trimmed = q.trim();
     if (trimmed.isEmpty) return;
     _searchCtrl.text = trimmed;
@@ -462,63 +465,86 @@ class _MainScreenState extends State<MainScreen> {
                           ),
                           const SizedBox(width: 2),
                           Expanded(
-                            child: Container(
-                              height: 39,
-                              decoration: BoxDecoration(
-                                color: Colors.white.withValues(alpha: 0.06),
-                                borderRadius: BorderRadius.circular(999),
-                                border: Border.all(
-                                  color: _searchFocus.hasFocus ? accent : AppTheme.glassBorder,
+                            child: TapRegion(
+                              groupId: 'mobileSearch',
+                              onTapOutside: (_) {
+                                if (_showSuggestions || _searchFocus.hasFocus) {
+                                  setState(() => _showSuggestions = false);
+                                  _searchFocus.unfocus();
+                                }
+                              },
+                              child: Container(
+                                height: 39,
+                                decoration: BoxDecoration(
+                                  color: Colors.white.withValues(alpha: 0.06),
+                                  borderRadius: BorderRadius.circular(999),
+                                  border: Border.all(
+                                    color: _searchFocus.hasFocus ? accent : AppTheme.glassBorder,
+                                  ),
                                 ),
-                              ),
-                              child: Row(
-                                children: [
-                                  Expanded(
-                                    child: TextField(
-                                      controller: _searchCtrl,
-                                      focusNode: _searchFocus,
-                                      style: const TextStyle(color: AppTheme.text, fontSize: 13.5),
-                                      textInputAction: TextInputAction.search,
-                                      onChanged: (v) {
-                                        search.onQueryChanged(v);
-                                        setState(() => _showSuggestions = v.trim().isNotEmpty);
-                                      },
-                                      onSubmitted: _submitSearch,
-                                      decoration: const InputDecoration(
-                                        hintText: 'Search songs, albums, artists…',
-                                        hintStyle: TextStyle(color: AppTheme.muted, fontSize: 13),
-                                        border: InputBorder.none,
-                                        isDense: true,
-                                        contentPadding:
-                                            EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                                child: Row(
+                                  children: [
+                                    Expanded(
+                                      child: TextField(
+                                        controller: _searchCtrl,
+                                        focusNode: _searchFocus,
+                                        style: const TextStyle(color: AppTheme.text, fontSize: 13.5),
+                                        textInputAction: TextInputAction.search,
+                                        onChanged: (v) {
+                                          search.onQueryChanged(v);
+                                          _liveSearchTimer?.cancel();
+                                          final trimmed = v.trim();
+                                          if (_activeTab == _tabSearch && trimmed.length >= 2) {
+                                            _liveSearchTimer = Timer(
+                                              const Duration(milliseconds: 450),
+                                              () {
+                                                if (!mounted) return;
+                                                if (_searchCtrl.text.trim() == trimmed) {
+                                                  search.executeSearch(trimmed);
+                                                }
+                                              },
+                                            );
+                                          }
+                                          setState(() => _showSuggestions = trimmed.isNotEmpty);
+                                        },
+                                        onSubmitted: _submitSearch,
+                                        decoration: const InputDecoration(
+                                          hintText: 'Search songs, albums, artists…',
+                                          hintStyle: TextStyle(color: AppTheme.muted, fontSize: 13),
+                                          border: InputBorder.none,
+                                          isDense: true,
+                                          contentPadding:
+                                              EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                                        ),
                                       ),
                                     ),
-                                  ),
-                                  if (_searchCtrl.text.isNotEmpty)
+                                    if (_searchCtrl.text.isNotEmpty)
+                                      IconButton(
+                                        constraints:
+                                            const BoxConstraints(minWidth: 28, minHeight: 28),
+                                        padding: EdgeInsets.zero,
+                                        tooltip: 'Clear search',
+                                        icon: const Icon(Icons.close_rounded,
+                                            color: AppTheme.muted, size: 17),
+                                        onPressed: () {
+                                          _liveSearchTimer?.cancel();
+                                          _searchCtrl.clear();
+                                          search.clear();
+                                          setState(() => _showSuggestions = false);
+                                        },
+                                      ),
                                     IconButton(
                                       constraints:
-                                          const BoxConstraints(minWidth: 28, minHeight: 28),
+                                          const BoxConstraints(minWidth: 30, minHeight: 30),
                                       padding: EdgeInsets.zero,
-                                      tooltip: 'Clear search',
-                                      icon: const Icon(Icons.close_rounded,
-                                          color: AppTheme.muted, size: 17),
-                                      onPressed: () {
-                                        _searchCtrl.clear();
-                                        search.onQueryChanged('');
-                                        setState(() => _showSuggestions = false);
-                                      },
+                                      visualDensity: VisualDensity.compact,
+                                      tooltip: 'Search',
+                                      icon: const Icon(Icons.search_rounded,
+                                          color: AppTheme.muted, size: 19),
+                                      onPressed: () => _submitSearch(_searchCtrl.text),
                                     ),
-                                  IconButton(
-                                    constraints:
-                                        const BoxConstraints(minWidth: 30, minHeight: 30),
-                                    padding: EdgeInsets.zero,
-                                    visualDensity: VisualDensity.compact,
-                                    tooltip: 'Search',
-                                    icon: const Icon(Icons.search_rounded,
-                                        color: AppTheme.muted, size: 19),
-                                    onPressed: () => _submitSearch(_searchCtrl.text),
-                                  ),
-                                ],
+                                  ],
+                                ),
                               ),
                             ),
                           ),
@@ -674,7 +700,9 @@ class _MainScreenState extends State<MainScreen> {
                     top: 56,
                     left: 50,
                     right: 50,
-                    child: Material(
+                    child: TapRegion(
+                      groupId: 'mobileSearch',
+                      child: Material(
                       color: const Color(0xF0101520),
                       borderRadius: BorderRadius.circular(12),
                       elevation: 14,
@@ -716,6 +744,7 @@ class _MainScreenState extends State<MainScreen> {
                           },
                         ),
                       ),
+                    ),
                     ),
                   ),
               ],

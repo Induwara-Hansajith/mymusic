@@ -11,7 +11,7 @@
     { start: 0,  end: 8,  id: 'genesis', title: 'v1.1.9 Premiere' },
     { start: 8,  end: 20, id: 'crossplatform', title: 'Linux & Cloud Sync' },
     { start: 20, end: 30, id: 'cloudauth', title: 'Google Sign-In' },
-    { start: 30, end: 38, id: 'sonara', title: 'Sonara & AutoMix' },
+    { start: 30, end: 38, id: 'cosmic', title: 'Cosmic Engine & AutoMix' },
     { start: 38, end: 46, id: 'launch', title: 'Launch Experience' }
   ];
 
@@ -85,7 +85,7 @@
     [87.31, 174.61, 261.63, 329.63, 392.00, 523.25],
     // Scene 3: Bright technological G Maj7 (Google Cloud Auth)
     [98.00, 196.00, 293.66, 369.99, 440.00, 587.33],
-    // Scene 4: Punchy rhythmic A Min9 (Sonara Bass & AutoMix)
+    // Scene 4: Punchy rhythmic A Min9 (My Music Cosmic Engine & AutoMix)
     [110.00, 220.00, 261.63, 329.63, 392.00, 493.88],
     // Scene 5: Grand resolving C Maj (Ready to Launch)
     [65.41, 130.81, 261.63, 329.63, 392.00, 523.25, 659.25]
@@ -321,7 +321,7 @@
       ctx.textAlign = 'center';
       ctx.fillText('⚡', cx, shieldY + 10);
     } else if (chapIdx === 3) {
-      // Scene 4: Sonara Audio Equalizer Spectrum
+      // Scene 4: My Music Cosmic Engine Equalizer Spectrum
       const bars = 24;
       const barW = 12;
       const spacing = 8;
@@ -587,10 +587,10 @@
             <p class="intro-hero-desc">Connect your account with Google or email in seconds. Enjoy instant automatic backups, device handoff, and frictionless profile synchronization.</p>
           </div>
 
-          <!-- Scene 4: Sonara Audio & AutoMix Engine -->
+          <!-- Scene 4: My Music Cosmic Engine & AutoMix -->
           <div class="intro-scene-card" data-scene="3">
             <div class="intro-card-pill">PRO STUDIO ACOUSTICS</div>
-            <h1 class="intro-hero-title">Sonara Audio & Smooth Bass</h1>
+            <h1 class="intro-hero-title">My Music Cosmic Engine &amp; AutoMix</h1>
             <p class="intro-hero-desc">Engineered 10-band studio equalization with Smooth Bass speaker calibration, headroom compensation to eliminate clipping, and Apple-grade AutoMix DJ transitions.</p>
           </div>
 
@@ -624,7 +624,7 @@
               <div class="intro-marker" style="left: 0%" title="Genesis"></div>
               <div class="intro-marker" style="left: 17.39%" title="Cross-Platform"></div>
               <div class="intro-marker" style="left: 43.47%" title="Google Auth"></div>
-              <div class="intro-marker" style="left: 65.21%" title="Sonara Audio"></div>
+              <div class="intro-marker" style="left: 65.21%" title="My Music Cosmic Engine"></div>
               <div class="intro-marker" style="left: 82.60%" title="Launch"></div>
             </div>
           </div>

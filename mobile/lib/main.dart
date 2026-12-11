@@ -61,10 +61,14 @@ class _MyMusicAppState extends State<MyMusicApp> with WidgetsBindingObserver {
     DownloadService().onDownloadCompleted = () {
       _libraryProvider.refreshDownloaded();
     };
+    AudioPlayerService().onFavoritesChanged = () {
+      _libraryProvider.refreshFavorites();
+    };
     AuthSyncService().onLibrarySynced = () {
       _libraryProvider.load();
       _playerProvider.reloadSyncedSettings();
       _themeProvider.load();
+      AudioPlayerService().refreshNotificationState();
     };
     _playerProvider.addListener(_onPlayerChanged);
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -92,6 +96,7 @@ class _MyMusicAppState extends State<MyMusicApp> with WidgetsBindingObserver {
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    AudioPlayerService().onFavoritesChanged = null;
     _playerProvider.removeListener(_onPlayerChanged);
     _themeProvider.dispose();
     _libraryProvider.dispose();

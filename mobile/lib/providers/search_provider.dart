@@ -4,6 +4,7 @@ import '../models/track.dart';
 import '../models/ytm_models.dart';
 import '../services/youtube_service.dart';
 import '../services/saavn_service.dart';
+import '../services/ytm_innertube_service.dart';
 
 class SearchProvider extends ChangeNotifier {
   final YoutubeService _yt = YoutubeService();
@@ -16,6 +17,8 @@ class SearchProvider extends ChangeNotifier {
   List<String> _suggestions = [];
   bool _isSearching = false;
   Timer? _debounceTimer;
+  int _searchSeq = 0;
+  int _suggSeq = 0;
 
   String get query => _query;
   String get activeFilter => _activeFilter;
@@ -44,8 +47,10 @@ class SearchProvider extends ChangeNotifier {
   void onQueryChanged(String newQuery) {
     _query = newQuery;
     _debounceTimer?.cancel();
+    final seq = ++_suggSeq;
 
     if (_query.trim().isEmpty) {
+      ++_searchSeq;
       _suggestions = [];
       _ytmResult = const YtmSearchResult();
       _isSearching = false;
@@ -53,9 +58,9 @@ class SearchProvider extends ChangeNotifier {
       return;
     }
 
-    _debounceTimer = Timer(const Duration(milliseconds: 260), () async {
+    _debounceTimer = Timer(const Duration(milliseconds: 240), () async {
       final sugs = await _yt.getSuggestions(_query);
-      if (_query.trim().isNotEmpty) {
+      if (seq == _suggSeq && _query.trim().isNotEmpty) {
         _suggestions = sugs;
         notifyListeners();
       }
@@ -63,15 +68,18 @@ class SearchProvider extends ChangeNotifier {
   }
 
   Future<void> executeSearch(String queryToSearch, {String? filter}) async {
-    _query = queryToSearch.trim();
-    if (_query.isEmpty) return;
+    final q = queryToSearch.trim();
+    if (q.isEmpty) return;
 
+    _query = q;
     final targetFilter = (filter ?? _activeFilter).toLowerCase();
     _activeFilter = targetFilter;
     _debounceTimer?.cancel();
+    ++_suggSeq;
     _suggestions = [];
+    final seq = ++_searchSeq;
 
-    final cacheKey = '$targetFilter:${_query.toLowerCase()}';
+    final cacheKey = '$targetFilter:${q.toLowerCase()}';
     if (_cache.containsKey(cacheKey)) {
       _ytmResult = _cache[cacheKey]!;
       _isSearching = false;
@@ -84,37 +92,51 @@ class SearchProvider extends ChangeNotifier {
 
     try {
       if (targetFilter == 'songs') {
-        final results = await Future.wait([
-          _yt.searchYtm(_query, targetFilter),
-          _saavn.search(_query, limit: 10).catchError((_) => <Track>[]),
-        ]);
-        final ytmRes = results[0] as YtmSearchResult;
-        final saavn = results[1] as List<Track>;
-        final mergedSongs = <Track>[...ytmRes.songs];
-        for (final s in saavn) {
-          if (!mergedSongs.any((t) =>
-              t.title.toLowerCase() == s.title.toLowerCase() &&
-              t.artist.toLowerCase() == s.artist.toLowerCase())) {
-            mergedSongs.add(s);
+        final ytmRes = await _yt.searchYtm(q, targetFilter);
+        if (seq != _searchSeq) return;
+
+        var mergedSongs = List<Track>.from(ytmRes.songs);
+        // Only supplement with filtered Saavn search results when YTM returns few songs
+        if (mergedSongs.length < 6) {
+          final saavn = await _saavn.search(q, limit: 8).catchError((_) => <Track>[]);
+          if (seq != _searchSeq) return;
+          for (final s in saavn) {
+            final dup = mergedSongs.any((t) =>
+                YtmInnertubeService.rankSearchTracks([t, s], q).length < 2 ||
+                (t.title.toLowerCase() == s.title.toLowerCase() &&
+                    t.artist.toLowerCase() == s.artist.toLowerCase()));
+            if (!dup) mergedSongs.add(s);
           }
+          mergedSongs = YtmInnertubeService.rankSearchTracks(mergedSongs, q);
         }
         _ytmResult = YtmSearchResult(songs: mergedSongs);
       } else {
-        _ytmResult = await _yt.searchYtm(_query, targetFilter);
+        final res = await _yt.searchYtm(q, targetFilter);
+        if (seq != _searchSeq) return;
+        _ytmResult = res;
       }
       _cache[cacheKey] = _ytmResult;
     } catch (_) {
-      final fallback = await _yt.search(_query, filter: targetFilter);
-      _ytmResult = targetFilter == 'videos'
-          ? YtmSearchResult(videos: fallback)
-          : YtmSearchResult(songs: fallback);
+      if (seq != _searchSeq) return;
+      if (targetFilter == 'songs' || targetFilter == 'videos') {
+        final fallback = await _yt.search(q, filter: targetFilter);
+        if (seq != _searchSeq) return;
+        _ytmResult = targetFilter == 'videos'
+            ? YtmSearchResult(videos: fallback)
+            : YtmSearchResult(songs: fallback);
+      } else {
+        _ytmResult = const YtmSearchResult();
+      }
     }
 
+    if (seq != _searchSeq) return;
     _isSearching = false;
     notifyListeners();
   }
 
   void clear() {
+    ++_searchSeq;
+    ++_suggSeq;
     _query = '';
     _suggestions = [];
     _ytmResult = const YtmSearchResult();

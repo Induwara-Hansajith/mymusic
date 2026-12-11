@@ -330,7 +330,54 @@ function dedupe(arr) {
   return arr.filter(x => x && x.id && !seen.has(x.id) && seen.add(x.id));
 }
 
-function finalize(out) {
+const SEARCH_MOD_RE = /\b(?:slowed|reverb|nightcore|sped\s*up|instrumental|karaoke|bgm|piano|violin|flute|cover|8d|lofi|lo-fi|hardtekk|phonk|parody|lullaby|music\s*box|guide\s*melody|off\s*vocal|original\s*music|originally\s*performed|8-?bit|16-?bit|emulation)\b/i;
+const SEARCH_LONG_MIX_RE = /\b(?:mix|jukebox|nonstop|non-stop|collection|playlist|mashup|medley|\d+\s*hours?)\b/i;
+const SEARCH_KNOCKOFF_RE = /(?:\+\d+\s*key|-\d+\s*key|原曲歌手|zzang\s*karaoke|piano\s*guys|chilled\s*pig|yeah\s*bert|rock\s*a\s*bye|arcade\s*player|8d\s*labs|\b(?:quintet|quartet|ensemble|philharmonic|symphony|string\s+tribute)\b)/i;
+
+function rankSearchTracks(list, query) {
+  if (!Array.isArray(list) || list.length <= 1 || !query) return list;
+  const q = String(query).trim().toLowerCase();
+  const wantsMod = SEARCH_MOD_RE.test(q);
+  const wantsMix = SEARCH_LONG_MIX_RE.test(q);
+  const qTokens = q.replace(/[^a-z0-9\s]/g, ' ').split(/\s+/).filter(w => w.length >= 2);
+
+  return list
+    .map((t, idx) => {
+      // Preserve YouTube Music relevance baseline while rewarding official title+artist fits
+      let score = Math.max(0, 40 - idx) * 0.9;
+      const tl = String(t.title || '').toLowerCase();
+      const al = String(t.artist || '').toLowerCase();
+      const combined = `${tl} ${al}`;
+      const dur = Number(t.duration || 0);
+
+      if (qTokens.length) {
+        let combinedHits = 0;
+        let extraArtistHits = 0;
+        for (const tok of qTokens) {
+          const inTitle = tl.includes(tok);
+          const inArtist = al.includes(tok);
+          if (inTitle || inArtist) combinedHits++;
+          if (inArtist && !inTitle) extraArtistHits++;
+        }
+        score += (combinedHits / qTokens.length) * 14 + Math.min(2, extraArtistHits) * 8;
+        if (tl.trim() === q) score += 10;
+      }
+
+      if (!wantsMod && (SEARCH_MOD_RE.test(combined) || SEARCH_KNOCKOFF_RE.test(combined))) score -= 42;
+      if (!wantsMix && (dur > 900 || SEARCH_LONG_MIX_RE.test(tl))) score -= 28;
+      if (t.type === 'song') score += 6;
+
+      return { t, idx, score };
+    })
+    .sort((a, b) => (b.score - a.score) || (a.idx - b.idx))
+    .map(x => x.t);
+}
+
+function finalize(out, query = '') {
+  if (query) {
+    if (Array.isArray(out.songs) && out.songs.length) out.songs = rankSearchTracks(dedupe(out.songs), query);
+    if (Array.isArray(out.videos) && out.videos.length) out.videos = rankSearchTracks(dedupe(out.videos), query);
+  }
   for (const k of Object.keys(out)) out[k] = dedupe(out[k]).slice(0, 40);
   return out;
 }
@@ -421,7 +468,7 @@ async function search(query, filter) {
     }
   }
 
-  const result = finalize(out);
+  const result = finalize(out, q);
   pruneCache(searchCache, SEARCH_CACHE_MAX);
   searchCache.set(cacheKey, { result, expires: Date.now() + SEARCH_CACHE_TTL });
   return result;
@@ -468,22 +515,38 @@ async function suggestions(query) {
   const cached = suggestionsCache.get(cacheKey);
   if (cached && cached.expires > Date.now()) return cached.result;
 
+  const out = [];
   try {
     const s = await ytm.getSearchSuggestions(q);
-    const out = [];
     for (const sec of (s || [])) {
       for (const it of (sec.contents || [])) {
         const txt = it.suggestion && it.suggestion.text;
         if (txt) out.push(txt);
       }
     }
-    const result = out.slice(0, 8);
+  } catch {}
+
+  if (!out.length) {
+    try {
+      const url = `https://suggestqueries.google.com/complete/search?client=firefox&ds=yt&q=${encodeURIComponent(q)}`;
+      const res = await fetch(url, { signal: AbortSignal.timeout(3500) });
+      if (res.ok) {
+        const arr = await res.json();
+        if (Array.isArray(arr) && Array.isArray(arr[1])) {
+          for (const item of arr[1]) {
+            if (typeof item === 'string' && item.trim()) out.push(item.trim());
+          }
+        }
+      }
+    } catch {}
+  }
+
+  const result = out.slice(0, 8);
+  if (result.length) {
     pruneCache(suggestionsCache, SUGGESTIONS_CACHE_MAX);
     suggestionsCache.set(cacheKey, { result, expires: Date.now() + SUGGESTIONS_CACHE_TTL });
-    return result;
-  } catch {
-    return [];
   }
+  return result;
 }
 
 let homeFeedSession = null;
@@ -702,7 +765,15 @@ function isIpv4BoundUrl(rawUrl) {
   return /[?&]ip=\d+\.\d+\.\d+\.\d+/i.test(String(rawUrl || ''));
 }
 
-function probeAudioUrl(rawUrl, timeoutMs = 4000) {
+function uaForStreamUrl(rawUrl) {
+  const s = String(rawUrl || '');
+  if (/([?&]c=(?:VISIONOS|WEB|IOS|TVHTML5))/i.test(s)) {
+    return 'Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15';
+  }
+  return ANDROID_YT_UA;
+}
+
+function probeAudioUrl(rawUrl, timeoutMs = 4000, useRange = true) {
   return new Promise((resolve) => {
     let settled = false;
     const done = (ok) => {
@@ -715,8 +786,9 @@ function probeAudioUrl(rawUrl, timeoutMs = 4000) {
       const parsed = new URL(rawUrl);
       const mod = parsed.protocol === 'https:' ? https : http;
       const isYt = parsed.hostname.includes('googlevideo.com');
-      const headers = { 'Range': 'bytes=0-1023' };
-      if (isYt) headers['User-Agent'] = ANDROID_YT_UA;
+      const headers = {};
+      if (useRange) headers['Range'] = 'bytes=0-1023';
+      if (isYt) headers['User-Agent'] = uaForStreamUrl(rawUrl);
       const req = mod.request({
         hostname: parsed.hostname,
         port: parsed.port || (parsed.protocol === 'https:' ? 443 : 80),
@@ -767,12 +839,12 @@ function spawnYtDlpOnce(videoId, extraArgs, fmt) {
 }
 
 async function ytdlpUrl(videoId) {
-  // Prefer IPv4 (-4) first so dual-stack Windows does not hit YouTube IPv6 bot checks,
+  // Prefer IPv4 (-4) first with active yt-dlp clients (visionos / android_vr / tv_simply),
   // then verify actual HTTP 200/206 reachability before returning URLs to Electron.
   const strategies = [
-    [['-4', '--extractor-args', 'youtube:player_client=android_sdkless'], '18/bestaudio[protocol^=http][ext=m4a]/bestaudio[protocol^=http]/bestaudio/best'],
-    [['-4', '--extractor-args', 'youtube:player_client=android'], 'bestaudio[protocol^=http][ext=m4a]/18/bestaudio[protocol^=http]/bestaudio/best'],
-    [['--extractor-args', 'youtube:player_client=android_sdkless'], '18/bestaudio[protocol^=http][ext=m4a]/bestaudio[protocol^=http]/bestaudio/best'],
+    [['-4', '--extractor-args', 'youtube:player_client=visionos,android_vr'], '18/bestaudio[protocol^=http][ext=m4a]/bestaudio[protocol^=http]/bestaudio/best'],
+    [['-4', '--extractor-args', 'youtube:player_client=tv_simply,web_embedded'], '18/bestaudio[protocol^=http][ext=m4a]/bestaudio[protocol^=http]/bestaudio/best'],
+    [['--extractor-args', 'youtube:player_client=visionos,android'], '18/bestaudio[protocol^=http][ext=m4a]/bestaudio[protocol^=http]/bestaudio/best'],
   ];
   let lastErr = new Error('yt-dlp failed');
   for (const [args, fmt] of strategies) {
@@ -780,7 +852,7 @@ async function ytdlpUrl(videoId) {
       const lines = await spawnYtDlpOnce(videoId, args, fmt);
       const verified = [];
       for (const u of lines.slice(0, 3)) {
-        if (await probeAudioUrl(u)) verified.push(u);
+        if (await probeAudioUrl(u, 4000, true)) verified.push(u);
       }
       if (verified.length) return verified;
       lastErr = new Error('Resolved URL returned 403/unplayable');
@@ -801,8 +873,9 @@ async function stream(id, meta = {}) {
     streamCache.delete(id);
   }
 
+  const expectedDurationSec = Number(meta && meta.duration) || 0;
   const saavnPromise = (meta && meta.title)
-    ? saavn.resolveStream(meta.title, meta.artist || '').catch(() => [])
+    ? saavn.resolveStream(meta.title, meta.artist || '', { expectedDurationSec }).catch(() => [])
     : Promise.resolve([]);
 
   let ytUrls = [];

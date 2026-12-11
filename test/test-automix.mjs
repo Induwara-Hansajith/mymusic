@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import store from '../src/lib/store.js';
+import '../src/renderer/automix-engine.js';
 
 test('Store: settings can be configured with Apple Music AutoMix defaults', () => {
   store.mutate({ type: 'settings.set', patch: { automix: true, automixMode: 'smart', automixDuration: 'auto', crossfadeDuration: 6 } });
@@ -133,4 +134,42 @@ test('AutoMix: Outro silence trimming initiates blend before dead-air', () => {
 
   assert.equal(getTrim(180), 0.7, 'Tracks >2m trim 0.7s of trailing silence');
   assert.equal(getTrim(60), 0.2, 'Short tracks trim 0.2s');
+});
+
+test('AutoMixEngine runtime: caps intro cue skip, chooses smooth durations, and preserves loudness', () => {
+  const deckA = { volume: 0.8, playbackRate: 1, preservesPitch: true, pause() {}, src: '' };
+  const deckB = { volume: 0, playbackRate: 1, preservesPitch: true, pause() {}, src: '' };
+  const engine = new globalThis.AutoMix.AutoMixEngine(deckA, deckB);
+
+  const decision = engine.makeMixDecision(
+    { id: 't1', title: 'Track 1', durationSec: 210 },
+    { id: 't2', title: 'Track 2', durationSec: 200 },
+    { bpm: 120, beatIntervalSec: 0.5 },
+    { bpm: 120, firstDownbeatSec: 12.0, introEndSec: 25.0 },
+    false,
+    { mode: 'smart', style: 'smart', durationSetting: 'auto' },
+  );
+  assert.ok(decision.cueInSec <= 2.4, `cueInSec must be capped <= 2.4s, got ${decision.cueInSec}`);
+  assert.ok(decision.durationSec >= 5.0, `smart duration should be >= 5.0s, got ${decision.durationSec}`);
+
+  const albumDecision = engine.makeMixDecision(
+    { id: 't1', durationSec: 190 },
+    { id: 't2', durationSec: 195 },
+    null,
+    { firstDownbeatSec: 3.0 },
+    true,
+    { mode: 'smart', style: 'smart', durationSetting: 'auto' },
+  );
+  assert.equal(albumDecision.mode, 'album-blend');
+  assert.equal(albumDecision.durationSec, 5.5);
+
+  const start = engine.applyTransitionStep('deckA', 'deckB', 0, decision, 0.8);
+  assert.ok(Math.abs(start.outVol - 0.8) < 1e-6 && start.inVol === 0);
+
+  const mid = engine.applyTransitionStep('deckA', 'deckB', 0.5, decision, 0.8);
+  assert.ok(mid.inVol > 0.55, `incoming deck should enter audibly at midpoint, got ${mid.inVol}`);
+  assert.ok(mid.outVol > 0.55, `outgoing deck should hold presence at midpoint, got ${mid.outVol}`);
+
+  const end = engine.applyTransitionStep('deckA', 'deckB', 1, decision, 0.8);
+  assert.ok(end.outVol < 1e-6 && Math.abs(end.inVol - 0.8) < 1e-6);
 });

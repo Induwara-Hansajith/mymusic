@@ -4,7 +4,7 @@ const CHANNELS = new Set([
   'ytm:search', 'ytm:suggestions', 'ytm:home', 'ytm:home-more', 'ytm:home-suggestions', 'ytm:album', 'ytm:artist', 'ytm:artist-thumb',
   'ytm:playlist', 'ytm:stream', 'ytm:lyrics', 'ytm:translate', 'ytm:radio',
   'library:get', 'library:mutate',
-  'window:setMiniMode', 'presence:update',
+  'window:setMiniMode', 'window:setKeepAwake', 'presence:update',
   'download:start', 'download:list', 'download:reveal',
   'import:url', 'import:csv', 'import:match',
   'player:status',

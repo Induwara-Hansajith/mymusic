@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, Menu, Tray, nativeImage, session, Notification, shell } = require('electron');
+const { app, BrowserWindow, ipcMain, Menu, Tray, nativeImage, session, Notification, shell, powerSaveBlocker } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const http = require('http');
@@ -680,7 +680,7 @@ function registerProxyUrls(urls) {
   });
 }
 
-function forwardProxyRequest(req, res, targetUrl, redirectsLeft = 4) {
+function forwardProxyRequest(req, res, targetUrl, redirectsLeft = 4, boundedAttempted = false) {
   let parsed;
   try {
     parsed = new URL(targetUrl);
@@ -694,8 +694,11 @@ function forwardProxyRequest(req, res, targetUrl, redirectsLeft = 4) {
   const isIpv4Bound = /[?&]ip=\d+\.\d+\.\d+\.\d+/i.test(targetUrl);
   const headers = {};
   if (req.headers.range) headers['Range'] = req.headers.range;
+  const useSafariUa = /([?&]c=(?:VISIONOS|WEB|IOS|TVHTML5))/i.test(targetUrl);
   headers['User-Agent'] = isYt
-    ? ANDROID_YT_UA
+    ? (useSafariUa
+        ? 'Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15'
+        : ANDROID_YT_UA)
     : 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36';
 
   let responseEnded = false;
@@ -713,7 +716,20 @@ function forwardProxyRequest(req, res, targetUrl, redirectsLeft = 4) {
       responseEnded = true;
       upRes.resume();
       const nextUrl = new URL(upRes.headers.location, targetUrl).toString();
-      forwardProxyRequest(req, res, nextUrl, redirectsLeft - 1);
+      forwardProxyRequest(req, res, nextUrl, redirectsLeft - 1, boundedAttempted);
+      return;
+    }
+    // If YouTube returns 403 on an open/unbounded GET for adaptive audio, retry with a bounded range header
+    if (isYt && code === 403 && !boundedAttempted && (!req.headers.range || /^bytes=\d+-$/.test(req.headers.range))) {
+      responseEnded = true;
+      upRes.resume();
+      const m = String(req.headers.range || '').match(/^bytes=(\d+)-$/);
+      const start = m ? parseInt(m[1], 10) : 0;
+      const origRange = req.headers.range;
+      req.headers.range = `bytes=${start}-${start + 1048575}`;
+      forwardProxyRequest(req, res, targetUrl, redirectsLeft, true);
+      if (origRange !== undefined) req.headers.range = origRange;
+      else delete req.headers.range;
       return;
     }
     const outHeaders = {
@@ -811,6 +827,7 @@ ipcMain.handle('ytm:radio', wrap((p) => ytm.radio(p.id)));
 ipcMain.handle('library:get', wrap(() => store.all()));
 ipcMain.handle('library:mutate', wrap((p) => store.mutate(p)));
 ipcMain.handle('window:setMiniMode', wrap((p) => setMiniMode(p && p.enable)));
+ipcMain.handle('window:setKeepAwake', wrap((p) => setKeepAwake(p && p.enable)));
 ipcMain.handle('presence:update', wrap((p) => updatePresence(p)));
 
 // New features: Downloader, Importer, Player Status
@@ -857,6 +874,27 @@ authSync.on('library-merged', (lib) => {
 
 let isMiniMode = false;
 let normalBounds = null;
+let lyricsWakeLockId = null;
+
+function setKeepAwake(enable) {
+  const on = !!enable;
+  try {
+    if (on) {
+      if (lyricsWakeLockId === null || !powerSaveBlocker.isStarted(lyricsWakeLockId)) {
+        lyricsWakeLockId = powerSaveBlocker.start('prevent-display-sleep');
+      }
+      return true;
+    }
+    if (lyricsWakeLockId !== null && powerSaveBlocker.isStarted(lyricsWakeLockId)) {
+      powerSaveBlocker.stop(lyricsWakeLockId);
+    }
+    lyricsWakeLockId = null;
+    return false;
+  } catch (e) {
+    log('Keep-awake update failed:', (e && e.message) || e);
+    return false;
+  }
+}
 
 function setMiniMode(enable) {
   const win = BrowserWindow.getAllWindows()[0];
@@ -997,6 +1035,7 @@ app.whenReady().then(() => {
 
 app.on('before-quit', () => {
   appIsQuitting = true;
+  setKeepAwake(false);
   if (updateInterval) clearInterval(updateInterval);
   if (audioProxyServer) {
     try { audioProxyServer.close(); } catch {}

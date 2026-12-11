@@ -201,6 +201,7 @@ class PlayerProvider extends ChangeNotifier {
     if (track == null) return;
     _lyricOffsetMs = (_lyricOffsetMs + deltaMs).clamp(-15000, 15000);
     await _storage.setLyricOffsetMs(track.id, _lyricOffsetMs);
+    _playerService.refreshNotificationLyrics();
     AuthSyncService().scheduleAutoPush();
     notifyListeners();
   }
@@ -210,6 +211,7 @@ class PlayerProvider extends ChangeNotifier {
     if (track == null) return;
     _lyricOffsetMs = 0;
     await _storage.setLyricOffsetMs(track.id, 0);
+    _playerService.refreshNotificationLyrics();
     AuthSyncService().scheduleAutoPush();
     notifyListeners();
   }

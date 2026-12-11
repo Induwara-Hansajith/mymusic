@@ -599,6 +599,79 @@ class YtmInnertubeService {
     return out;
   }
 
+  static final RegExp _searchModRe = RegExp(
+    r'\b(?:slowed|reverb|nightcore|sped\s*up|instrumental|karaoke|bgm|piano|violin|flute|cover|8d|lofi|lo-fi|hardtekk|phonk|parody|lullaby|music\s*box|guide\s*melody|off\s*vocal|original\s*music|originally\s+performed|8-?bit|16-?bit|emulation)\b',
+    caseSensitive: false,
+  );
+  static final RegExp _searchLongMixRe = RegExp(
+    r'\b(?:mix|jukebox|nonstop|non-stop|collection|playlist|mashup|medley|\d+\s*hours?)\b',
+    caseSensitive: false,
+  );
+  static final RegExp _searchKnockoffRe = RegExp(
+    r'(?:\+\d+\s*key|-\d+\s*key|原曲歌手|zzang\s*karaoke|piano\s*guys|chilled\s*pig|yeah\s*bert|rock\s*a\s*bye|arcade\s*player|8d\s*labs|\b(?:quintet|quartet|ensemble|philharmonic|symphony|string\s+tribute)\b)',
+    caseSensitive: false,
+  );
+
+  /// Deduplicates tracks by [Track.cleanId] and demotes unrequested karaoke,
+  /// instrumental covers, nightcore/slowed knockoffs, and multi-hour nonstop mixes.
+  static List<Track> rankSearchTracks(List<Track> tracks, String query) {
+    if (tracks.length <= 1 || query.trim().isEmpty) return tracks;
+    final q = query.trim().toLowerCase();
+    final wantsMod = _searchModRe.hasMatch(q);
+    final wantsMix = _searchLongMixRe.hasMatch(q);
+    final qTokens = q
+        .replaceAll(RegExp(r'[^a-z0-9\s]'), ' ')
+        .split(RegExp(r'\s+'))
+        .where((w) => w.length >= 2)
+        .toList();
+
+    final seen = <String>{};
+    final unique = <Track>[];
+    for (final t in tracks) {
+      if (t.cleanId.isNotEmpty && seen.add(t.cleanId)) {
+        unique.add(t);
+      }
+    }
+
+    final scored = <({Track track, int idx, double score})>[];
+    for (int i = 0; i < unique.length; i++) {
+      final t = unique[i];
+      double score = (40 - i).clamp(0, 40) * 0.9;
+      final tl = t.title.toLowerCase();
+      final al = t.artist.toLowerCase();
+      final combined = '$tl $al';
+
+      if (qTokens.isNotEmpty) {
+        int combinedHits = 0;
+        int extraArtistHits = 0;
+        for (final tok in qTokens) {
+          final inTitle = tl.contains(tok);
+          final inArtist = al.contains(tok);
+          if (inTitle || inArtist) combinedHits++;
+          if (inArtist && !inTitle) extraArtistHits++;
+        }
+        score += (combinedHits / qTokens.length) * 14.0 + (extraArtistHits > 2 ? 2 : extraArtistHits) * 8.0;
+        if (tl.trim() == q) score += 10.0;
+      }
+
+      if (!wantsMod && (_searchModRe.hasMatch(combined) || _searchKnockoffRe.hasMatch(combined))) {
+        score -= 42.0;
+      }
+      if (!wantsMix && (t.durationSec > 900 || _searchLongMixRe.hasMatch(tl))) {
+        score -= 28.0;
+      }
+      if (t.type == 'song') score += 6.0;
+
+      scored.add((track: t, idx: i, score: score));
+    }
+
+    scored.sort((a, b) {
+      final cmp = b.score.compareTo(a.score);
+      return cmp != 0 ? cmp : a.idx.compareTo(b.idx);
+    });
+    return scored.map((e) => e.track).toList();
+  }
+
   Future<YtmSearchResult> search(String query, String filter) async {
     final q = query.trim();
     if (q.isEmpty) return const YtmSearchResult();
@@ -625,6 +698,61 @@ class YtmInnertubeService {
 
     for (final sec in sections) {
       if (sec is! Map) continue;
+
+      // Also parse YouTube Music's Top Result hero card if present
+      final cardShelf = sec['musicCardShelfRenderer'] as Map?;
+      if (cardShelf != null) {
+        final onTapVid = (cardShelf['onTap']?['watchEndpoint']?['videoId'] as String?) ??
+            (cardShelf['title']?['runs']?[0]?['navigationEndpoint']?['watchEndpoint']?['videoId']
+                as String?);
+        final cardTitle = _runsText(cardShelf['title']).trim();
+        final subRuns = (cardShelf['subtitle']?['runs'] as List? ?? []);
+        final subParts = subRuns
+            .map((r) => (r is Map ? (r['text'] as String? ?? '').trim() : ''))
+            .where((s) => s.isNotEmpty && s != '•' && !_kindRe.hasMatch(s) && !_metricRe.hasMatch(s))
+            .toList();
+        int cardDur = 0;
+        final artistTexts = <String>[];
+        for (final p in subParts) {
+          if (_timeRe.hasMatch(p)) {
+            cardDur = _parseDuration(p);
+          } else if (!RegExp(r'^\d{4}$').hasMatch(p)) {
+            artistTexts.add(p);
+          }
+        }
+        final cardThumb = _extractThumb(cardShelf);
+        if (onTapVid != null && onTapVid.isNotEmpty && (f == 'songs' || f == 'videos' || f == 'all')) {
+          final isVid = f == 'videos';
+          final t = Track(
+            id: onTapVid,
+            title: cardTitle.isNotEmpty ? cardTitle : q,
+            artist: artistTexts.isNotEmpty ? artistTexts.first : 'Unknown',
+            durationSec: cardDur > 0 ? cardDur : 180,
+            thumb: cardThumb.isNotEmpty
+                ? cardThumb
+                : 'https://i.ytimg.com/vi/$onTapVid/hqdefault.jpg',
+            type: isVid ? 'video' : 'song',
+          );
+          if (isVid) {
+            videos.add(t);
+          } else {
+            songs.add(t);
+          }
+        }
+        for (final node in (cardShelf['contents'] as List? ?? [])) {
+          if (node is! Map || node['musicResponsiveListItemRenderer'] is! Map) continue;
+          final item = Map<String, dynamic>.from(node['musicResponsiveListItemRenderer'] as Map);
+          final t = _parseListItemAsTrack(item, forceType: f == 'videos' ? 'video' : '');
+          if (t != null) {
+            if (f == 'videos') {
+              videos.add(t);
+            } else {
+              songs.add(t);
+            }
+          }
+        }
+      }
+
       final shelf = sec['musicShelfRenderer'] as Map?;
       if (shelf == null) continue;
       for (final node in (shelf['contents'] as List? ?? [])) {
@@ -650,8 +778,8 @@ class YtmInnertubeService {
     }
 
     return YtmSearchResult(
-      songs: songs,
-      videos: videos,
+      songs: rankSearchTracks(songs, q),
+      videos: rankSearchTracks(videos, q),
       albums: albums,
       artists: artists,
       playlists: playlists,

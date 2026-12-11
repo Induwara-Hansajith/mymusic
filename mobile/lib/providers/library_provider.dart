@@ -3,6 +3,7 @@ import '../models/track.dart';
 import '../models/playlist.dart';
 import '../services/storage_service.dart';
 import '../services/auth_sync_service.dart';
+import '../services/audio_player_service.dart';
 
 class LibraryProvider extends ChangeNotifier {
   final StorageService _storage = StorageService();
@@ -47,6 +48,11 @@ class LibraryProvider extends ChangeNotifier {
     notifyListeners();
   }
 
+  void refreshFavorites() {
+    _favorites = _storage.getFavorites();
+    notifyListeners();
+  }
+
   bool isDownloaded(String trackId) => _storage.isDownloaded(trackId);
 
   bool isFavorite(dynamic trackOrId) {
@@ -65,6 +71,7 @@ class LibraryProvider extends ChangeNotifier {
     await _storage.toggleFavorite(track);
     _favorites = _storage.getFavorites();
     notifyListeners();
+    AudioPlayerService().refreshNotificationState();
     AuthSyncService().scheduleAutoPush();
   }
 

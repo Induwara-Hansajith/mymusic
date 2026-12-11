@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:math' as math;
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 import 'package:dart_des/dart_des.dart';
@@ -84,53 +85,105 @@ class SaavnService {
     return null;
   }
 
-  Set<String> _tokens(String s) {
-    return _unescapeHtml(s)
+  static const Set<String> _artistStopWords = {
+    'the', 'and', 'for', 'with', 'from', 'feat', 'ft', 'you', 'are', 'was',
+    'various', 'artists', 'artist', 'official', 'music', 'topic', 'vevo',
+  };
+
+  static Set<String> _tokens(String s, {bool stripStopWords = false}) {
+    return _unescapeHtmlStatic(s)
         .toLowerCase()
         .replaceAll(RegExp(r'[^a-z0-9\s]'), ' ')
         .split(RegExp(r'\s+'))
-        .where((w) => w.length >= 2)
+        .where((w) => w.length >= 2 && (!stripStopWords || !_artistStopWords.contains(w)))
         .toSet();
   }
 
   static final RegExp _unwantedModRe = RegExp(
-    r'\b(?:nightcore|slowed|reverb|sped up|instrumental|karaoke|8d audio|8d|lofi flip|cover)\b',
+    r'\b(?:nightcore|slowed|reverb|sped\s*up|instrumental|karaoke|bgm|ringtone|8d\s*audio|8d|lofi|lo-fi|unplugged|reprise|emulation|lullaby|originally\s+performed|originally\s+perfomed|guide\s*melody|off\s*vocal|8[-\s]?bit|16[-\s]?bit|piano|violin|flute|saxophone|cello|music\s*box|orchestra|orchestral|techno|hypertechno|hardtekk|mashup|tribute|parody|cover)\b',
+    caseSensitive: false,
+  );
+  static final RegExp _unwantedVersionRe = RegExp(
+    r'\b(?:piano|violin|guitar|acoustic|instrumental|karaoke|lullaby|melody|8-?bit|16-?bit|emulation|lofi|lo-fi|techno|orchestral|tribute|cover|club|trap|remix|slowed|reverb)\s+version\b',
+    caseSensitive: false,
+  );
+  static final RegExp _unwantedArtistRe = RegExp(
+    r'\b(?:karaoke|instrumental|8-?bit|arcade\s+player|piano\s+guys|atlantic\s+(?:notes|lights)|key\s+by\s+key|capybara\s+piano|lullaby|zzang|lofi|nightcore|tribute)\b',
     caseSensitive: false,
   );
 
-  bool _isAccurateMatch(
+  static bool isAccurateMatch(
     Map<String, dynamic> item,
     String targetTitle,
-    String targetArtist,
-  ) {
-    final candTitle = _unescapeHtml(item['title']?.toString() ?? '');
-    if (!_unwantedModRe.hasMatch(targetTitle) && _unwantedModRe.hasMatch(candTitle)) {
+    String targetArtist, {
+    int expectedDurationSec = 0,
+  }) {
+    final moreInfo = item['more_info'] as Map<String, dynamic>?;
+    final candTitle = _unescapeHtmlStatic(item['title']?.toString() ?? '');
+    final candAlbum = _unescapeHtmlStatic(moreInfo?['album']?.toString() ?? '');
+
+    if (!_unwantedModRe.hasMatch(targetTitle) &&
+        (_unwantedModRe.hasMatch(candTitle) || _unwantedVersionRe.hasMatch(candTitle))) {
       return false;
     }
-    final wantTitleTokens = _tokens(_cleanQuery(targetTitle));
-    final gotTitleTokens = _tokens(_cleanQuery(candTitle));
+    if (!_unwantedModRe.hasMatch(targetTitle) &&
+        RegExp(
+          r'\b(?:instrumental|karaoke|bgm|ringtone|emulation|8-?bit|16-?bit|tribute|cover)\b',
+          caseSensitive: false,
+        ).hasMatch(candAlbum)) {
+      return false;
+    }
+
+    final wantTitleTokens = _tokens(_cleanQueryStatic(targetTitle));
+    final gotTitleTokens = _tokens(_cleanQueryStatic(candTitle));
     if (wantTitleTokens.isEmpty || gotTitleTokens.isEmpty) return false;
 
     final titleOverlap = wantTitleTokens.intersection(gotTitleTokens).length;
     if (titleOverlap == 0) return false;
-    // Require strong title overlap for multi-word titles
-    if (wantTitleTokens.length >= 2 && titleOverlap < (wantTitleTokens.length * 0.5).ceil()) {
+    final minOverlap = wantTitleTokens.length <= 2
+        ? wantTitleTokens.length
+        : math.max(2, (wantTitleTokens.length * 0.75).ceil());
+    if (titleOverlap < minOverlap) return false;
+    if (gotTitleTokens.length > wantTitleTokens.length + 3) return false;
+
+    // Verify performing primary artists/singers (never songwriter credits in more_info['music'])
+    final paNames = (moreInfo?['artistMap']?['primary_artists'] as List? ?? [])
+        .map((a) => (a is Map ? a['name']?.toString() : '') ?? '')
+        .where((s) => s.trim().isNotEmpty)
+        .toList();
+    final singerNames = (moreInfo?['artistMap']?['singers'] as List? ?? [])
+        .map((a) => (a is Map ? a['name']?.toString() : '') ?? '')
+        .where((s) => s.trim().isNotEmpty)
+        .toList();
+    final rawPerformers = paNames.isNotEmpty
+        ? paNames.join(' ')
+        : (singerNames.isNotEmpty
+            ? singerNames.join(' ')
+            : (item['subtitle']?.toString() ?? '').split(RegExp(r'\s+-\s+')).first);
+
+    if (!_unwantedArtistRe.hasMatch(targetArtist) && _unwantedArtistRe.hasMatch(rawPerformers)) {
       return false;
     }
 
-    if (targetArtist.isNotEmpty) {
-      final moreInfo = item['more_info'] as Map<String, dynamic>?;
-      final primaryArtists = (moreInfo?['artistMap']?['primary_artists'] as List? ?? [])
-          .map((a) => (a is Map ? a['name']?.toString() : '') ?? '')
-          .join(' ');
-      final singerStr = moreInfo?['music']?.toString() ?? '';
-      final subtitle = item['subtitle']?.toString() ?? '';
-      final candArtistTokens = _tokens('$primaryArtists $singerStr $subtitle');
-      final wantArtistTokens = _tokens(_cleanQuery(targetArtist));
-      if (wantArtistTokens.isNotEmpty &&
-          candArtistTokens.isNotEmpty &&
-          wantArtistTokens.intersection(candArtistTokens).isEmpty) {
-        return false;
+    final cleanTargetArtist = targetArtist.trim();
+    if (cleanTargetArtist.isNotEmpty &&
+        !RegExp(r'^unknown(?:\s+artist)?$', caseSensitive: false).hasMatch(cleanTargetArtist)) {
+      final candArtistTokens = _tokens(_cleanQueryStatic(rawPerformers), stripStopWords: true);
+      final wantArtistTokens = _tokens(_cleanQueryStatic(cleanTargetArtist), stripStopWords: true);
+      if (wantArtistTokens.isNotEmpty) {
+        if (candArtistTokens.isEmpty || wantArtistTokens.intersection(candArtistTokens).isEmpty) {
+          return false;
+        }
+      }
+    }
+
+    if (expectedDurationSec > 20) {
+      final candDur = int.tryParse(moreInfo?['duration']?.toString() ?? '') ?? 0;
+      if (candDur > 20) {
+        final tolerance = math.max(22.0, expectedDurationSec * 0.25);
+        if ((candDur - expectedDurationSec).abs() > tolerance) {
+          return false;
+        }
       }
     }
     return true;
@@ -139,10 +192,11 @@ class SaavnService {
   Future<List<Track>> search(String query, {int limit = 20}) async {
     final q = query.trim();
     if (q.isEmpty) return [];
+    final wantsMod = _unwantedModRe.hasMatch(q);
 
     try {
       final uri = Uri.parse(
-        '$_baseUrl?__call=search.getResults&_format=json&_marker=0&api_version=4&ctx=android&q=${Uri.encodeComponent(q)}&p=1&n=$limit',
+        '$_baseUrl?__call=search.getResults&_format=json&_marker=0&api_version=4&ctx=web6dot0&q=${Uri.encodeComponent(q)}&p=1&n=$limit',
       );
       final res = await _http.get(uri, headers: _headers).timeout(const Duration(seconds: 3));
       if (res.statusCode != 200) return [];
@@ -164,6 +218,13 @@ class SaavnService {
         String artist = 'Unknown Artist';
         if (artistList != null && artistList.isNotEmpty) {
           artist = artistList.map((a) => a['name']?.toString() ?? '').where((s) => s.isNotEmpty).join(', ');
+        }
+
+        if (!wantsMod &&
+            (_unwantedModRe.hasMatch(title) ||
+                _unwantedVersionRe.hasMatch(title) ||
+                _unwantedArtistRe.hasMatch(artist))) {
+          continue;
         }
 
         var thumb = item['image']?.toString() ?? '';
@@ -189,10 +250,15 @@ class SaavnService {
     }
   }
 
-  Future<SaavnStream?> resolveStream(String title, String artist, {String? directSongId}) async {
+  Future<SaavnStream?> resolveStream(
+    String title,
+    String artist, {
+    String? directSongId,
+    int expectedDurationSec = 0,
+  }) async {
     final cacheKey = (directSongId != null && directSongId.isNotEmpty)
         ? directSongId
-        : '$title - $artist'.toLowerCase();
+        : '${title.toLowerCase()} - ${artist.toLowerCase()}';
     if (_streamCache.containsKey(cacheKey)) {
       return _streamCache[cacheKey];
     }
@@ -209,10 +275,12 @@ class SaavnService {
       final cleanTitle = _cleanQuery(title);
       final cleanArtist = _cleanQuery(artist);
       if (cleanTitle.isEmpty) return null;
-      final query = cleanArtist.isNotEmpty ? '$cleanTitle $cleanArtist' : cleanTitle;
+      final useArtist = cleanArtist.isNotEmpty &&
+          !RegExp(r'^unknown(?:\s+artist)?$', caseSensitive: false).hasMatch(cleanArtist);
+      final query = useArtist ? '$cleanTitle $cleanArtist' : cleanTitle;
 
       final uri = Uri.parse(
-        '$_baseUrl?__call=search.getResults&_format=json&_marker=0&api_version=4&ctx=android&q=${Uri.encodeComponent(query)}&p=1&n=5',
+        '$_baseUrl?__call=search.getResults&_format=json&_marker=0&api_version=4&ctx=web6dot0&q=${Uri.encodeComponent(query)}&p=1&n=8',
       );
       final res = await _http.get(uri, headers: _headers).timeout(const Duration(seconds: 3));
       if (res.statusCode != 200) return null;
@@ -224,7 +292,14 @@ class SaavnService {
       }
 
       for (final rawItem in results.whereType<Map<String, dynamic>>()) {
-        if (!_isAccurateMatch(rawItem, title, artist)) continue;
+        if (!isAccurateMatch(
+          rawItem,
+          title,
+          artist,
+          expectedDurationSec: expectedDurationSec,
+        )) {
+          continue;
+        }
         final moreInfo = rawItem['more_info'] as Map<String, dynamic>?;
         final encUrl = moreInfo?['encrypted_media_url']?.toString() ?? '';
         final has320 = moreInfo?['320kbps'] == 'true' || moreInfo?['320kbps'] == true;
@@ -244,7 +319,7 @@ class SaavnService {
   Future<SaavnStream?> _getSongDetails(String songId) async {
     try {
       final uri = Uri.parse(
-        '$_baseUrl?__call=song.getDetails&_format=json&_marker=0&api_version=4&ctx=android&pids=$songId',
+        '$_baseUrl?__call=song.getDetails&_format=json&_marker=0&api_version=4&ctx=web6dot0&pids=$songId',
       );
       final res = await _http.get(uri, headers: _headers).timeout(const Duration(seconds: 3));
       if (res.statusCode != 200) return null;
@@ -278,14 +353,21 @@ class SaavnService {
     }
   }
 
-  String _cleanQuery(String s) {
-    return s
-        .replaceAll(RegExp(r'\(.*?\)|\[.*?\]'), '')
-        .replaceAll(RegExp(r'feat\..*|ft\..*|official.*', caseSensitive: false), '')
+  static String _cleanQueryStatic(String s) {
+    return _unescapeHtmlStatic(s)
+        .replaceAll(RegExp(r'\(.*?\)|\[.*?\]'), ' ')
+        .replaceAll(
+          RegExp(
+            r'\b(?:feat\.?|ft\.?|official(?:\s+(?:audio|video|music\s+video|lyric(?:s)?\s+video|visualizer))?)\b.*',
+            caseSensitive: false,
+          ),
+          '',
+        )
+        .replaceAll(RegExp(r'\s+'), ' ')
         .trim();
   }
 
-  String _unescapeHtml(String s) {
+  static String _unescapeHtmlStatic(String s) {
     return s
         .replaceAll('&quot;', '"')
         .replaceAll('&amp;', '&')
@@ -293,4 +375,8 @@ class SaavnService {
         .replaceAll('&lt;', '<')
         .replaceAll('&gt;', '>');
   }
+
+  String _cleanQuery(String s) => _cleanQueryStatic(s);
+
+  String _unescapeHtml(String s) => _unescapeHtmlStatic(s);
 }

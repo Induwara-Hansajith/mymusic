@@ -388,6 +388,7 @@ class TrackCardGrid extends StatelessWidget {
       itemBuilder: (_, i) {
         final t = tracks[i];
         return TrackCard(
+          key: ValueKey('tc_${t.id}_$i'),
           track: t,
           index: i,
           playlistId: playlistId,

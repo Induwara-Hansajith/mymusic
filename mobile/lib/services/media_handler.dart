@@ -16,18 +16,43 @@ class MediaNotificationBridge {
   static MediaItem? _pendingActiveItem;
   static PlaybackState? _pendingPlaybackState;
 
+  static const String customActionToggleLike = 'toggle_like';
+
+  static const MediaControl likeControlUnliked = MediaControl(
+    androidIcon: 'drawable/ic_action_favorite_border',
+    label: 'Like',
+    action: MediaAction.custom,
+    customAction: CustomMediaAction(name: customActionToggleLike),
+  );
+
+  static const MediaControl likeControlLiked = MediaControl(
+    androidIcon: 'drawable/ic_action_favorite',
+    label: 'Unlike',
+    action: MediaAction.custom,
+    customAction: CustomMediaAction(name: customActionToggleLike),
+  );
+
   static VoidCallback? onPlay;
   static VoidCallback? onPause;
   static VoidCallback? onStop;
   static void Function(Duration position)? onSeek;
   static VoidCallback? onSkipToNext;
   static VoidCallback? onSkipToPrevious;
+  static VoidCallback? onToggleLike;
   static void Function(int index)? onSkipToQueueItem;
   static void Function(AudioServiceRepeatMode mode)? onSetRepeatMode;
   static void Function(AudioServiceShuffleMode mode)? onSetShuffleMode;
 
   static MyMusicAudioHandler? get handler => _handler;
   static bool get isInitialized => _handler != null;
+
+  @visibleForTesting
+  static PlaybackState? get debugLatestPlaybackState =>
+      _handler?.playbackState.valueOrNull ?? _pendingPlaybackState;
+
+  @visibleForTesting
+  static MediaItem? get debugLatestMediaItem =>
+      _handler?.mediaItem.valueOrNull ?? _pendingActiveItem;
 
   static Future<void> init() async {
     if (_handler != null || _initializing) return;
@@ -76,25 +101,44 @@ class MediaNotificationBridge {
     Track track, {
     String contextTitle = 'My Music',
     Duration? duration,
+    String? lyricLine,
+    String? nextLyricLine,
+    Uri? overrideArtUri,
   }) {
     final normalizedThumb = YtmInnertubeService.upgradeThumbUrl(track.thumb);
     final effectiveDuration = duration != null && duration > Duration.zero
         ? duration
         : (track.durationSec > 0 ? Duration(seconds: track.durationSec) : null);
+    final baseAlbum = (track.album != null && track.album!.isNotEmpty)
+        ? track.album!
+        : contextTitle;
+    final cleanLyric = lyricLine?.trim() ?? '';
+    final cleanNext = nextLyricLine?.trim() ?? '';
+    final hasLyric = cleanLyric.isNotEmpty;
+    final subtitleText = hasLyric ? '♪ $cleanLyric' : track.artist;
+    final albumText = hasLyric
+        ? (cleanNext.isNotEmpty ? '${track.artist} • ♪ $cleanNext' : track.artist)
+        : baseAlbum;
+    final artUri = overrideArtUri ??
+        (normalizedThumb.isNotEmpty ? Uri.tryParse(normalizedThumb) : null);
+
     return MediaItem(
       id: track.id,
-      album: (track.album != null && track.album!.isNotEmpty)
-          ? track.album!
-          : contextTitle,
+      album: albumText,
       title: track.title,
-      artist: track.artist,
+      artist: subtitleText,
+      displayTitle: track.title,
+      displaySubtitle: subtitleText,
+      displayDescription: albumText,
       duration: effectiveDuration,
-      artUri: normalizedThumb.isNotEmpty ? Uri.tryParse(normalizedThumb) : null,
-      artHeaders: const {
-        'User-Agent':
-            'Mozilla/5.0 (Linux; Android 11; Pixel 5) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Mobile Safari/537.36',
-        'Referer': 'https://music.youtube.com/',
-      },
+      artUri: artUri,
+      artHeaders: overrideArtUri != null
+          ? null
+          : const {
+              'User-Agent':
+                  'Mozilla/5.0 (Linux; Android 11; Pixel 5) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Mobile Safari/537.36',
+              'Referer': 'https://music.youtube.com/',
+            },
     );
   }
 
@@ -131,8 +175,22 @@ class MediaNotificationBridge {
     Track track,
     Duration duration, {
     String contextTitle = 'My Music',
+    String? lyricLine,
+    String? nextLyricLine,
+    Uri? overrideArtUri,
   }) {
-    final item = toMediaItem(track, contextTitle: contextTitle, duration: duration);
+    final item = toMediaItem(
+      track,
+      contextTitle: contextTitle,
+      duration: duration,
+      lyricLine: lyricLine,
+      nextLyricLine: nextLyricLine,
+      overrideArtUri: overrideArtUri,
+    );
+    updateActiveMediaItem(item);
+  }
+
+  static void updateActiveMediaItem(MediaItem item) {
     final h = _handler;
     if (h == null) {
       _pendingActiveItem = item;
@@ -153,6 +211,7 @@ class MediaNotificationBridge {
     required bool shuffleEnabled,
     int? queueIndex,
     bool forceIdle = false,
+    bool isLiked = false,
   }) {
     final AudioProcessingState mappedState;
     if (forceIdle) {
@@ -182,6 +241,7 @@ class MediaNotificationBridge {
       MediaControl.skipToPrevious,
       effectivePlaying ? MediaControl.pause : MediaControl.play,
       MediaControl.skipToNext,
+      isLiked ? likeControlLiked : likeControlUnliked,
       MediaControl.stop,
     ];
 
@@ -231,6 +291,7 @@ class MediaNotificationBridge {
     required bool shuffleEnabled,
     int? queueIndex,
     bool forceIdle = false,
+    bool isLiked = false,
   }) {
     final state = buildPlaybackState(
       playing: playing,
@@ -243,6 +304,7 @@ class MediaNotificationBridge {
       shuffleEnabled: shuffleEnabled,
       queueIndex: queueIndex,
       forceIdle: forceIdle,
+      isLiked: isLiked,
     );
     final h = _handler;
     if (h == null) {
@@ -327,6 +389,15 @@ class MyMusicAudioHandler extends BaseAudioHandler with SeekHandler {
   @override
   Future<void> setShuffleMode(AudioServiceShuffleMode shuffleMode) async {
     MediaNotificationBridge.onSetShuffleMode?.call(shuffleMode);
+  }
+
+  @override
+  Future<dynamic> customAction(String name, [Map<String, dynamic>? extras]) async {
+    if (name == MediaNotificationBridge.customActionToggleLike) {
+      MediaNotificationBridge.onToggleLike?.call();
+      return null;
+    }
+    return super.customAction(name, extras);
   }
 
   @override

@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import CosmicEngine from '../src/renderer/cosmic-engine.js';
 import SonaraEngine from '../src/renderer/sonara-engine.js';
 
 test('SonaraEngine: clear() resets all line analysis, active indices, and lyric state', () => {
@@ -93,4 +94,13 @@ test('SonaraEngine: Empty and instrumental tracks display clean status without s
 
   SonaraEngine.syncTime(15);
   assert.equal(SonaraEngine.activeLineIdx, -1);
+});
+
+test('CosmicEngine: direct cosmic-engine.js export matches legacy SonaraEngine shim', () => {
+  assert.ok(CosmicEngine && typeof CosmicEngine.setLyrics === 'function');
+  assert.equal(CosmicEngine, SonaraEngine);
+  CosmicEngine.setLyrics({ synced: [{ t: 0, text: 'Stardust and dreams' }] }, 'cosmic-1');
+  CosmicEngine.syncTime(1);
+  assert.equal(CosmicEngine.activeLineIdx, 0);
+  CosmicEngine.clear();
 });

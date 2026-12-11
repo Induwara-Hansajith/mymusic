@@ -140,27 +140,38 @@ class DownloadService extends ChangeNotifier {
 
     if (track.id.startsWith('saavn:')) {
       final s = await _saavn
-          .resolveStream(track.title, track.artist, directSongId: track.id)
+          .resolveStream(
+            track.title,
+            track.artist,
+            directSongId: track.id,
+            expectedDurationSec: track.durationSec,
+          )
           .timeout(const Duration(seconds: 5), onTimeout: () => null);
       if (s != null && s.url.isNotEmpty) candidates.add(s.url);
     } else {
-      final ytFuture = _yt.resolveStreamCandidates(track.cleanId);
-      final s = await _saavn
-          .resolveStream(track.title, track.artist)
-          .timeout(const Duration(milliseconds: 2800), onTimeout: () => null);
-      if (s != null && s.url.isNotEmpty) candidates.add(s.url);
-      final ytList = await ytFuture;
+      final ytList = await _yt.resolveStreamCandidates(track.cleanId);
       for (final u in ytList) {
         if (!candidates.contains(u)) candidates.add(u);
+      }
+      final s = await _saavn
+          .resolveStream(
+            track.title,
+            track.artist,
+            expectedDurationSec: track.durationSec,
+          )
+          .timeout(const Duration(milliseconds: 2800), onTimeout: () => null);
+      if (s != null && s.url.isNotEmpty && !candidates.contains(s.url)) {
+        candidates.add(s.url);
       }
     }
 
     if (candidates.isEmpty) {
       try {
         final searchCandidates = await _yt
-            .search('${track.title} ${track.artist}', limit: 2)
+            .search('${track.title} ${track.artist}', limit: 4)
             .timeout(const Duration(seconds: 6), onTimeout: () => const []);
         for (final sc in searchCandidates) {
+          if (!YoutubeService.isCandidateMatch(sc, track)) continue;
           final urls = await _yt.resolveStreamCandidates(sc.cleanId);
           for (final u in urls) {
             if (!candidates.contains(u)) candidates.add(u);
@@ -250,7 +261,7 @@ class DownloadService extends ChangeNotifier {
     final sanitizedId = track.id.replaceAll(RegExp(r'[^\w\-]'), '_');
     final fileName = 'track_${sanitizedId}_$index.m4a';
     final headers = url.contains('googlevideo.com')
-        ? <String, String>{'User-Agent': YoutubeService.androidClientUserAgent}
+        ? YoutubeService.headersForStreamUrl(url)
         : <String, String>{};
 
     try {

@@ -502,7 +502,7 @@
       // Update 8D Orbit Angle
       if (this.orbitMode !== 'off' && this.orbitMode !== 'manual') {
         let speed = 0;
-        if (this.orbitMode === 'ear2ear') speed = (Math.PI * 2) / 7.5; // 7.5s sculpted ear-to-ear sweep
+        if (this.orbitMode === 'ear2ear') speed = (Math.PI * 2) / 6.4; // 6.4s crisp ear-to-ear sweep
         else if (this.orbitMode === 'slow') speed = (Math.PI * 2) / 16.0; // 16s cycle
         else if (this.orbitMode === 'club') speed = (Math.PI * 2) / 10.0; // 10s cycle
         else if (this.orbitMode === 'fast') speed = (Math.PI * 2) / 5.0; // 5s cycle
@@ -519,8 +519,14 @@
       }
 
       // Record Comet Tail Positions
-      const curX = Math.sin(this.orbitAngle);
-      const curY = -Math.cos(this.orbitAngle);
+      const rawPan = Math.sin(this.orbitAngle);
+      const isEar = this.orbitMode === 'ear2ear';
+      const curX = isEar
+        ? Math.tanh(rawPan * 2.55 * (this.orbitIntensity || 1.0)) / Math.tanh(2.55)
+        : rawPan;
+      const curY = isEar
+        ? -Math.sqrt(Math.max(0, 1 - curX * curX)) * 0.45
+        : -Math.cos(this.orbitAngle);
       this.cometTrail.push({ x: curX, y: curY, time });
       if (this.cometTrail.length > 24) this.cometTrail.shift();
 
@@ -540,18 +546,18 @@
       // Horizontal pan factor: -1.0 (full Left) to +1.0 (full Right)
       const rawP = Math.sin(angle);
       const P = isEar2Ear
-        ? Math.max(-1, Math.min(1, Math.tanh(rawP * 1.48 * intensity) / Math.tanh(1.48)))
+        ? Math.max(-1, Math.min(1, Math.tanh(rawP * 2.55 * intensity) / Math.tanh(2.55)))
         : Math.max(-1, Math.min(1, rawP * Math.min(1.25, intensity)));
-      // Rear hemisphere factor: 0 (front/sides) to 1.0 (direct rear)
-      const B = Math.max(0, -Math.cos(angle));
+      // Ear-to-Ear stays strictly along lateral ear plane (zero behind-head muffling)
+      const B = isEar2Ear ? 0 : Math.max(0, -Math.cos(angle));
 
       // 3D Distance and Elevation
-      const R = (isEar2Ear ? 1.9 : 2.2) + B * 0.65;
-      const Y = (this.orbitMode === 'off') ? 0 : (isEar2Ear ? 0.22 : 0.35) * Math.sin(angle * 2);
+      const R = isEar2Ear ? 1.15 : (2.2 + B * 0.65);
+      const Y = (this.orbitMode === 'off') ? 0 : (isEar2Ear ? 0.04 : 0.35) * Math.sin(angle * 2);
 
       // Left & Right Soundstage Angles
-      const spread = isEar2Ear ? (Math.PI / 10) : (Math.PI / 6);
-      const baseAngle = isEar2Ear ? Math.atan2(P, Math.cos(angle)) : angle;
+      const spread = isEar2Ear ? (Math.PI / 18) : (Math.PI / 6);
+      const baseAngle = isEar2Ear ? (P * (Math.PI * 0.5)) : angle;
       const angleL = baseAngle - spread;
       const angleR = baseAngle + spread;
 
@@ -562,43 +568,48 @@
 
       // 1. Dual HRTF Panners
       if (this.pannerL.positionX) {
-        this.pannerL.positionX.setTargetAtTime(xL, now, 0.025);
-        this.pannerL.positionY.setTargetAtTime(Y, now, 0.025);
-        this.pannerL.positionZ.setTargetAtTime(zL, now, 0.025);
-        this.pannerR.positionX.setTargetAtTime(xR, now, 0.025);
-        this.pannerR.positionY.setTargetAtTime(Y, now, 0.025);
-        this.pannerR.positionZ.setTargetAtTime(zR, now, 0.025);
+        this.pannerL.positionX.setTargetAtTime(xL, now, 0.02);
+        this.pannerL.positionY.setTargetAtTime(Y, now, 0.02);
+        this.pannerL.positionZ.setTargetAtTime(zL, now, 0.02);
+        this.pannerR.positionX.setTargetAtTime(xR, now, 0.02);
+        this.pannerR.positionY.setTargetAtTime(Y, now, 0.02);
+        this.pannerR.positionZ.setTargetAtTime(zR, now, 0.02);
       } else if (this.pannerL.setPosition) {
         this.pannerL.setPosition(xL, Y, zL);
         this.pannerR.setPosition(xR, Y, zR);
       }
 
       // 2. Dynamic Interaural Level Difference (ILD)
-      const baseBleed = isEar2Ear ? 0.045 : 0.14;
-      const bleed = Math.max(0.03, baseBleed / Math.max(0.75, intensity));
-      const rawL = Math.cos((P + 1) * Math.PI / 4);
-      const rawR = Math.sin((P + 1) * Math.PI / 4);
+      const baseBleed = isEar2Ear ? 0.008 : 0.14;
+      const minBleed = isEar2Ear ? 0.004 : 0.03;
+      const bleed = Math.max(minBleed, baseBleed / Math.max(0.75, intensity));
+      let rawL = Math.cos((P + 1) * Math.PI / 4);
+      let rawR = Math.sin((P + 1) * Math.PI / 4);
+      if (isEar2Ear) {
+        rawL = Math.pow(Math.max(0, rawL), 1.35);
+        rawR = Math.pow(Math.max(0, rawR), 1.35);
+      }
       const gainL = bleed + (1 - bleed) * rawL;
       const gainR = bleed + (1 - bleed) * rawR;
 
       if (this.ildGainL && this.ildGainR) {
-        this.ildGainL.gain.setTargetAtTime(gainL, now, 0.02);
-        this.ildGainR.gain.setTargetAtTime(gainR, now, 0.02);
+        this.ildGainL.gain.setTargetAtTime(gainL, now, 0.015);
+        this.ildGainR.gain.setTargetAtTime(gainR, now, 0.015);
       }
 
       // 3. Dynamic Interaural Time Difference (ITD)
-      const maxDelaySec = (isEar2Ear ? 0.00085 : 0.00065) * Math.min(1.35, intensity);
+      const maxDelaySec = (isEar2Ear ? 0.00095 : 0.00065) * Math.min(1.35, intensity);
       const delayL = (P > 0) ? P * maxDelaySec : 0;
       const delayR = (P < 0) ? (-P) * maxDelaySec : 0;
 
       if (this.itdDelayL && this.itdDelayR) {
-        this.itdDelayL.delayTime.setTargetAtTime(delayL, now, 0.025);
-        this.itdDelayR.delayTime.setTargetAtTime(delayR, now, 0.025);
+        this.itdDelayL.delayTime.setTargetAtTime(delayL, now, 0.02);
+        this.itdDelayR.delayTime.setTargetAtTime(delayR, now, 0.02);
       }
 
       // 4. Rear Pinna & Head Shadowing Occlusion Filters
-      // Drops to 4.5 kHz when behind head
-      const cutoff = (B > 0.05 && this.orbitMode !== 'off')
+      // Circular 8D drops to 4.5 kHz when behind head; Ear-to-Ear keeps bright full-band clarity
+      const cutoff = (B > 0.05 && this.orbitMode !== 'off' && !isEar2Ear)
         ? Math.max(4500, 22050 - B * 17500)
         : 22050;
 
@@ -607,10 +618,10 @@
         this.occlusionR.frequency.setTargetAtTime(cutoff, now, 0.03);
       }
 
-      // 5. Automatic 8D Room Ambience & Distance Depth
+      // 5. Automatic 8D Room Ambience (ultra-dry intimate close-ear sheen for ear2ear)
       if (this.spatial8dWet && this.spatial8dDry) {
         if (this.orbitMode !== 'off') {
-          const wet = 0.22 + B * 0.08; // 22% in front, 30% behind
+          const wet = isEar2Ear ? 0.04 : (0.22 + B * 0.08);
           const dry = Math.sqrt(Math.max(0, 1.0 - wet * 0.65));
           this.spatial8dWet.gain.setTargetAtTime(wet, now, 0.03);
           this.spatial8dDry.gain.setTargetAtTime(dry, now, 0.03);
@@ -976,8 +987,16 @@
 
       // 7. Active Sound Source Orb
       const orbRadius = (this.orbitMode === 'off') ? (maxR * 0.35) : (maxR * 0.88);
-      const orbX = cx + Math.sin(this.orbitAngle) * orbRadius;
-      const orbY = cy - Math.cos(this.orbitAngle) * orbRadius;
+      let orbX;
+      let orbY;
+      if (this.orbitMode === 'ear2ear') {
+        const panE = Math.tanh(Math.sin(this.orbitAngle) * 2.55 * (this.orbitIntensity || 1.0)) / Math.tanh(2.55);
+        orbX = cx + panE * orbRadius;
+        orbY = cy - Math.sqrt(Math.max(0, 1 - panE * panE)) * orbRadius * 0.45;
+      } else {
+        orbX = cx + Math.sin(this.orbitAngle) * orbRadius;
+        orbY = cy - Math.cos(this.orbitAngle) * orbRadius;
+      }
 
       // Outer Energy Glow
       const orbGlow = ctx.createRadialGradient(orbX, orbY, 0, orbX, orbY, 18);

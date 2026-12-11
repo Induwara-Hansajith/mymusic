@@ -7,8 +7,11 @@ import 'package:audio_service/audio_service.dart';
 import 'package:just_audio/just_audio.dart';
 import 'package:audio_session/audio_session.dart';
 import '../models/track.dart';
+import '../models/lyrics.dart';
 import 'media_handler.dart';
 import 'local_audio_proxy.dart';
+import 'lyrics_service.dart';
+import 'notification_visualizer_service.dart';
 import 'youtube_service.dart';
 import 'saavn_service.dart';
 import 'storage_service.dart';
@@ -35,12 +38,16 @@ class AudioPlayerService {
 
   AudioPlayerService._internal() {
     _playerA = AudioPlayer(
+      handleInterruptions: false,
+      handleAudioSessionActivation: false,
       useProxyForRequestHeaders: false,
       audioPipeline: AudioPipeline(
         androidAudioEffects: [_equalizerA, _loudnessA],
       ),
     );
     _playerB = AudioPlayer(
+      handleInterruptions: false,
+      handleAudioSessionActivation: false,
       useProxyForRequestHeaders: false,
       audioPipeline: AudioPipeline(
         androidAudioEffects: [_equalizerB, _loudnessB],
@@ -76,7 +83,7 @@ class AudioPlayerService {
       return AudioSource.file(streamUrl.trim(), tag: mediaItem);
     }
     final Map<String, String>? headers = streamUrl.contains('googlevideo.com')
-        ? const {'User-Agent': YoutubeService.androidClientUserAgent}
+        ? YoutubeService.headersForStreamUrl(streamUrl)
         : null;
     return AudioSource.uri(
       Uri.parse(streamUrl),
@@ -124,6 +131,7 @@ class AudioPlayerService {
   bool _radioEnabled = true;
   bool _isMixing = false;
   bool _autoMixTriggeredForTrack = false;
+  int _mixGeneration = 0;
   Timer? _mixTimer;
   bool _standbyPreloading = false;
   Track? _standbyTrack;
@@ -155,6 +163,19 @@ class AudioPlayerService {
   Duration _pendingResumeDuration = Duration.zero;
   DateTime _lastSessionSaveAt = DateTime.fromMillisecondsSinceEpoch(0);
   final List<String> _recentAutoPlayedIds = [];
+  VoidCallback? onFavoritesChanged;
+  final LyricsService _lyricsService = LyricsService();
+  final NotificationVisualizerService _notifViz = NotificationVisualizerService();
+  LyricsData _notifLyrics = const LyricsData();
+  String? _notifTrackId;
+  int _lastNotifLyricIdx = -99;
+  String? _lastNotifLyricText;
+  String? _lastNotifNextLyricText;
+  Uri? _lastNotifArtUri;
+  bool _notifLyricsEnabled = true;
+  String _notifVizMode = 'random';
+  Timer? _notifVizTimer;
+  bool _notifFrameBusy = false;
 
   final _trackChangeController = StreamController<Track?>.broadcast();
   Stream<Track?> get currentTrackStream => _trackChangeController.stream;
@@ -221,6 +242,7 @@ class AudioPlayerService {
     MediaNotificationBridge.onSeek = (pos) => unawaited(seek(pos));
     MediaNotificationBridge.onSkipToNext = () => unawaited(next());
     MediaNotificationBridge.onSkipToPrevious = () => unawaited(previous());
+    MediaNotificationBridge.onToggleLike = () => unawaited(toggleCurrentTrackFavorite());
     MediaNotificationBridge.onSkipToQueueItem = (idx) => unawaited(playQueueIndex(idx));
     MediaNotificationBridge.onSetRepeatMode = (mode) async {
       final mapped = mode == AudioServiceRepeatMode.one
@@ -242,6 +264,41 @@ class AudioPlayerService {
     try {
       final session = await AudioSession.instance;
       await session.configure(const AudioSessionConfiguration.music());
+      session.becomingNoisyEventStream.listen((_) {
+        unawaited(pause());
+      });
+      bool resumeOnFocusGain = false;
+      session.interruptionEventStream.listen((event) {
+        if (event.begin) {
+          switch (event.type) {
+            case AudioInterruptionType.duck:
+              unawaited(_player.setVolume((_volume * 0.4).clamp(0.0, 1.0)).catchError((_) {}));
+              break;
+            case AudioInterruptionType.pause:
+            case AudioInterruptionType.unknown:
+              if (_player.playing) {
+                resumeOnFocusGain = true;
+                unawaited(pause());
+              }
+              break;
+          }
+        } else {
+          switch (event.type) {
+            case AudioInterruptionType.duck:
+              unawaited(_player.setVolume(_volume).catchError((_) {}));
+              break;
+            case AudioInterruptionType.pause:
+              if (resumeOnFocusGain) {
+                resumeOnFocusGain = false;
+                unawaited(resume());
+              }
+              break;
+            case AudioInterruptionType.unknown:
+              resumeOnFocusGain = false;
+              break;
+          }
+        }
+      });
     } catch (e) {
       debugPrint('[AudioPlayerService] AudioSession init warning: $e');
     }
@@ -268,6 +325,14 @@ class AudioPlayerService {
         if (_usingDeckA != isDeckA) return;
         _playerStateRelay.add(state);
         _syncNotificationState();
+        _syncNotifVisualizerTimer();
+        if (state.playing &&
+            !_isLoading &&
+            _notifVizMode != 'off' &&
+            _lastNotifArtUri == null &&
+            _currentTrack != null) {
+          unawaited(_renderAndPushNotifVizFrame());
+        }
         if (state.processingState == ProcessingState.completed && !_isMixing) {
           final pos = deck.position;
           final dur = deck.duration;
@@ -285,7 +350,7 @@ class AudioPlayerService {
         final t = _currentTrack;
         if (t != null && dur != null && dur > Duration.zero && dur != _lastNotifiedDuration) {
           _lastNotifiedDuration = dur;
-          MediaNotificationBridge.updateDuration(t, dur, contextTitle: _contextTitle);
+          _pushCurrentTrackMediaItem(duration: dur);
         }
       });
 
@@ -324,9 +389,197 @@ class AudioPlayerService {
     unawaited(_syncNativeDsp());
   }
 
+  void refreshNotificationState() {
+    _syncNotificationState();
+  }
+
+  void refreshNotificationLyrics() {
+    _syncNotificationLyricState(_player.position, forcePush: true);
+  }
+
+  @visibleForTesting
+  void setNotificationLyricsForTest(String trackId, LyricsData data) {
+    _notifTrackId = trackId;
+    _notifLyrics = data;
+    _lastNotifLyricIdx = -99;
+    _syncNotificationLyricState(_pendingResumePosition, forcePush: true);
+  }
+
+  void _resetNotifLyricsAndVizState(Track track) {
+    _notifTrackId = track.id;
+    _notifLyrics = const LyricsData();
+    _lastNotifLyricIdx = -99;
+    _lastNotifLyricText = null;
+    _lastNotifNextLyricText = null;
+    _lastNotifArtUri = null;
+  }
+
+  void _resetAndLoadNotifLyricsAndViz(Track track) {
+    _resetNotifLyricsAndVizState(track);
+    unawaited(_prepareNotifTrackAssets(track));
+  }
+
+  Future<void> _prepareNotifTrackAssets(Track track) async {
+    try {
+      await Future.wait([
+        _lyricsService
+            .fetchLyrics(
+              trackId: track.id,
+              title: track.title,
+              artist: track.artist,
+              durationSec: track.durationSec,
+            )
+            .then((data) {
+          if (_currentTrack?.id == track.id) {
+            _notifLyrics = data;
+          }
+        }),
+        _notifViz.prepareTrack(track),
+      ]);
+      if (_currentTrack?.id != track.id) return;
+      _syncNotificationLyricState(_player.position, forcePush: true);
+      if (_notifVizMode != 'off' && _player.playing) {
+        await _renderAndPushNotifVizFrame();
+      }
+    } catch (_) {}
+  }
+
+  void _pushCurrentTrackMediaItem({Duration? duration}) {
+    final track = _currentTrack;
+    if (track == null || track.id.isEmpty) return;
+    final effectiveDur = duration ??
+        ((_player.duration != null && _player.duration! > Duration.zero)
+            ? _player.duration
+            : (_pendingResumeDuration > Duration.zero ? _pendingResumeDuration : null));
+    final item = MediaNotificationBridge.toMediaItem(
+      track,
+      contextTitle: _contextTitle,
+      duration: effectiveDur,
+      lyricLine: _notifLyricsEnabled ? _lastNotifLyricText : null,
+      nextLyricLine: _notifLyricsEnabled ? _lastNotifNextLyricText : null,
+      overrideArtUri: _notifVizMode != 'off' ? _lastNotifArtUri : null,
+    );
+    MediaNotificationBridge.updateActiveMediaItem(item);
+  }
+
+  void _syncNotificationLyricState(Duration pos, {bool forcePush = false}) {
+    final track = _currentTrack;
+    if (track == null || _notifTrackId != track.id) return;
+    if (!_notifLyricsEnabled || _notifLyrics.synced.isEmpty) {
+      final hadText = _lastNotifLyricText != null;
+      _lastNotifLyricIdx = -99;
+      _lastNotifLyricText = null;
+      _lastNotifNextLyricText = null;
+      if (hadText || forcePush) {
+        _pushCurrentTrackMediaItem();
+      }
+      return;
+    }
+
+    int offsetMs = 0;
+    try {
+      offsetMs = _storage.getLyricOffsetMs(track.id);
+    } catch (_) {}
+    final posSec = (pos.inMilliseconds + offsetMs) / 1000.0;
+    final lines = _notifLyrics.synced;
+    int low = 0;
+    int high = lines.length - 1;
+    int activeIdx = -1;
+    while (low <= high) {
+      final mid = (low + high) >> 1;
+      if (lines[mid].timeSec <= posSec) {
+        activeIdx = mid;
+        low = mid + 1;
+      } else {
+        high = mid - 1;
+      }
+    }
+
+    final nextText = (activeIdx >= 0 && activeIdx + 1 < lines.length)
+        ? lines[activeIdx + 1].text
+        : null;
+    final curText = activeIdx >= 0 ? lines[activeIdx].text : null;
+
+    if (!forcePush &&
+        activeIdx == _lastNotifLyricIdx &&
+        curText == _lastNotifLyricText) {
+      return;
+    }
+    _lastNotifLyricIdx = activeIdx;
+    _lastNotifLyricText = curText;
+    _lastNotifNextLyricText = nextText;
+    _pushCurrentTrackMediaItem();
+  }
+
+  void _syncNotifVisualizerTimer() {
+    final shouldRun =
+        _player.playing && !_isLoading && _notifVizMode != 'off' && _currentTrack != null;
+    if (!shouldRun) {
+      _notifVizTimer?.cancel();
+      _notifVizTimer = null;
+      return;
+    }
+    if (_notifVizTimer != null && _notifVizTimer!.isActive) return;
+    _notifVizTimer = Timer.periodic(const Duration(milliseconds: 1800), (_) {
+      unawaited(_renderAndPushNotifVizFrame());
+    });
+  }
+
+  Future<void> _renderAndPushNotifVizFrame() async {
+    final track = _currentTrack;
+    if (track == null ||
+        !_player.playing ||
+        _isLoading ||
+        _notifVizMode == 'off' ||
+        _tryingPlaybackCandidates ||
+        _notifFrameBusy) {
+      return;
+    }
+    _notifFrameBusy = true;
+    try {
+      final posSec = _player.position.inMilliseconds / 1000.0;
+      final uri = await _notifViz.renderToFileUri(
+        track: track,
+        configuredMode: _notifVizMode,
+        positionSec: posSec,
+        hasActiveLyric: _notifLyricsEnabled &&
+            _lastNotifLyricText != null &&
+            _lastNotifLyricText!.isNotEmpty,
+      );
+      if (uri == null || _currentTrack?.id != track.id || _notifVizMode == 'off') {
+        return;
+      }
+      _lastNotifArtUri = uri;
+      _pushCurrentTrackMediaItem();
+    } catch (_) {
+    } finally {
+      _notifFrameBusy = false;
+    }
+  }
+
+  Future<void> toggleCurrentTrackFavorite() async {
+    final track = _currentTrack;
+    if (track == null || track.id.isEmpty) return;
+    try {
+      await _storage.toggleFavorite(track);
+    } catch (_) {
+      return;
+    }
+    _syncNotificationState();
+    onFavoritesChanged?.call();
+    AuthSyncService().scheduleAutoPush();
+  }
+
   void _syncNotificationState({bool forceIdle = false}) {
     final effectivePosition =
         _player.audioSource != null ? _player.position : _pendingResumePosition;
+    bool isLiked = false;
+    try {
+      final track = _currentTrack;
+      if (track != null && track.id.isNotEmpty) {
+        isLiked = _storage.isFavorite(track.id);
+      }
+    } catch (_) {}
     MediaNotificationBridge.updatePlaybackState(
       playing: _isLoading ? true : _player.playing,
       processingState: _player.processingState,
@@ -338,6 +591,7 @@ class AudioPlayerService {
       shuffleEnabled: _player.shuffleModeEnabled,
       queueIndex: _currentIndex >= 0 ? _currentIndex : null,
       forceIdle: forceIdle,
+      isLiked: isLiked,
     );
   }
 
@@ -438,6 +692,9 @@ class AudioPlayerService {
       _djBassPunch = s['djBassPunch'] == true;
       _djBassBoost = (s['djBassBoost'] as num?)?.toDouble().clamp(0.0, 1.0) ?? 0.0;
       _djReverbPreset = s['djReverbPreset'] as String? ?? 'off';
+      _notifLyricsEnabled = s['notifLyrics'] != false;
+      final nv = s['notifViz'] as String? ?? 'random';
+      _notifVizMode = NotificationVisualizerService.validModes.contains(nv) ? nv : 'random';
     } catch (_) {}
   }
 
@@ -447,6 +704,14 @@ class AudioPlayerService {
     _applySpeedAndPitch();
     _applyHardwareDsp();
     _startOrbitLoopIfNeeded();
+    if (_notifVizMode == 'off') {
+      _lastNotifArtUri = null;
+    }
+    _syncNotifVisualizerTimer();
+    _syncNotificationLyricState(_player.position, forcePush: true);
+    if (_notifVizMode != 'off' && _player.playing && !_isLoading) {
+      unawaited(_renderAndPushNotifVizFrame());
+    }
     _dspStateController.add(null);
   }
 
@@ -454,6 +719,8 @@ class AudioPlayerService {
     final track = _currentTrack;
     final dur = _player.duration;
     if (track == null) return;
+
+    _syncNotificationLyricState(pos);
 
     final sec = pos.inSeconds;
     final now = DateTime.now();
@@ -474,26 +741,30 @@ class AudioPlayerService {
         _player.playing &&
         dur != null &&
         dur.inSeconds > 20 &&
+        pos.inSeconds >= (dur.inSeconds * 0.72).round() &&
         _player.loopMode != LoopMode.one) {
       final remaining = dur.inMilliseconds - pos.inMilliseconds;
       final nextIdx = _currentIndex + 1 < _queue.length
           ? _currentIndex + 1
           : (_player.loopMode == LoopMode.all ? 0 : -1);
 
-      if (nextIdx == -1 && _radioEnabled && remaining <= 28000 && remaining > 5000) {
+      if (nextIdx == -1 && _radioEnabled && remaining <= 30000 && remaining > 5000) {
         unawaited(_prefetchRadioIfNeeded());
       }
 
       if (nextIdx >= 0 &&
-          remaining <= 20000 &&
+          remaining <= 28000 &&
           remaining > 2000 &&
           !_standbyPreloading &&
           !_isMixing &&
-          (_standbyTrack == null || _standbyTrack!.id != _queue[nextIdx].id)) {
+          (_standbyTrack == null ||
+              _standbyTrack!.id != _queue[nextIdx].id ||
+              _standbyPlayer.audioSource == null)) {
         unawaited(_preloadStandbyDeck(nextIdx));
       }
 
-      if (!_autoMixTriggeredForTrack &&
+      if (!_isMixing &&
+          !_autoMixTriggeredForTrack &&
           (nextIdx >= 0 || _radioEnabled)) {
         final mixSec = _effectiveMixDurationSec(dur.inSeconds);
         if (remaining > 0 && remaining <= mixSec * 1000) {
@@ -502,7 +773,7 @@ class AudioPlayerService {
               _standbyTrack != null &&
               _standbyTrack!.id == _queue[nextIdx].id &&
               _standbyPlayer.audioSource != null) {
-            _performDualDeckMix(mixSec, nextIdx, _queue[nextIdx]);
+            unawaited(_performDualDeckMix(mixSec, nextIdx, _queue[nextIdx]));
           } else {
             _performSmoothAutoMixFade(mixSec);
           }
@@ -549,33 +820,75 @@ class AudioPlayerService {
     _standbyPreloading = true;
     try {
       final mediaItem = MediaNotificationBridge.toMediaItem(nextTrack, contextTitle: _contextTitle);
-      String? url;
+      final candidateUrls = <String>[];
       final offlinePath = nextTrack.localPath ?? _storage.getDownloadedPath(nextTrack.id);
       if (offlinePath != null && offlinePath.isNotEmpty && File(offlinePath).existsSync()) {
-        url = offlinePath;
+        candidateUrls.add(offlinePath);
       } else if (nextTrack.id.startsWith('saavn:')) {
         final s = await _saavn
-            .resolveStream(nextTrack.title, nextTrack.artist, directSongId: nextTrack.id)
+            .resolveStream(
+              nextTrack.title,
+              nextTrack.artist,
+              directSongId: nextTrack.id,
+              expectedDurationSec: nextTrack.durationSec,
+            )
             .timeout(const Duration(seconds: 4), onTimeout: () => null);
-        url = s?.url;
+        if (s != null && s.url.isNotEmpty) candidateUrls.add(s.url);
       } else {
-        final ytFuture = _yt.resolveStreamCandidates(nextTrack.cleanId);
-        final saavn = await _saavn
-            .resolveStream(nextTrack.title, nextTrack.artist)
-            .timeout(const Duration(milliseconds: 1600), onTimeout: () => null);
-        if (saavn != null && saavn.url.isNotEmpty) {
-          url = saavn.url;
-        } else {
-          final cands = await ytFuture;
-          if (cands.isNotEmpty) url = cands.first;
+        // Resolve the exact YouTube track FIRST so standby preload never swaps the song
+        final cands = await _yt.resolveStreamCandidates(nextTrack.cleanId);
+        candidateUrls.addAll(cands);
+        if (cands.isNotEmpty) {
+          try {
+            final proxied = await LocalAudioProxy().registerDirect(cands.first);
+            if (!candidateUrls.contains(proxied)) candidateUrls.add(proxied);
+          } catch (_) {}
+        }
+        if (candidateUrls.isEmpty) {
+          final bounded = await _yt
+              .resolveBoundedAudioCandidate(nextTrack.cleanId)
+              .timeout(const Duration(seconds: 4), onTimeout: () => null);
+          if (bounded != null && bounded.url.isNotEmpty) {
+            final pUrl = await LocalAudioProxy().registerBounded(
+              url: bounded.url,
+              totalBytes: bounded.totalBytes,
+              contentType: bounded.contentType,
+            );
+            candidateUrls.add(pUrl);
+          } else {
+            final saavn = await _saavn
+                .resolveStream(
+                  nextTrack.title,
+                  nextTrack.artist,
+                  expectedDurationSec: nextTrack.durationSec,
+                )
+                .timeout(const Duration(milliseconds: 2200), onTimeout: () => null);
+            if (saavn != null && saavn.url.isNotEmpty) {
+              candidateUrls.add(saavn.url);
+            }
+          }
         }
       }
-      if (url == null || url.isEmpty || _isMixing) return;
-      await _standbyPlayer.setVolume(0.0);
-      await _standbyPlayer
-          .setAudioSource(buildAudioSource(url, mediaItem), preload: true)
-          .timeout(const Duration(seconds: 10));
-      _standbyTrack = nextTrack;
+      if (candidateUrls.isEmpty || _isMixing) return;
+      for (final url in candidateUrls) {
+        if (_isMixing) return;
+        try {
+          await _standbyPlayer.stop();
+          await _standbyPlayer.setVolume(0.0);
+          await _standbyPlayer
+              .setAudioSource(
+                buildAudioSource(url, mediaItem),
+                initialPosition: Duration.zero,
+                preload: true,
+              )
+              .timeout(const Duration(seconds: 10));
+          _standbyTrack = nextTrack;
+          return;
+        } catch (e) {
+          debugPrint('[AudioPlayerService] Standby candidate failed: $e');
+        }
+      }
+      _standbyTrack = null;
     } catch (e) {
       debugPrint('[AudioPlayerService] Standby preload skipped: $e');
       _standbyTrack = null;
@@ -591,7 +904,7 @@ class AudioPlayerService {
     if (_autoMixMode == 'crossfade') {
       return _crossfadeDuration.clamp(1, 15);
     }
-    final base = trackDurSec < 150 ? 5 : 7;
+    final base = trackDurSec < 150 ? 6 : 8;
     if (_autoMixStyle == 'quick') return 3;
     if (_autoMixStyle == 'club') return math.min(12, base + 3);
     if (_autoMixStyle == 'echo') return math.min(10, base + 2);
@@ -620,142 +933,221 @@ class AudioPlayerService {
     } catch (_) {}
   }
 
-  void _performDualDeckMix(int mixSec, int nextIdx, Track nextTrack) {
+  Future<void> _performDualDeckMix(int mixSec, int nextIdx, Track nextTrack) async {
     _mixTimer?.cancel();
+    final mixId = ++_mixGeneration;
     _isMixing = true;
     _dspStateController.add(null);
 
     final outDeck = _player;
     final inDeck = _standbyPlayer;
     bool swappedMeta = false;
+    bool inDeckFailed = false;
 
-    unawaited(() async {
+    try {
+      await Future.wait([
+        inDeck.setLoopMode(outDeck.loopMode),
+        inDeck.setShuffleModeEnabled(outDeck.shuffleModeEnabled),
+        inDeck.setSpeed(_speed),
+        inDeck.setPitch(_pitchLock ? 1.0 : _speed),
+        inDeck.setVolume(0.0),
+      ]);
+      if (mixId != _mixGeneration || !_isMixing) return;
+
       try {
-        await inDeck.setLoopMode(outDeck.loopMode);
-        await inDeck.setShuffleModeEnabled(outDeck.shuffleModeEnabled);
-        await inDeck.setSpeed(_speed);
-        await inDeck.setPitch(_pitchLock ? 1.0 : _speed);
-        await inDeck.setVolume(0.0);
-        unawaited(inDeck.play().catchError((_) {}));
-      } catch (e) {
-        debugPrint('[AudioPlayerService] Dual-deck start error: $e');
+        final session = await AudioSession.instance;
+        await session.setActive(true);
+      } catch (_) {}
+
+      unawaited(
+        inDeck.play().catchError((Object e) {
+          inDeckFailed = true;
+          debugPrint('[AudioPlayerService] Dual-deck inDeck play error: $e');
+        }),
+      );
+    } catch (e) {
+      debugPrint('[AudioPlayerService] Dual-deck start error: $e');
+      inDeckFailed = true;
+    }
+
+    if (inDeckFailed) {
+      if (mixId == _mixGeneration) {
+        _isMixing = false;
+        _standbyTrack = null;
+        await playTrack(
+          nextTrack,
+          index: nextIdx,
+          fadeIn: true,
+          isAutoAdvance: true,
+        );
       }
-    }());
+      return;
+    }
 
     const totalSteps = 24;
     final stepMs = math.max(55, (mixSec * 1000 / totalSteps).round());
     int step = 0;
+    bool finished = false;
+    bool tickBusy = false;
 
     _mixTimer = Timer.periodic(Duration(milliseconds: stepMs), (timer) async {
-      step++;
-      final t = (step / totalSteps).clamp(0.0, 1.0);
-      final outCurve = math.pow(math.cos(t * math.pi * 0.5), 0.78).toDouble();
-      final inCurve = math.pow(math.sin(t * math.pi * 0.5), 1.15).toDouble();
-      final boost = 1.0 + 0.08 * math.sin(t * math.pi);
-
-      final outVol = (_volume * outCurve * boost).clamp(0.0, 1.0);
-      final inVol = (_volume * inCurve * boost).clamp(0.0, 1.0);
-
-      try {
-        await outDeck.setVolume(outVol);
-        await inDeck.setVolume(inVol);
-      } catch (_) {}
-
-      // Real-time 200Hz bass-swap + LPF sweep on native Media3 PCM processor
-      if (_autoMixStyle != 'quick') {
-        final double outBass = t >= 0.5 ? -22.0 * ((t - 0.5) * 2.0) : 0.0;
-        final double inBass = t < 0.5 ? -22.0 * (1.0 - t * 2.0) : 0.0;
-        final double outLpf = t >= 0.32
-            ? math.max(380.0, 22050.0 - math.pow((t - 0.32) / 0.68, 1.55) * 21500.0)
-            : 22050.0;
-        final double inLpf = (_autoMixStyle == 'club' && t < 0.45)
-            ? 1400.0 + math.pow(t / 0.45, 1.3) * 20650.0
-            : 22050.0;
-        unawaited(_setDeckMixFilter(outDeck, outBass, outLpf));
-        unawaited(_setDeckMixFilter(inDeck, inBass, inLpf));
+      if (finished || !_isMixing || mixId != _mixGeneration) {
+        timer.cancel();
+        return;
       }
-
-      if (!swappedMeta && t >= 0.5) {
-        swappedMeta = true;
-        _usingDeckA = !_usingDeckA;
-        _currentIndex = nextIdx;
-        _currentTrack = nextTrack;
-        _lastNotifiedDuration = null;
-        _statsRecordedForTrackId = null;
-        _autoMixTriggeredForTrack = false;
-        _standbyTrack = null;
-          _recordRecentAutoPlay(nextTrack.cleanId);
-        _trackChangeController.add(_currentTrack);
-        _playerStateRelay.add(inDeck.playerState);
-        _positionRelay.add(inDeck.position);
-        _durationRelay.add(inDeck.duration);
-        MediaNotificationBridge.updateNowPlaying(
-          track: nextTrack,
-          contextTitle: _contextTitle,
-          queue: _queue,
-          currentIndex: _currentIndex,
-          duration: inDeck.duration,
-        );
-        _syncNotificationState();
-        unawaited(_applyHardwareDsp());
-        _storage.addRecent(nextTrack).catchError((_) {});
-        unawaited(saveSessionNow());
-      }
-
-      if (step >= totalSteps) {
+      if (inDeckFailed && !swappedMeta) {
+        finished = true;
         timer.cancel();
         _isMixing = false;
-        try {
-          await outDeck.stop();
-          await outDeck.setVolume(0.0);
-        } catch (_) {}
+        _standbyTrack = null;
         unawaited(_clearDeckMixFilter(outDeck));
         unawaited(_clearDeckMixFilter(inDeck));
+        await playTrack(
+          nextTrack,
+          index: nextIdx,
+          fadeIn: true,
+          isAutoAdvance: true,
+        );
+        return;
+      }
+      if (tickBusy) return;
+      tickBusy = true;
+      try {
+        step++;
+        final t = (step / totalSteps).clamp(0.0, 1.0);
+        final outCurve = math.pow(math.cos(t * math.pi * 0.5), 0.95).toDouble();
+        final inCurve = math.pow(math.sin(t * math.pi * 0.5), 0.85).toDouble();
+        final boost = 1.0 + 0.08 * math.sin(t * math.pi);
+
+        final outVol = (_volume * outCurve * boost).clamp(0.0, 1.0);
+        final inVol = (_volume * inCurve * boost).clamp(0.0, 1.0);
+
         try {
-          await inDeck.setVolume(_volume);
+          await outDeck.setVolume(outVol);
+          await inDeck.setVolume(inVol);
         } catch (_) {}
-        _dspStateController.add(null);
+
+        // Real-time 200Hz bass-swap + LPF sweep on native Media3 PCM processor
+        if (_autoMixStyle != 'quick') {
+          final double outBass = t >= 0.5 ? -22.0 * ((t - 0.5) * 2.0) : 0.0;
+          final double inBass = t < 0.5 ? -22.0 * (1.0 - t * 2.0) : 0.0;
+          final double outLpf = t >= 0.22
+              ? math.max(400.0, 18000.0 - math.pow((t - 0.22) / 0.78, 1.35) * 17600.0)
+              : 22050.0;
+          final double inLpf = ((_autoMixStyle == 'club' || _autoMixStyle == 'smart') && t < 0.38)
+              ? 1600.0 + math.pow(t / 0.38, 1.25) * 20450.0
+              : 22050.0;
+          unawaited(_setDeckMixFilter(outDeck, outBass, outLpf));
+          unawaited(_setDeckMixFilter(inDeck, inBass, inLpf));
+        }
+
+        if (!swappedMeta && t >= 0.5) {
+          swappedMeta = true;
+          _usingDeckA = !_usingDeckA;
+          _currentIndex = nextIdx;
+          _currentTrack = nextTrack;
+          _lastNotifiedDuration = null;
+          _statsRecordedForTrackId = null;
+          _standbyTrack = null;
+          _recordRecentAutoPlay(nextTrack.cleanId);
+          _trackChangeController.add(_currentTrack);
+          _playerStateRelay.add(inDeck.playerState);
+          _positionRelay.add(inDeck.position);
+          _durationRelay.add(inDeck.duration);
+          MediaNotificationBridge.updateNowPlaying(
+            track: nextTrack,
+            contextTitle: _contextTitle,
+            queue: _queue,
+            currentIndex: _currentIndex,
+            duration: inDeck.duration,
+          );
+          _syncNotificationState();
+          _resetAndLoadNotifLyricsAndViz(nextTrack);
+          _syncNotifVisualizerTimer();
+          unawaited(_applyHardwareDsp());
+          _storage.addRecent(nextTrack).catchError((_) {});
+          unawaited(saveSessionNow());
+        }
+
+        if (step >= totalSteps) {
+          finished = true;
+          timer.cancel();
+          _isMixing = false;
+          _autoMixTriggeredForTrack = false;
+          try {
+            await outDeck.stop();
+            await outDeck.setVolume(0.0);
+          } catch (_) {}
+          unawaited(_clearDeckMixFilter(outDeck));
+          unawaited(_clearDeckMixFilter(inDeck));
+          try {
+            await inDeck.setVolume(_volume);
+          } catch (_) {}
+          _dspStateController.add(null);
+        }
+      } finally {
+        tickBusy = false;
       }
     });
   }
 
   void _performSmoothAutoMixFade(int mixSec) {
     _mixTimer?.cancel();
+    final mixId = ++_mixGeneration;
     _isMixing = true;
     _dspStateController.add(null);
 
     const steps = 16;
     final stepMs = math.max(80, (mixSec * 1000 / 2 / steps).round());
     int i = 0;
+    bool finished = false;
+    bool tickBusy = false;
 
     _mixTimer = Timer.periodic(Duration(milliseconds: stepMs), (timer) async {
-      i++;
-      final frac = (i / steps).clamp(0.0, 1.0);
-      final vol = _volume * math.cos(frac * math.pi / 2);
-      try {
-        await _player.setVolume(vol.clamp(0.05, 1.0));
-      } catch (_) {}
-
-      if (i >= steps) {
+      if (finished || !_isMixing || mixId != _mixGeneration) {
         timer.cancel();
-        await next(auto: true, fadeInAfter: true);
+        return;
+      }
+      if (tickBusy) return;
+      tickBusy = true;
+      try {
+        i++;
+        final frac = (i / steps).clamp(0.0, 1.0);
+        final vol = _volume * math.cos(frac * math.pi / 2);
+        try {
+          await _player.setVolume(vol.clamp(0.05, 1.0));
+        } catch (_) {}
+
+        if (i >= steps) {
+          finished = true;
+          timer.cancel();
+          if (mixId == _mixGeneration) {
+            await next(auto: true, fadeInAfter: true);
+          }
+        }
+      } finally {
+        tickBusy = false;
       }
     });
   }
 
   Future<void> _fadeInPlayer() async {
+    final startMixId = _mixGeneration;
     const steps = 12;
     for (int i = 1; i <= steps; i++) {
+      if (_mixGeneration != startMixId) return;
       final vol = _volume * math.sin((i / steps) * math.pi / 2);
       try {
         await _player.setVolume(vol.clamp(0.0, 1.0));
       } catch (_) {}
       await Future.delayed(const Duration(milliseconds: 70));
     }
+    if (_mixGeneration != startMixId) return;
     try {
       await _player.setVolume(_volume);
     } catch (_) {}
     _isMixing = false;
+    _autoMixTriggeredForTrack = false;
     _dspStateController.add(null);
   }
 
@@ -787,6 +1179,7 @@ class AudioPlayerService {
       duration: _pendingResumeDuration,
     );
     _syncNotificationState();
+    _resetNotifLyricsAndVizState(track);
   }
 
   Future<void> setVolume(double v) async {
@@ -1015,7 +1408,7 @@ class AudioPlayerService {
     }
     final periodSec = _dj8DMode == 'fast'
         ? 5.0
-        : (_dj8DMode == 'ear2ear' ? 7.5 : (_dj8DMode == 'club' ? 10.0 : 16.0));
+        : (_dj8DMode == 'ear2ear' ? 6.4 : (_dj8DMode == 'club' ? 10.0 : 16.0));
     const tickMs = 50;
     final step = (2 * math.pi) / (periodSec * 1000 / tickMs);
     _orbitTimer = Timer.periodic(const Duration(milliseconds: tickMs), (_) async {
@@ -1121,6 +1514,10 @@ class AudioPlayerService {
       _dspStateController.add(null);
 
       // just_audio's play() Future resolves only on completion, pause, or stop.
+      try {
+        final session = await AudioSession.instance;
+        await session.setActive(true);
+      } catch (_) {}
       unawaited(
         _player.play().catchError((Object e, StackTrace st) {
           debugPrint('[AudioPlayerService] Playback error ($debugLabel): $e');
@@ -1174,6 +1571,7 @@ class AudioPlayerService {
     Duration? initialPosition,
   }) async {
     final reqId = ++_playRequestId;
+    _mixGeneration++;
     _mixTimer?.cancel();
     _autoMixTriggeredForTrack = false;
     _standbyTrack = null;
@@ -1227,6 +1625,8 @@ class AudioPlayerService {
       currentIndex: _currentIndex,
     );
     _syncNotificationState();
+    _resetAndLoadNotifLyricsAndViz(track);
+    _syncNotifVisualizerTimer();
     _tryingPlaybackCandidates = true;
 
     try {
@@ -1256,7 +1656,12 @@ class AudioPlayerService {
 
       if (track.id.startsWith('saavn:')) {
         final saavnStream = await _saavn
-            .resolveStream(track.title, track.artist, directSongId: track.id)
+            .resolveStream(
+              track.title,
+              track.artist,
+              directSongId: track.id,
+              expectedDurationSec: track.durationSec,
+            )
             .timeout(const Duration(seconds: 4), onTimeout: () => null);
         if (reqId != _playRequestId) return;
         if (saavnStream != null && saavnStream.url.isNotEmpty) {
@@ -1273,28 +1678,17 @@ class AudioPlayerService {
           }
         }
       } else {
-        // Resolve Saavn (strict match, capped fast) & YouTube concurrently
-        final ytFuture = _yt.resolveStreamCandidates(track.cleanId);
-        final saavnStream = await _saavn
-            .resolveStream(track.title, track.artist)
-            .timeout(const Duration(milliseconds: 1600), onTimeout: () => null);
-        if (reqId != _playRequestId) return;
+        // Resolve the exact YouTube track FIRST while warming strict Saavn fallback in parallel
+        final saavnFuture = _saavn
+            .resolveStream(
+              track.title,
+              track.artist,
+              expectedDurationSec: track.durationSec,
+            )
+            .timeout(const Duration(milliseconds: 2500), onTimeout: () => null)
+            .catchError((_) => null);
 
-        if (saavnStream != null && saavnStream.url.isNotEmpty) {
-          tried.add(saavnStream.url);
-          if (await _tryStartCandidate(
-            track,
-            saavnStream.url,
-            mediaItem,
-            fadeIn,
-            reqId,
-            initialPosition: initialPosition,
-          )) {
-            return;
-          }
-        }
-
-        final ytCandidates = await ytFuture;
+        final ytCandidates = await _yt.resolveStreamCandidates(track.cleanId);
         if (reqId != _playRequestId) return;
         for (final url in ytCandidates) {
           if (tried.contains(url)) continue;
@@ -1351,42 +1745,36 @@ class AudioPlayerService {
             return;
           }
         }
-      }
 
-      // Alternate YouTube video by title + artist AND primary artist Saavn retry
-      if (reqId != _playRequestId) return;
-      final primaryArtist = track.artist.split(RegExp(r'[,&]|feat\.|ft\.', caseSensitive: false)).first.trim();
-      final altFutures = await Future.wait([
-        _yt
-            .search('${track.title} $primaryArtist', limit: 3)
-            .timeout(const Duration(seconds: 5), onTimeout: () => const <Track>[]),
-        if (!track.id.startsWith('saavn:') && primaryArtist.isNotEmpty)
-          _saavn
-              .resolveStream(track.title, primaryArtist)
-              .timeout(const Duration(seconds: 3), onTimeout: () => null)
-        else
-          Future<SaavnStream?>.value(null),
-      ]);
-
-      final altSaavn = altFutures[1] as SaavnStream?;
-      if (altSaavn != null && altSaavn.url.isNotEmpty && !tried.contains(altSaavn.url)) {
-        tried.add(altSaavn.url);
-        if (await _tryStartCandidate(
-          track,
-          altSaavn.url,
-          mediaItem,
-          fadeIn,
-          reqId,
-          initialPosition: initialPosition,
-        )) {
-          return;
+        // True fallback to strict Saavn match ONLY if all YouTube candidates for track.cleanId failed
+        final saavnStream = await saavnFuture;
+        if (reqId != _playRequestId) return;
+        if (saavnStream != null && saavnStream.url.isNotEmpty && !tried.contains(saavnStream.url)) {
+          tried.add(saavnStream.url);
+          if (await _tryStartCandidate(
+            track,
+            saavnStream.url,
+            mediaItem,
+            fadeIn,
+            reqId,
+            initialPosition: initialPosition,
+          )) {
+            return;
+          }
         }
       }
 
-      final searchCandidates = altFutures[0] as List<Track>;
+      // Strictly verified alternate YouTube video retry only (never play an unrelated track)
+      if (reqId != _playRequestId) return;
+      final primaryArtist = track.artist.split(RegExp(r'[,&]|feat\.|ft\.', caseSensitive: false)).first.trim();
+      final searchCandidates = await _yt
+          .search('${track.title} $primaryArtist', limit: 5)
+          .timeout(const Duration(seconds: 5), onTimeout: () => const <Track>[]);
+
       for (final sc in searchCandidates) {
         if (reqId != _playRequestId) return;
         if (sc.cleanId == track.cleanId) continue;
+        if (!YoutubeService.isCandidateMatch(sc, track)) continue;
         final urls = await _yt.resolveStreamCandidates(sc.cleanId);
         for (final u in urls) {
           if (tried.contains(u)) continue;
@@ -1394,6 +1782,28 @@ class AudioPlayerService {
           if (await _tryStartCandidate(
             track,
             u,
+            mediaItem,
+            fadeIn,
+            reqId,
+            initialPosition: initialPosition,
+          )) {
+            return;
+          }
+        }
+        final altBounded = await _yt
+            .resolveBoundedAudioCandidate(sc.cleanId)
+            .timeout(const Duration(seconds: 4), onTimeout: () => null);
+        if (reqId != _playRequestId) return;
+        if (altBounded != null && altBounded.url.isNotEmpty) {
+          final pUrl = await LocalAudioProxy().registerBounded(
+            url: altBounded.url,
+            totalBytes: altBounded.totalBytes,
+            contentType: altBounded.contentType,
+          );
+          if (reqId != _playRequestId) return;
+          if (await _tryStartCandidate(
+            track,
+            pUrl,
             mediaItem,
             fadeIn,
             reqId,
@@ -1552,6 +1962,7 @@ class AudioPlayerService {
   Future<void> stop() async {
     await saveSessionNow();
     _playRequestId++;
+    _mixGeneration++;
     _mixTimer?.cancel();
     _isLoading = false;
     _isMixing = false;
@@ -1561,6 +1972,13 @@ class AudioPlayerService {
     unawaited(_clearDeckMixFilter(_playerA));
     unawaited(_clearDeckMixFilter(_playerB));
     _dspStateController.add(null);
+    _notifVizTimer?.cancel();
+    _notifVizTimer = null;
+    _lastNotifArtUri = null;
+    _lastNotifLyricText = null;
+    _lastNotifNextLyricText = null;
+    _pushCurrentTrackMediaItem();
+    unawaited(_notifViz.cleanupAllFrames());
     _syncNotificationState(forceIdle: true);
   }
 
@@ -1575,11 +1993,13 @@ class AudioPlayerService {
     if (_player.audioSource == null && _currentTrack != null) {
       _pendingResumePosition =
           position < Duration.zero ? Duration.zero : position;
+      _syncNotificationLyricState(_pendingResumePosition);
       _syncNotificationState();
       await saveSessionNow();
       return;
     }
     await _player.seek(position);
+    _syncNotificationLyricState(position, forcePush: true);
     _syncNotificationState();
     unawaited(saveSessionNow());
   }

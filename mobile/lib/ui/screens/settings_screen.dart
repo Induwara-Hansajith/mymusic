@@ -10,6 +10,7 @@ import '../../services/auth_sync_service.dart';
 import '../../services/download_service.dart';
 import '../../services/thumb_cache_manager.dart';
 import '../../services/storage_service.dart';
+import '../../services/notification_visualizer_service.dart';
 import '../theme.dart';
 import '../widgets/auth_modal.dart';
 import '../widgets/desktop_widgets.dart';
@@ -635,7 +636,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 ),
                 items: const [
                   DropdownMenuItem(value: 'random', child: Text('🔀 Auto-Randomize per Song')),
-                  DropdownMenuItem(value: 'cinematic', child: Text('✨ Cinematic Story (SONARA AI)')),
+                  DropdownMenuItem(value: 'cinematic', child: Text('✨ Cinematic Story (My Music Cosmic Engine)')),
                   DropdownMenuItem(value: 'apple-music', child: Text('🎵 Apple Music Kinetic Blur')),
                   DropdownMenuItem(value: 'verci-visual', child: Text('✨ Verci Visual (Animated Emojis)')),
                   DropdownMenuItem(value: 'verci-chat', child: Text('💬 Verci iMessage Chat Bubbles')),
@@ -652,6 +653,60 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 ],
                 onChanged: (v) {
                   if (v != null) theme.setLyricsStyle(v);
+                },
+              ),
+              const Divider(color: AppTheme.line, height: 22),
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                title: const Text(
+                  'Lock-Screen Notification Lyrics',
+                  style: TextStyle(color: AppTheme.text, fontSize: 14, fontWeight: FontWeight.w600),
+                ),
+                subtitle: const Text(
+                  'Display live synced lyrics inside the lock-screen & notification panel',
+                  style: TextStyle(color: AppTheme.muted, fontSize: 12),
+                ),
+                value: theme.notifLyrics,
+                activeThumbColor: Colors.white,
+                activeTrackColor: theme.accent,
+                onChanged: (v) => theme.setNotifLyrics(v),
+              ),
+              const SizedBox(height: 8),
+              const Text(
+                'Lock-Screen & Notification Visualizer',
+                style: TextStyle(color: AppTheme.text, fontSize: 14, fontWeight: FontWeight.w600),
+              ),
+              const SizedBox(height: 6),
+              DropdownButtonFormField<String>(
+                key: ValueKey(
+                  'settings_notif_viz_${NotificationVisualizerService.validModes.contains(theme.notifViz) ? theme.notifViz : 'random'}',
+                ),
+                initialValue: NotificationVisualizerService.validModes.contains(theme.notifViz)
+                    ? theme.notifViz
+                    : 'random',
+                isExpanded: true,
+                dropdownColor: const Color(0xFF101420),
+                style: const TextStyle(color: AppTheme.text, fontSize: 13.5),
+                decoration: InputDecoration(
+                  filled: true,
+                  fillColor: AppTheme.bg3,
+                  contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                  border: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(10),
+                    borderSide: const BorderSide(color: AppTheme.glassBorder),
+                  ),
+                ),
+                items: const [
+                  DropdownMenuItem(value: 'random', child: Text('🔀 Randomize Visualizers')),
+                  DropdownMenuItem(value: 'particles', child: Text('✨ Cosmic Particles')),
+                  DropdownMenuItem(value: 'stardust', child: Text('🌟 Stardust Nebula')),
+                  DropdownMenuItem(value: 'bokeh', child: Text('🫧 Ambient Bokeh')),
+                  DropdownMenuItem(value: 'waves', child: Text('〰️ Aurora Waves')),
+                  DropdownMenuItem(value: 'bars', child: Text('📊 Beat Spectrum Bars')),
+                  DropdownMenuItem(value: 'off', child: Text('🖼️ Album Art Only (Off)')),
+                ],
+                onChanged: (v) {
+                  if (v != null) theme.setNotifViz(v);
                 },
               ),
             ],

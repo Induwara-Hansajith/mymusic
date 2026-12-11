@@ -416,6 +416,8 @@ class StorageService {
       'automixDuration': map['automixDuration'] ?? 'auto',
       'crossfadeDuration': (map['crossfadeDuration'] as num?)?.toInt() ?? 6,
       'lyricsStyle': map['lyricsStyle'] as String? ?? 'random',
+      'notifLyrics': map['notifLyrics'] as bool? ?? true,
+      'notifViz': map['notifViz'] as String? ?? 'random',
       'dj8DMode': map['dj8DMode'] as String? ?? 'off',
       'djStereoWidth': (map['djStereoWidth'] as num?)?.toDouble() ?? 1.0,
       'djFilter': (map['djFilter'] as num?)?.toDouble() ?? 0.0,

@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 import 'package:just_audio/just_audio.dart';
 import '../../models/track.dart';
@@ -44,6 +45,8 @@ class _NowPlayingSheetState extends State<NowPlayingSheet>
   int _lastLyricsTab = 0;
   bool _userScrollingLyrics = false;
   Timer? _resumeCenterTimer;
+  static const MethodChannel _nativeChannel = MethodChannel('com.induw.mymusic/native');
+  bool _keepAwakeActive = false;
 
   static const Set<String> _validLyricsStyles = {
     'random',
@@ -118,9 +121,20 @@ class _NowPlayingSheetState extends State<NowPlayingSheet>
   @override
   void dispose() {
     _resumeCenterTimer?.cancel();
+    unawaited(_syncKeepAwake(false));
     _animCtrl.dispose();
     _lyricsCtrl.dispose();
     super.dispose();
+  }
+
+  Future<void> _syncKeepAwake(bool want) async {
+    if (_keepAwakeActive == want) return;
+    _keepAwakeActive = want;
+    try {
+      await _nativeChannel.invokeMethod('setKeepScreenOn', {'enable': want});
+    } catch (_) {
+      // Safe no-op in widget tests or platforms without the native handler.
+    }
   }
 
   void _syncLyricKeys(String trackId, int count) {
@@ -220,7 +234,7 @@ class _NowPlayingSheetState extends State<NowPlayingSheet>
     if (!lowRes && !_animCtrl.isAnimating) _animCtrl.repeat();
 
     return Container(
-      height: MediaQuery.of(context).size.height * 0.96,
+      height: MediaQuery.of(context).size.height * (_tab == 1 ? 0.985 : 0.96),
       decoration: const BoxDecoration(
         color: AppTheme.bg,
         borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
@@ -262,8 +276,10 @@ class _NowPlayingSheetState extends State<NowPlayingSheet>
               ),
             ),
 
-          SafeArea(
-            child: Column(
+          Material(
+            type: MaterialType.transparency,
+            child: SafeArea(
+              child: Column(
               children: [
                 // Desktop `.fs-header`
                 Padding(
@@ -349,6 +365,7 @@ class _NowPlayingSheetState extends State<NowPlayingSheet>
                 ),
               ],
             ),
+            ),
           ),
         ],
       ),
@@ -365,6 +382,7 @@ class _NowPlayingSheetState extends State<NowPlayingSheet>
     if (_tab != 1) {
       _lastLyricsTab = _tab;
     }
+    unawaited(_syncKeepAwake(_tab == 1));
     if (_tab == 0) {
       return _buildStageTab(context, player, library, theme, track);
     }
@@ -799,7 +817,7 @@ class _NowPlayingSheetState extends State<NowPlayingSheet>
     }
 
     return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
+      padding: const EdgeInsets.fromLTRB(12, 4, 12, 10),
       child: Column(
         children: [
           // Style Picker + Translate + Timing Offset Controls
@@ -824,7 +842,7 @@ class _NowPlayingSheetState extends State<NowPlayingSheet>
                   ),
                   items: const [
                     DropdownMenuItem(value: 'random', child: Text('🔀 Auto-Randomize')),
-                    DropdownMenuItem(value: 'cinematic', child: Text('✨ SONARA Cinematic')),
+                    DropdownMenuItem(value: 'cinematic', child: Text('✨ My Music Cosmic Engine')),
                     DropdownMenuItem(value: 'apple-music', child: Text('🎵 Apple Music Blur')),
                     DropdownMenuItem(value: 'verci-visual', child: Text('✨ Verci Visual')),
                     DropdownMenuItem(value: 'verci-chat', child: Text('💬 Verci iMessage')),
@@ -1046,7 +1064,7 @@ class _NowPlayingSheetState extends State<NowPlayingSheet>
                               textAlign: TextAlign.center,
                               style: const TextStyle(
                                 color: AppTheme.text,
-                                fontSize: 16,
+                                fontSize: 18.5,
                                 height: 1.85,
                                 fontWeight: FontWeight.w500,
                               ),
@@ -1092,7 +1110,7 @@ class _NowPlayingSheetState extends State<NowPlayingSheet>
               curve: animCurve,
               margin: const EdgeInsets.symmetric(vertical: 6),
               padding: const EdgeInsets.symmetric(horizontal: 15, vertical: 10),
-              constraints: const BoxConstraints(maxWidth: 290),
+              constraints: const BoxConstraints(maxWidth: 324),
               decoration: BoxDecoration(
                 color: isCur
                     ? (isRight ? accent : const Color(0xFF262A38))
@@ -1110,7 +1128,7 @@ class _NowPlayingSheetState extends State<NowPlayingSheet>
                 textAlign: TextAlign.center,
                 style: TextStyle(
                   color: isCur ? Colors.white : AppTheme.muted,
-                  fontSize: 15,
+                  fontSize: 16.5,
                   fontWeight: isCur ? FontWeight.w700 : FontWeight.w500,
                   height: 1.35,
                 ),
@@ -1158,7 +1176,7 @@ class _NowPlayingSheetState extends State<NowPlayingSheet>
                     textAlign: TextAlign.center,
                     style: TextStyle(
                       color: isCur ? Colors.white : AppTheme.muted,
-                      fontSize: 15,
+                      fontSize: 16.5,
                       fontWeight: isCur ? FontWeight.w700 : FontWeight.w500,
                     ),
                   ),
@@ -1187,7 +1205,7 @@ class _NowPlayingSheetState extends State<NowPlayingSheet>
               style: TextStyle(
                 fontFamily: 'monospace',
                 color: isCur ? const Color(0xFF34D399) : AppTheme.muted,
-                fontSize: 14.5,
+                fontSize: 16,
                 fontWeight: isCur ? FontWeight.bold : FontWeight.normal,
               ),
             ),
@@ -1235,7 +1253,7 @@ class _NowPlayingSheetState extends State<NowPlayingSheet>
               textAlign: TextAlign.center,
               style: TextStyle(
                 color: Colors.white,
-                fontSize: 17.5,
+                fontSize: 19.5,
                 fontWeight: isCur ? FontWeight.w800 : FontWeight.w600,
                 shadows: isCur
                     ? const [
@@ -1294,7 +1312,7 @@ class _NowPlayingSheetState extends State<NowPlayingSheet>
                   style: TextStyle(
                     fontFamily: 'serif',
                     color: isCur ? const Color(0xFFFFF7E6) : AppTheme.muted,
-                    fontSize: isCur ? 17 : 15,
+                    fontSize: isCur ? 19 : 16.5,
                     fontWeight: isCur ? FontWeight.w700 : FontWeight.w500,
                     height: 1.38,
                   ),
@@ -1330,7 +1348,7 @@ class _NowPlayingSheetState extends State<NowPlayingSheet>
                     textAlign: TextAlign.center,
                     style: TextStyle(
                       color: isCur ? Colors.white : AppTheme.muted,
-                      fontSize: 17.5,
+                      fontSize: 19.5,
                       fontWeight: isCur ? FontWeight.w800 : FontWeight.w600,
                       shadows: isCur
                           ? [Shadow(color: accent.withValues(alpha: 0.55), blurRadius: 16)]
@@ -1374,7 +1392,7 @@ class _NowPlayingSheetState extends State<NowPlayingSheet>
               textAlign: TextAlign.center,
               style: TextStyle(
                 color: isCur ? Colors.white : AppTheme.muted,
-                fontSize: 17.5,
+                fontSize: 19.5,
                 fontWeight: isCur ? FontWeight.w800 : FontWeight.w500,
               ),
             ),
@@ -1414,7 +1432,7 @@ class _NowPlayingSheetState extends State<NowPlayingSheet>
                   text,
                   style: TextStyle(
                     color: isCur ? Colors.white : AppTheme.muted,
-                    fontSize: isCur ? 18 : 15.5,
+                    fontSize: isCur ? 20 : 17,
                     fontWeight: isCur ? FontWeight.w800 : FontWeight.w600,
                     shadows: isCur
                         ? [Shadow(color: accent.withValues(alpha: 0.7), blurRadius: 18)]
@@ -1448,7 +1466,7 @@ class _NowPlayingSheetState extends State<NowPlayingSheet>
             text,
             style: TextStyle(
               color: isCur ? Colors.white : AppTheme.muted,
-              fontSize: isCur ? 17.5 : 15.5,
+              fontSize: isCur ? 19.5 : 17,
               fontWeight: isCur ? FontWeight.w700 : FontWeight.w500,
             ),
           ),
@@ -1491,8 +1509,8 @@ class _NowPlayingSheetState extends State<NowPlayingSheet>
               color: isCur
                   ? (style == 'karaoke' ? accent : Colors.white)
                   : AppTheme.text,
-              fontSize: 18,
-              height: 1.38,
+              fontSize: 20.5,
+              height: 1.4,
               fontWeight: isCur ? FontWeight.w800 : FontWeight.w600,
               shadows: isCur
                   ? [Shadow(color: accent.withValues(alpha: 0.65), blurRadius: 20)]
@@ -1527,7 +1545,7 @@ class _NowPlayingSheetState extends State<NowPlayingSheet>
     final curIdx = player.currentIndex;
 
     return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
+      padding: const EdgeInsets.fromLTRB(12, 4, 12, 10),
       child: Column(
         children: [
           Row(

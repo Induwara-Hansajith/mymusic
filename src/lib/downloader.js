@@ -121,7 +121,7 @@ function downloadTrack(track) {
         ...(useIpv4 ? ['-4'] : []),
         '--no-warnings',
         '--no-playlist',
-        '--extractor-args', 'youtube:player_client=android_sdkless'
+        '--extractor-args', 'youtube:player_client=visionos,android_vr'
       ];
 
       if (ffmpeg) {

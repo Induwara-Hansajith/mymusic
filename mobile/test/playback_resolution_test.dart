@@ -6,8 +6,11 @@ import 'package:audio_service/audio_service.dart';
 import 'package:mymusic_mobile/models/track.dart';
 import 'package:mymusic_mobile/services/local_audio_proxy.dart';
 import 'package:mymusic_mobile/services/media_handler.dart';
+import 'package:mymusic_mobile/services/notification_visualizer_service.dart';
 import 'package:mymusic_mobile/services/audio_player_service.dart';
+import 'package:mymusic_mobile/services/saavn_service.dart';
 import 'package:mymusic_mobile/services/youtube_service.dart';
+import 'package:mymusic_mobile/services/ytm_innertube_service.dart';
 
 void main() {
   test('isLocalAudioPath distinguishes local files from remote stream URLs', () {
@@ -110,7 +113,7 @@ void main() {
     }
   });
 
-  test('MediaNotificationBridge exposes skip, play/pause, stop, and seek controls', () {
+  test('MediaNotificationBridge exposes skip, play/pause, like/unlike, stop, and seek controls', () async {
     final playingState = MediaNotificationBridge.buildPlaybackState(
       playing: true,
       processingState: ProcessingState.ready,
@@ -129,8 +132,15 @@ void main() {
         MediaAction.skipToPrevious,
         MediaAction.pause,
         MediaAction.skipToNext,
+        MediaAction.custom,
         MediaAction.stop,
       ],
+    );
+    expect(playingState.controls[3].label, 'Like');
+    expect(playingState.controls[3].androidIcon, 'drawable/ic_action_favorite_border');
+    expect(
+      playingState.controls[3].customAction?.name,
+      MediaNotificationBridge.customActionToggleLike,
     );
     expect(playingState.androidCompactActionIndices, [0, 1, 2]);
     expect(playingState.systemActions.contains(MediaAction.seek), isTrue);
@@ -140,6 +150,36 @@ void main() {
     expect(playingState.playing, isTrue);
     expect(playingState.repeatMode, AudioServiceRepeatMode.all);
     expect(playingState.shuffleMode, AudioServiceShuffleMode.all);
+
+    final likedState = MediaNotificationBridge.buildPlaybackState(
+      playing: true,
+      processingState: ProcessingState.ready,
+      isLoading: false,
+      position: const Duration(seconds: 42),
+      bufferedPosition: const Duration(seconds: 90),
+      speed: 1.0,
+      loopMode: LoopMode.all,
+      shuffleEnabled: true,
+      queueIndex: 2,
+      isLiked: true,
+    );
+    expect(likedState.controls[3].label, 'Unlike');
+    expect(likedState.controls[3].androidIcon, 'drawable/ic_action_favorite');
+    expect(
+      likedState.controls[3].customAction?.name,
+      MediaNotificationBridge.customActionToggleLike,
+    );
+
+    var toggleLikeTapped = 0;
+    final prevCallback = MediaNotificationBridge.onToggleLike;
+    MediaNotificationBridge.onToggleLike = () => toggleLikeTapped++;
+    try {
+      final handler = MyMusicAudioHandler();
+      await handler.customAction(MediaNotificationBridge.customActionToggleLike);
+      expect(toggleLikeTapped, 1);
+    } finally {
+      MediaNotificationBridge.onToggleLike = prevCallback;
+    }
 
     final transitionState = MediaNotificationBridge.buildPlaybackState(
       playing: false,
@@ -167,6 +207,75 @@ void main() {
     expect(item.album, 'Night Drive');
     expect(item.duration, const Duration(seconds: 200));
     expect(item.artUri.toString(), 'https://i.ytimg.com/vi/abc/hqdefault.jpg');
+    expect(item.artist, 'Luna');
+    expect(item.artHeaders, isNotNull);
+
+    final lyricItem = MediaNotificationBridge.toMediaItem(
+      const Track(
+        id: 'yt:abc',
+        title: 'Midnight',
+        artist: 'Luna',
+        durationSec: 200,
+        thumb: 'https://i.ytimg.com/vi/abc/hqdefault.jpg',
+      ),
+      lyricLine: 'Dancing under neon skies',
+      nextLyricLine: 'Wait for morning light',
+      overrideArtUri: Uri.file('/tmp/notif_viz_1.png'),
+    );
+    expect(lyricItem.title, 'Midnight');
+    expect(lyricItem.artist, '♪ Dancing under neon skies');
+    expect(lyricItem.displaySubtitle, '♪ Dancing under neon skies');
+    expect(lyricItem.album, 'Luna • ♪ Wait for morning light');
+    expect(lyricItem.displayDescription, 'Luna • ♪ Wait for morning light');
+    expect(lyricItem.artUri, Uri.file('/tmp/notif_viz_1.png'));
+    expect(lyricItem.artHeaders, isNull);
+  });
+
+  test('NotificationVisualizerService renders valid animated PNG frames for particle and random visualizers', () async {
+    final viz = NotificationVisualizerService();
+    const track = Track(
+      id: 'yt:viz_test_1',
+      title: 'Starlight',
+      artist: 'Aurora',
+      durationSec: 180,
+      thumb: '',
+    );
+
+    expect(viz.resolveActiveMode('particles', track.id), 'particles');
+    expect(viz.resolveActiveMode('off', track.id), 'off');
+    expect(
+      NotificationVisualizerService.concreteModes.contains(
+        viz.resolveActiveMode('random', track.id, stepBucket: 2),
+      ),
+      isTrue,
+    );
+
+    for (final mode in NotificationVisualizerService.concreteModes) {
+      final png = await viz.renderFrameBytes(
+        track: track,
+        mode: mode,
+        positionSec: 4.0,
+        hasActiveLyric: true,
+      );
+      expect(png, isNotNull, reason: 'mode=$mode returned null bytes');
+      expect(png!.length, greaterThan(500), reason: 'mode=$mode too small');
+      // Verify PNG signature bytes
+      expect(png.sublist(0, 4), [0x89, 0x50, 0x4E, 0x47]);
+    }
+
+    final frameA = await viz.renderFrameBytes(
+      track: track,
+      mode: 'particles',
+      positionSec: 1.0,
+      hasActiveLyric: true,
+    );
+    final frameB = await viz.renderFrameBytes(
+      track: track,
+      mode: 'particles',
+      positionSec: 3.5,
+      hasActiveLyric: true,
+    );
+    expect(frameA, isNot(equals(frameB)));
   });
 
   test('normalizeTitleKey strips version/remix suffixes so same-song duplicates are detected', () {
@@ -280,4 +389,203 @@ void main() {
     await upstream.close(force: true);
   });
 
+  test('SaavnService.isAccurateMatch rejects instrumentals, karaoke, covers, and duration mismatches', () {
+    // Rejects 8-bit emulation / karaoke / cover artists even when songwriter credit matches
+    expect(
+      SaavnService.isAccurateMatch(
+        {
+          'title': 'Stay (16-Bit The Kid Laroi & Justin Bieber Emulation)',
+          'subtitle': 'Arcade Player - The Impossible Game Soundtrack, Vol. 66',
+          'more_info': {
+            'album': 'The Impossible Game Soundtrack, Vol. 66',
+            'duration': '155',
+            'music': 'The Kid LAROI, Justin Bieber',
+            'artistMap': {
+              'primary_artists': [{'name': 'Arcade Player'}],
+            },
+          },
+        },
+        'STAY',
+        'The Kid LAROI, Justin Bieber',
+        expectedDurationSec: 142,
+      ),
+      isFalse,
+    );
+
+    expect(
+      SaavnService.isAccurateMatch(
+        {
+          'title': 'Perfect (Originally Perfomed By Ed Sheeran) (Melody Karaoke Version)',
+          'subtitle': 'ZZang KARAOKE',
+          'more_info': {
+            'album': 'ZZang KARAOKE Greatest POP Vol.10',
+            'duration': '262',
+            'music': 'Ed Sheeran',
+            'artistMap': {
+              'primary_artists': [{'name': 'ZZang KARAOKE'}],
+            },
+          },
+        },
+        'Perfect',
+        'Ed Sheeran',
+        expectedDurationSec: 263,
+      ),
+      isFalse,
+    );
+
+    // Rejects songwriter-only cover artists like The Piano Guys or Key by Key
+    expect(
+      SaavnService.isAccurateMatch(
+        {
+          'title': 'Dancin (Piano Version)',
+          'subtitle': 'Key by Key - Dancin (Piano Version)',
+          'more_info': {
+            'album': 'Dancin (Piano Version)',
+            'duration': '199',
+            'music': 'Aaron Smith, Shalyn Walker',
+            'artistMap': {
+              'primary_artists': [{'name': 'Key by Key'}],
+            },
+          },
+        },
+        'Dancin',
+        'Aaron Smith',
+        expectedDurationSec: 199,
+      ),
+      isFalse,
+    );
+
+    // Rejects unrelated title collisions ("Shape" by Kaka vs "Shape of You Hardtekk")
+    expect(
+      SaavnService.isAccurateMatch(
+        {
+          'title': 'Shape',
+          'subtitle': 'Kaka - Another Side',
+          'more_info': {
+            'album': 'Another Side',
+            'duration': '199',
+            'artistMap': {
+              'primary_artists': [{'name': 'Kaka'}],
+            },
+          },
+        },
+        'Shape of You Hardtekk (Slowed)',
+        'GoldZoro',
+        expectedDurationSec: 257,
+      ),
+      isFalse,
+    );
+
+    // Rejects duration mismatch even if title & primary artist match
+    expect(
+      SaavnService.isAccurateMatch(
+        {
+          'title': 'Dancin',
+          'subtitle': 'Aaron Smith - Dancin',
+          'more_info': {
+            'album': 'Dancin',
+            'duration': '80',
+            'artistMap': {
+              'primary_artists': [{'name': 'Aaron Smith'}],
+            },
+          },
+        },
+        'Dancin',
+        'Aaron Smith',
+        expectedDurationSec: 199,
+      ),
+      isFalse,
+    );
+
+    // Accepts genuine vocal match by primary performer
+    expect(
+      SaavnService.isAccurateMatch(
+        {
+          'title': 'Perfect',
+          'subtitle': 'Ed Sheeran - ÷',
+          'more_info': {
+            'album': '÷',
+            'duration': '263',
+            'music': 'Ed Sheeran',
+            'artistMap': {
+              'primary_artists': [{'name': 'Ed Sheeran'}],
+            },
+          },
+        },
+        'Perfect',
+        'Ed Sheeran',
+        expectedDurationSec: 263,
+      ),
+      isTrue,
+    );
+  });
+
+  test('YoutubeService.headersForStreamUrl and isCandidateMatch guard stream UA and fallback relevance', () {
+    expect(
+      YoutubeService.headersForStreamUrl(
+        'https://rr2---sn-foo.googlevideo.com/videoplayback?c=VISIONOS&itag=140',
+      )['User-Agent'],
+      YoutubeService.safariClientUserAgent,
+    );
+    expect(
+      YoutubeService.headersForStreamUrl(
+        'https://rr2---sn-foo.googlevideo.com/videoplayback?c=ANDROID&itag=18',
+      )['User-Agent'],
+      YoutubeService.androidClientUserAgent,
+    );
+
+    const target = Track(
+      id: 'kIft-LUHHVA',
+      title: 'Espresso',
+      artist: 'Sabrina Carpenter',
+      durationSec: 176,
+      thumb: '',
+    );
+    const pianoCover = Track(
+      id: 'lnY8ai0vBBI',
+      title: 'espresso (piano instrumental)',
+      artist: 'Chilled Pig',
+      durationSec: 109,
+      thumb: '',
+    );
+    const realAlt = Track(
+      id: 'eVli-tstM5E',
+      title: 'Espresso (Official Audio)',
+      artist: 'Sabrina Carpenter',
+      durationSec: 180,
+      thumb: '',
+    );
+    expect(YoutubeService.isCandidateMatch(pianoCover, target), isFalse);
+    expect(YoutubeService.isCandidateMatch(realAlt, target), isTrue);
+  });
+
+  test('YtmInnertubeService.rankSearchTracks puts real vocal tracks above karaoke, piano covers, and hour mixes', () {
+    const karaoke = Track(
+      id: 'bGHgwxqnObc',
+      title: 'STAY +1Key No Guide melody Original by The Kid LAROI & Justin Bieber',
+      artist: '歌っちゃ王',
+      durationSec: 139,
+      thumb: '',
+    );
+    const mix = Track(
+      id: 't9I5mPI7y-A',
+      title: 'STAY Nonstop Collection Mix 1 Hour',
+      artist: 'DJ Mix',
+      durationSec: 5249,
+      thumb: '',
+    );
+    const official = Track(
+      id: 'XfEMj-z3TtA',
+      title: 'STAY',
+      artist: 'The Kid LAROI, Justin Bieber',
+      durationSec: 142,
+      thumb: '',
+    );
+    final ranked = YtmInnertubeService.rankSearchTracks(
+      [karaoke, mix, official],
+      'stay kid laroi',
+    );
+    expect(ranked.first.id, official.id);
+    expect(ranked.last.id, karaoke.id);
+  });
 }

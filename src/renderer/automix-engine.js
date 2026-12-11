@@ -508,12 +508,12 @@
         };
       }
 
-      // Smart Intro Cue: skip dead intro silence so incoming track grooves immediately
+      // Smart Intro Cue: skip short leading silence (<2.4s) once incoming audio is buffered
       let cueInSec = 0;
       if (inMeta && inMeta.firstDownbeatSec && inMeta.firstDownbeatSec > 0.6) {
-        cueInSec = Math.min(inMeta.firstDownbeatSec, 3.8);
+        cueInSec = Math.min(inMeta.firstDownbeatSec, 2.4);
       } else if (inMeta && inMeta.introEndSec && inMeta.introEndSec > 2.0) {
-        cueInSec = Math.min(inMeta.introEndSec * 0.35, 3.2);
+        cueInSec = Math.min(inMeta.introEndSec * 0.25, 2.2);
       }
 
       // Explicit Manual Crossfade mode or Quick style
@@ -587,7 +587,7 @@
 
       // 2. Sequential Album: Smooth musical blend preserving album pacing
       if (isSequentialAlbum) {
-        const durationSec = clampStyleDur(4.2);
+        const durationSec = clampStyleDur(5.5);
         return {
           mode: 'album-blend',
           style,
@@ -598,13 +598,13 @@
           barAlignmentOffsetSec: 0,
           bassSwapEnabled: true,
           filterSweepEnabled: style !== 'quick',
-          midDuckDb: -1.5,
+          midDuckDb: -2.0,
           reason: 'Sequential album DJ blend with low-end bass swap'
         };
       }
 
       // 3. Dynamic DJ Filter Blend (Energy Crossfade + Bass Swap + Mid Duck + Filter Sweep)
-      const baseSmart = (outTrack?.durationSec && outTrack.durationSec < 150) ? 4.8 : (this.options.defaultDurationSec || 6.5);
+      const baseSmart = (outTrack?.durationSec && outTrack.durationSec < 150) ? 5.5 : (this.options.defaultDurationSec || 7.5);
       const durationSec = clampStyleDur(baseSmart);
       return {
         mode: 'dj-filter-blend',
@@ -624,9 +624,9 @@
     applyTransitionStep(outDeckId, inDeckId, t, decision, masterVolume = 1.0) {
       const clampedT = Math.max(0, Math.min(1, t));
 
-      // Asymmetric DJ Transition Curve with midpoint energy preservation (no volume dip)
-      const outCurve = Math.pow(Math.cos(clampedT * (Math.PI * 0.5)), 0.78);
-      const inCurve = Math.pow(Math.sin(clampedT * (Math.PI * 0.5)), 1.15);
+      // Asymmetric DJ Transition Curve: incoming enters audibly early while outgoing tapers smoothly
+      const outCurve = Math.pow(Math.cos(clampedT * (Math.PI * 0.5)), 0.95);
+      const inCurve = Math.pow(Math.sin(clampedT * (Math.PI * 0.5)), 0.85);
       const energyBoost = 1.0 + 0.08 * Math.sin(clampedT * Math.PI);
 
       const outVol = Math.max(0, Math.min(1, masterVolume * outCurve * energyBoost));
@@ -676,7 +676,7 @@
       }
 
       // 1b. Midrange Vocal Clash Ducking (prevents mud when two vocals overlap)
-      const midDuck = decision.midDuckDb != null ? decision.midDuckDb : -2.0;
+      const midDuck = decision.midDuckDb != null ? decision.midDuckDb : -2.2;
       if (this.webAudioEnabled && midDuck < 0) {
         const duckAmt = midDuck * Math.sin(clampedT * Math.PI);
         if (outGraph && outGraph.midFilter) {
@@ -687,21 +687,21 @@
         }
       }
 
-      // 2. DJ Filter Sweep (Outgoing LPF dissolve + Incoming warm arrival in Club/Echo)
+      // 2. DJ Filter Sweep (Outgoing LPF melt + Incoming warm open in Smart/Club)
       if (decision.filterSweepEnabled !== false && this.webAudioEnabled) {
-        const sweepFloor = decision.style === 'club' ? 340 : (decision.style === 'echo' ? 750 : 500);
-        if (clampedT >= 0.32 && outGraph && outGraph.sweepFilter) {
-          const sweepP = (clampedT - 0.32) / 0.68;
-          const freq = Math.max(sweepFloor, 22050 - Math.pow(sweepP, 1.55) * (22050 - sweepFloor));
+        const sweepFloor = decision.style === 'club' ? 320 : (decision.style === 'echo' ? 680 : 420);
+        if (clampedT >= 0.22 && outGraph && outGraph.sweepFilter) {
+          const sweepP = (clampedT - 0.22) / 0.78;
+          const freq = Math.max(sweepFloor, 18000 - Math.pow(sweepP, 1.35) * (18000 - sweepFloor));
           outGraph.sweepFilter.frequency.setValueAtTime(freq, now);
         } else if (outGraph && outGraph.sweepFilter) {
           outGraph.sweepFilter.frequency.setValueAtTime(22050, now);
         }
 
         if (inGraph && inGraph.sweepFilter) {
-          if (decision.style === 'club' && clampedT < 0.45) {
-            const openP = clampedT / 0.45;
-            inGraph.sweepFilter.frequency.setValueAtTime(1400 + Math.pow(openP, 1.3) * 20650, now);
+          if ((decision.style === 'club' || decision.style === 'smart') && clampedT < 0.38) {
+            const openP = clampedT / 0.38;
+            inGraph.sweepFilter.frequency.setValueAtTime(1600 + Math.pow(openP, 1.25) * 20450, now);
           } else {
             inGraph.sweepFilter.frequency.setValueAtTime(22050, now);
           }

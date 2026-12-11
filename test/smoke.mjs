@@ -61,6 +61,36 @@ try {
   c('csp-loopback', cspOk, cspOk ? 'index.html allows 127.0.0.1 audio proxy' : 'missing http://127.0.0.1:* in CSP');
   if (!cspOk) process.exit(1);
 
+  const saavn = require('../src/lib/saavn.js');
+  const rejectsBadSaavn =
+    !saavn.isAccurateMatch({
+      title: 'Stay (16-Bit The Kid Laroi & Justin Bieber Emulation)',
+      subtitle: 'Arcade Player - The Impossible Game Soundtrack, Vol. 66',
+      more_info: { album: 'The Impossible Game Soundtrack', duration: '155', music: 'The Kid LAROI, Justin Bieber', artistMap: { primary_artists: [{ name: 'Arcade Player' }] } }
+    }, 'STAY', 'The Kid LAROI, Justin Bieber', { expectedDurationSec: 142 }) &&
+    !saavn.isAccurateMatch({
+      title: 'Perfect (Originally Perfomed By Ed Sheeran) (Melody Karaoke Version)',
+      subtitle: 'ZZang KARAOKE',
+      more_info: { album: 'ZZang KARAOKE', duration: '262', music: 'Ed Sheeran', artistMap: { primary_artists: [{ name: 'ZZang KARAOKE' }] } }
+    }, 'Perfect', 'Ed Sheeran', { expectedDurationSec: 263 }) &&
+    saavn.isAccurateMatch({
+      title: 'Perfect',
+      subtitle: 'Ed Sheeran - ÷',
+      more_info: { album: '÷', duration: '263', artistMap: { primary_artists: [{ name: 'Ed Sheeran' }] } }
+    }, 'Perfect', 'Ed Sheeran', { expectedDurationSec: 263 });
+  c('saavn-strict', rejectsBadSaavn, 'rejects karaoke/emulation/songwriter-only covers');
+  if (!rejectsBadSaavn) process.exit(1);
+
+  const qEsp = await ytm.search('espresso sabrina carpenter', 'songs');
+  const espFirstArtist = (qEsp.songs[0]?.artist || '').toLowerCase();
+  const blindingFirstArtist = (s0?.artist || '').toLowerCase();
+  const searchQualityOk =
+    blindingFirstArtist.includes('weeknd') &&
+    espFirstArtist.includes('sabrina carpenter') &&
+    !/piano|instrumental|karaoke/i.test(qEsp.songs[0]?.title || '');
+  c('search-ranking', searchQualityOk, `blinding->${s0?.artist}; espresso->${qEsp.songs[0]?.title} (${qEsp.songs[0]?.artist})`);
+  if (!searchQualityOk) process.exit(1);
+
   console.log('SMOKE PASS');
   process.exit(0);
 } catch (e) {
