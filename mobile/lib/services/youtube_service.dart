@@ -187,6 +187,82 @@ class YoutubeService {
       ];
 
   Future<List<YtmHomeShelf>> getYtmHomeShelves() => _innertube.getHomeShelves();
+  Future<YtmHomePage> getYtmHomePage({String? continuation}) =>
+      _innertube.getHomePage(continuation: continuation);
+
+  static const Map<String, List<String>> _moodQueries = {
+    'all': ['top hits 2026 music', 'trending viral hits', 'indie pop gems', 'electronic dance hits', 'late night r&b'],
+    'upbeat': ['upbeat pop dance hits', 'feel good party songs', 'workout motivation edm', 'electro pop anthems'],
+    'chill': ['chill lofi beats', 'acoustic chill songs', 'ambient indie relaxing', 'sunday morning acoustic'],
+    'focus': ['deep focus instrumental', 'ambient study beats', 'cinematic instrumental', 'minimal electronic focus'],
+    'latenight': ['late night drive music', 'moody r&b slow jams', 'midnight synthwave', 'after hours chill'],
+    'throwbacks': ['2000s classic hits', '90s pop rock classics', 'greatest throwback anthems', '80s synthwave classics'],
+  };
+
+  Future<Map<String, List<Track>>> getHomeSuggestions({
+    List<Track> seeds = const [],
+    List<String> artists = const [],
+    String mood = 'all',
+    int page = 0,
+  }) async {
+    final out = <String, List<Track>>{};
+    final saavn = SaavnService();
+    final cleanMood = _moodQueries.containsKey(mood) ? mood : 'all';
+
+    try {
+      if (seeds.isNotEmpty && (cleanMood == 'all' || page == 0)) {
+        final seed = seeds[page % seeds.length];
+        if (seed.cleanId.isNotEmpty && !seed.id.startsWith('saavn:')) {
+          final rel = await getRadio(
+            seed.cleanId,
+            title: seed.title,
+            artist: seed.artist,
+            limit: 12,
+          ).timeout(const Duration(seconds: 5), onTimeout: () => const <Track>[]);
+          if (rel.isNotEmpty) {
+            out['Similar to ${seed.title}'] = rel.take(10).toList();
+          }
+        }
+      }
+
+      final queries = <MapEntry<String, String>>[];
+      if (cleanMood == 'all' && artists.isNotEmpty) {
+        final art = artists[page % artists.length];
+        if (art.isNotEmpty) {
+          queries.add(MapEntry('More vibes like $art', '$art hits'));
+        }
+      }
+      final moodList = _moodQueries[cleanMood]!;
+      final q = moodList[page % moodList.length];
+      final labelMap = const {
+        'all': 'Fresh Discoveries',
+        'upbeat': 'Upbeat & Energetic Picks',
+        'chill': 'Chill & Unwind Mix',
+        'focus': 'Deep Focus Sessions',
+        'latenight': 'Late Night Vibes',
+        'throwbacks': 'Timeless Throwbacks',
+      };
+      queries.add(MapEntry(labelMap[cleanMood] ?? 'Discover', q));
+
+      final res = await Future.wait(queries.map((e) async {
+        final songs = await saavn.search(e.value, limit: 10).catchError((_) => <Track>[]);
+        return MapEntry(e.key, songs);
+      }));
+      for (final entry in res) {
+        if (entry.value.isNotEmpty) {
+          out[entry.key] = entry.value;
+        }
+      }
+    } catch (_) {}
+
+    if (out.isEmpty) {
+      if (cleanMood == 'chill') return {'Chill & Relax': getCuratedChill()};
+      if (cleanMood == 'focus') return {'Deep Focus': getCuratedDeepFocus()};
+      if (cleanMood == 'latenight') return {'Late Night Drive': getCuratedAfterHours()};
+      return {'Suggested Mix': getCuratedTopHits()};
+    }
+    return out;
+  }
 
   Future<YtmSearchResult> searchYtm(String query, String filter) async {
     final res = await _innertube.search(query, filter);

@@ -58,6 +58,7 @@ class PlayerProvider extends ChangeNotifier {
   double get volume => _playerService.volume;
   bool get autoMixEnabled => _playerService.autoMixEnabled;
   String get autoMixMode => _playerService.autoMixMode;
+  String get autoMixStyle => _playerService.autoMixStyle;
   dynamic get autoMixDuration => _playerService.autoMixDuration;
   int get crossfadeDuration => _playerService.crossfadeDuration;
   bool get radioEnabled => _playerService.radioEnabled;
@@ -67,9 +68,11 @@ class PlayerProvider extends ChangeNotifier {
   List<double> get eqBands => _playerService.eqBands;
   String get eqPreset => _playerService.eqPreset;
   String get dj8DMode => _playerService.dj8DMode;
+  double get dj8DIntensity => _playerService.dj8DIntensity;
   double get djStereoWidth => _playerService.djStereoWidth;
   double get djFilter => _playerService.djFilter;
   bool get djBassPunch => _playerService.djBassPunch;
+  double get djBassBoost => _playerService.djBassBoost;
   String get djReverbPreset => _playerService.djReverbPreset;
   double get djAzimuthRad => _playerService.djAzimuthRad;
 
@@ -121,7 +124,7 @@ class PlayerProvider extends ChangeNotifier {
       notifyListeners();
     });
 
-    _stateSub = _playerService.player.playerStateStream.listen((state) {
+    _stateSub = _playerService.playerStateStream.listen((state) {
       _isPlaying = state.playing;
       _isLoading = _playerService.isLoading ||
           state.processingState == ProcessingState.buffering ||
@@ -129,7 +132,7 @@ class PlayerProvider extends ChangeNotifier {
       notifyListeners();
     });
 
-    _posSub = _playerService.player.positionStream.listen((pos) {
+    _posSub = _playerService.positionStream.listen((pos) {
       if (_playerService.player.audioSource == null &&
           _playerService.pendingResumePosition > Duration.zero &&
           pos == Duration.zero) {
@@ -139,7 +142,7 @@ class PlayerProvider extends ChangeNotifier {
       notifyListeners();
     });
 
-    _durSub = _playerService.player.durationStream.listen((dur) {
+    _durSub = _playerService.durationStream.listen((dur) {
       if (dur == null &&
           _playerService.player.audioSource == null &&
           _currentTrack != null) {
@@ -149,7 +152,7 @@ class PlayerProvider extends ChangeNotifier {
       notifyListeners();
     });
 
-    _bufSub = _playerService.player.bufferedPositionStream.listen((buf) {
+    _bufSub = _playerService.bufferedPositionStream.listen((buf) {
       _bufferedPosition = buf;
       notifyListeners();
     });
@@ -294,12 +297,14 @@ class PlayerProvider extends ChangeNotifier {
   void setAutoMixConfig({
     bool? enabled,
     String? mode,
+    String? style,
     dynamic duration,
     int? crossfadeDuration,
   }) {
     _playerService.setAutoMixConfig(
       enabled: enabled,
       mode: mode,
+      style: style,
       duration: duration,
       crossfadeDuration: crossfadeDuration,
     );
@@ -337,10 +342,12 @@ class PlayerProvider extends ChangeNotifier {
   }
 
   void setDj8DMode(String mode) => _playerService.setDj8DMode(mode);
+  void setDj8DIntensity(double val) => _playerService.setDj8DIntensity(val);
   void setDjAzimuthManual(double angle) => _playerService.setDjAzimuthManual(angle);
   void setDjStereoWidth(double w) => _playerService.setDjStereoWidth(w);
   void setDjFilter(double f) => _playerService.setDjFilter(f);
   void setDjBassPunch(bool on) => _playerService.setDjBassPunch(on);
+  void setDjBassBoost(double level) => _playerService.setDjBassBoost(level);
   void setDjReverbPreset(String r) => _playerService.setDjReverbPreset(r);
   void resetDjStudio() => _playerService.resetDjStudio();
 

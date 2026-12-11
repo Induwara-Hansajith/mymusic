@@ -48,13 +48,14 @@ class _EqualizerScreenState extends State<EqualizerScreen> {
 
   String _formatAzimuth(double angleRad, String mode) {
     if (mode == 'off') return 'FRONT • 0° (CENTER)';
+    final prefix = mode == 'ear2ear' ? 'EAR-TO-EAR • ' : '';
     final deg = ((angleRad * 180 / math.pi).round()) % 360;
-    if (deg == 0 || deg == 360) return 'FRONT • 0°';
-    if (deg == 90) return 'RIGHT • +90°';
-    if (deg == 180) return 'REAR • 180°';
-    if (deg == 270) return 'LEFT • -90°';
-    if (deg < 180) return 'RIGHT • +$deg°';
-    return 'LEFT • -${360 - deg}°';
+    if (deg == 0 || deg == 360) return '${prefix}FRONT • 0°';
+    if (deg == 90) return '${prefix}RIGHT • +90°';
+    if (deg == 180) return '${prefix}REAR • 180°';
+    if (deg == 270) return '${prefix}LEFT • -90°';
+    if (deg < 180) return '${prefix}RIGHT • +$deg°';
+    return '${prefix}LEFT • -${360 - deg}°';
   }
 
   @override
@@ -250,6 +251,7 @@ class _EqualizerScreenState extends State<EqualizerScreen> {
                 children: [
                   for (final m in const [
                     ['off', 'Center (Off)'],
+                    ['ear2ear', '🎧 Ear-to-Ear'],
                     ['slow', 'Slow 16s'],
                     ['club', 'Club 10s'],
                     ['fast', 'Hyperspace 5s'],
@@ -267,6 +269,22 @@ class _EqualizerScreenState extends State<EqualizerScreen> {
                       onSelected: (_) => player.setDj8DMode(m[0]),
                     ),
                 ],
+              ),
+              const SizedBox(height: 12),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  const Text('8D Spatial Depth', style: TextStyle(color: AppTheme.text, fontWeight: FontWeight.w600, fontSize: 12.5)),
+                  Text('${(player.dj8DIntensity * 100).round()}%', style: TextStyle(color: theme.accentLight, fontWeight: FontWeight.bold, fontSize: 12.5)),
+                ],
+              ),
+              Slider(
+                value: player.dj8DIntensity.clamp(0.4, 1.6),
+                min: 0.4,
+                max: 1.6,
+                activeColor: accent,
+                inactiveColor: AppTheme.line,
+                onChanged: (v) => player.setDj8DIntensity(v),
               ),
             ],
           ),
@@ -319,10 +337,49 @@ class _EqualizerScreenState extends State<EqualizerScreen> {
                 onChanged: (v) => player.setDjFilter(v),
               ),
               const Divider(color: AppTheme.line, height: 18),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  const Text('Club Sub-Bass Boost (62Hz + 105Hz)', style: TextStyle(color: AppTheme.text, fontWeight: FontWeight.w600, fontSize: 13.5)),
+                  Text('${(player.djBassBoost * 100).round()}%', style: TextStyle(color: theme.accentLight, fontWeight: FontWeight.bold)),
+                ],
+              ),
+              const SizedBox(height: 8),
+              Wrap(
+                spacing: 8,
+                children: [
+                  for (final b in const [
+                    [0.0, 'Off'],
+                    [0.35, 'Warm'],
+                    [0.65, 'Deep Club'],
+                    [1.0, 'Subwoofer'],
+                  ])
+                    ChoiceChip(
+                      label: Text(b[1] as String),
+                      selected: (player.djBassBoost - (b[0] as double)).abs() < 0.06,
+                      selectedColor: accent,
+                      backgroundColor: AppTheme.bg3,
+                      labelStyle: TextStyle(
+                        color: (player.djBassBoost - (b[0] as double)).abs() < 0.06 ? Colors.white : AppTheme.muted,
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                      ),
+                      onSelected: (_) => player.setDjBassBoost(b[0] as double),
+                    ),
+                ],
+              ),
+              Slider(
+                value: player.djBassBoost.clamp(0.0, 1.0),
+                min: 0.0,
+                max: 1.0,
+                activeColor: accent,
+                inactiveColor: AppTheme.line,
+                onChanged: (v) => player.setDjBassBoost(v),
+              ),
               SwitchListTile(
                 contentPadding: EdgeInsets.zero,
-                title: const Text('Club Sub-Bass Punch (+4.5 dB)', style: TextStyle(color: AppTheme.text, fontWeight: FontWeight.w600, fontSize: 14)),
-                subtitle: const Text('Hardware low-frequency punch & loudness enhancer', style: TextStyle(color: AppTheme.muted, fontSize: 12)),
+                title: const Text('Club Sub-Bass Punch (+5.5 dB)', style: TextStyle(color: AppTheme.text, fontWeight: FontWeight.w600, fontSize: 14)),
+                subtitle: const Text('Native 62Hz sub + 105Hz kick & warmth saturator', style: TextStyle(color: AppTheme.muted, fontSize: 12)),
                 value: player.djBassPunch,
                 activeThumbColor: Colors.white,
                 activeTrackColor: accent,
@@ -534,6 +591,33 @@ class _EqualizerScreenState extends State<EqualizerScreen> {
                 style: const TextStyle(color: AppTheme.muted, fontSize: 12.5, height: 1.4),
               ),
               if (activeMode != 'off') ...[
+                const SizedBox(height: 12),
+                const Text('Transition Style', style: TextStyle(color: AppTheme.text, fontWeight: FontWeight.w600, fontSize: 13)),
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    for (final st in const [
+                      ['smart', '✨ Smart DJ'],
+                      ['club', '🎛️ Club Bass-Swap'],
+                      ['echo', '🌊 Echo Fade'],
+                      ['quick', '⚡ Quick Cut'],
+                    ])
+                      ChoiceChip(
+                        label: Text(st[1]),
+                        selected: player.autoMixStyle == st[0],
+                        selectedColor: accent,
+                        backgroundColor: AppTheme.bg3,
+                        labelStyle: TextStyle(
+                          color: player.autoMixStyle == st[0] ? Colors.white : AppTheme.muted,
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                        ),
+                        onSelected: (_) => player.setAutoMixConfig(style: st[0]),
+                      ),
+                  ],
+                ),
                 const Divider(color: AppTheme.line, height: 22),
                 Row(
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,

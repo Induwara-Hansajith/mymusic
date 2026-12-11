@@ -33,14 +33,35 @@ class HomeScreen extends StatefulWidget {
 class _HomeScreenState extends State<HomeScreen> {
   final StorageService _storage = StorageService();
   final YoutubeService _yt = YoutubeService();
+  final ScrollController _scrollCtrl = ScrollController();
+
   List<YtmHomeShelf> _ytmShelves = [];
   Map<String, List<Track>> _songFeed = {};
+  Map<String, List<Track>> _suggestedShelves = {};
+  final List<MapEntry<String, List<Track>>> _infiniteShelves = [];
   final Map<String, String> _resolvedArtistThumbs = {};
+  final Set<String> _seenShelfTitles = {};
+  final Set<String> _seenTrackIds = {};
+
   bool _loadingFeed = false;
+  bool _loadingMore = false;
+  String? _homeContinuation;
+  int _infinitePage = 0;
+  String _selectedMood = 'all';
+
+  static const List<(String, String)> _moods = [
+    ('all', '✨ For You'),
+    ('upbeat', '⚡ Upbeat'),
+    ('chill', '🌙 Chill'),
+    ('focus', '🎧 Focus'),
+    ('latenight', '🌌 Late Night'),
+    ('throwbacks', '📀 Throwbacks'),
+  ];
 
   @override
   void initState() {
     super.initState();
+    _scrollCtrl.addListener(_onScroll);
     final cachedShelves = _storage.getCachedHomeShelves();
     final cachedFeed = _storage.getCachedHomeFeed();
     if (cachedShelves.isNotEmpty) {
@@ -49,46 +70,159 @@ class _HomeScreenState extends State<HomeScreen> {
     if (cachedFeed.isNotEmpty) {
       _songFeed = cachedFeed;
     } else if (cachedShelves.every((s) => s.songs.isEmpty && s.videos.isEmpty)) {
-      // Seed immediately with verified curated shelves so first-run Home has playable songs with zero spinner wait.
       _songFeed = YoutubeService.getInstantHomeFeed();
     }
     _loadingFeed = _ytmShelves.isEmpty && _songFeed.isEmpty;
     _loadFeed();
   }
 
+  @override
+  void dispose() {
+    _scrollCtrl.removeListener(_onScroll);
+    _scrollCtrl.dispose();
+    super.dispose();
+  }
+
+  void _onScroll() {
+    if (!_scrollCtrl.hasClients || _loadingMore || _loadingFeed) return;
+    final pos = _scrollCtrl.position;
+    if (pos.pixels >= pos.maxScrollExtent - 500) {
+      unawaited(_loadMoreFeed());
+    }
+  }
+
+  (List<Track>, List<String>) _tasteSeeds() {
+    final library = context.read<LibraryProvider>();
+    final stats = library.playStats;
+    final rawArtists = Map<String, dynamic>.from(stats['artists'] as Map? ?? {});
+    final topArtists = rawArtists.entries.toList()
+      ..sort((a, b) => (((b.value as Map)['plays'] as num?)?.toInt() ?? 0)
+          .compareTo(((a.value as Map)['plays'] as num?)?.toInt() ?? 0));
+    final artistNames = topArtists.take(8).map((e) => e.key).toList();
+
+    final seen = <String>{};
+    final seeds = <Track>[];
+    for (final t in [...library.favorites.take(6), ...library.recentTracks.take(6)]) {
+      if (t.cleanId.isNotEmpty && seen.add(t.cleanId)) {
+        seeds.add(t);
+      }
+    }
+    return (seeds, artistNames);
+  }
+
   Future<void> _loadFeed() async {
     if (_ytmShelves.isEmpty && _songFeed.isEmpty && mounted) {
       setState(() => _loadingFeed = true);
     }
-    // Fetch YTM home shelves, curated song shelves, and artist artwork concurrently.
+    _infiniteShelves.clear();
+    _seenShelfTitles.clear();
+    _seenTrackIds.clear();
+    _infinitePage = 0;
+    _homeContinuation = null;
+
+    final (seeds, artists) = _tasteSeeds();
     final artistArtFuture = _resolveTopArtistThumbs();
     final results = await Future.wait([
-      _yt.getYtmHomeShelves().catchError((_) => <YtmHomeShelf>[]),
+      _yt.getYtmHomePage().catchError((_) => const YtmHomePage()),
       _yt.getHomeFeed().catchError((_) => <String, List<Track>>{}),
+      _yt.getHomeSuggestions(seeds: seeds, artists: artists, mood: _selectedMood, page: 0)
+          .catchError((_) => <String, List<Track>>{}),
     ]);
-    final shelves = results[0] as List<YtmHomeShelf>;
+    final page = results[0] as YtmHomePage;
     final feed = results[1] as Map<String, List<Track>>;
+    final suggested = results[2] as Map<String, List<Track>>;
 
-    if (shelves.isNotEmpty) {
-      unawaited(_storage.saveCachedHomeShelves(shelves));
+    if (page.shelves.isNotEmpty) {
+      unawaited(_storage.saveCachedHomeShelves(page.shelves));
     }
     if (feed.isNotEmpty) {
       unawaited(_storage.saveCachedHomeFeed(feed));
     }
     if (mounted) {
       setState(() {
-        if (shelves.isNotEmpty) {
-          _ytmShelves = shelves;
+        if (page.shelves.isNotEmpty) {
+          _ytmShelves = page.shelves;
+          _homeContinuation = page.continuation;
         }
         if (feed.isNotEmpty) {
           _songFeed = feed;
         } else if (_songFeed.isEmpty) {
           _songFeed = YoutubeService.getInstantHomeFeed();
         }
+        _suggestedShelves = suggested;
+        for (final entry in [..._songFeed.entries, ..._suggestedShelves.entries]) {
+          _seenShelfTitles.add(entry.key.toLowerCase());
+          for (final t in entry.value) {
+            _seenTrackIds.add(t.cleanId);
+          }
+        }
+        for (final sh in _ytmShelves) {
+          _seenShelfTitles.add(sh.title.toLowerCase());
+          for (final t in [...sh.songs, ...sh.videos]) {
+            _seenTrackIds.add(t.cleanId);
+          }
+        }
         _loadingFeed = false;
       });
     }
     await artistArtFuture;
+  }
+
+  Future<void> _loadMoreFeed() async {
+    if (_loadingMore || !mounted) return;
+    setState(() => _loadingMore = true);
+    try {
+      final added = <MapEntry<String, List<Track>>>[];
+      final useCont = _selectedMood == 'all' &&
+          _homeContinuation != null &&
+          _homeContinuation!.isNotEmpty &&
+          (_infinitePage % 2 == 0);
+
+      if (useCont) {
+        final nextPage = await _yt
+            .getYtmHomePage(continuation: _homeContinuation)
+            .catchError((_) => const YtmHomePage());
+        _homeContinuation = nextPage.continuation;
+        for (final sh in nextPage.shelves) {
+          final raw = sh.songs.isNotEmpty ? sh.songs : sh.videos;
+          final unique = raw.where((t) => _seenTrackIds.add(t.cleanId)).toList();
+          if (unique.isNotEmpty && _seenShelfTitles.add(sh.title.toLowerCase())) {
+            added.add(MapEntry(sh.title, unique));
+          }
+        }
+      }
+
+      if (added.isEmpty) {
+        final (seeds, artists) = _tasteSeeds();
+        final nextSugg = await _yt
+            .getHomeSuggestions(
+              seeds: seeds,
+              artists: artists,
+              mood: _selectedMood,
+              page: _infinitePage + 1,
+            )
+            .catchError((_) => <String, List<Track>>{});
+        for (final entry in nextSugg.entries) {
+          final unique = entry.value.where((t) => _seenTrackIds.add(t.cleanId)).toList();
+          if (unique.isNotEmpty) {
+            final label = _seenShelfTitles.add(entry.key.toLowerCase())
+                ? entry.key
+                : '${entry.key} · Mix ${_infinitePage + 2}';
+            added.add(MapEntry(label, unique));
+          }
+        }
+      }
+
+      if (mounted) {
+        setState(() {
+          _infinitePage++;
+          _infiniteShelves.addAll(added);
+          _loadingMore = false;
+        });
+      }
+    } catch (_) {
+      if (mounted) setState(() => _loadingMore = false);
+    }
   }
 
   Future<void> _resolveTopArtistThumbs() async {
@@ -150,25 +284,109 @@ class _HomeScreenState extends State<HomeScreen> {
       return Track.fromJson({...m, 'id': e.key});
     }).toList();
 
+    final suggestedFlat = _suggestedShelves.values.expand((v) => v).take(6).toList();
+    final remainingSuggested = _suggestedShelves.entries.toList();
+
     return RefreshIndicator(
       color: theme.accent,
       backgroundColor: AppTheme.panelOpaque,
       onRefresh: _loadFeed,
       child: ListView(
-        padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
+        controller: _scrollCtrl,
+        padding: const EdgeInsets.fromLTRB(16, 4, 16, 28),
         children: [
-          const Padding(
-            padding: EdgeInsets.only(top: 6, bottom: 12),
-            child: Text(
-              'Home',
-              style: TextStyle(
-                color: AppTheme.text,
-                fontSize: 26,
-                fontWeight: FontWeight.w800,
-                letterSpacing: -0.3,
-              ),
+          Padding(
+            padding: const EdgeInsets.only(top: 6, bottom: 10),
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                const Expanded(
+                  child: Text(
+                    'Home',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      color: AppTheme.text,
+                      fontSize: 26,
+                      fontWeight: FontWeight.w800,
+                      letterSpacing: -0.3,
+                    ),
+                  ),
+                ),
+                InkWell(
+                  borderRadius: BorderRadius.circular(999),
+                  onTap: _loadFeed,
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 6),
+                    decoration: BoxDecoration(
+                      color: Colors.white.withValues(alpha: 0.06),
+                      borderRadius: BorderRadius.circular(999),
+                      border: Border.all(color: AppTheme.glassBorder),
+                    ),
+                    child: const Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(Icons.refresh_rounded, size: 14, color: AppTheme.text),
+                        SizedBox(width: 5),
+                        Text(
+                          'Refresh Picks',
+                          style: TextStyle(
+                            color: AppTheme.text,
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ],
             ),
           ),
+
+          // Mood / Vibe Filter Chips
+          SizedBox(
+            height: 38,
+            child: ListView.separated(
+              scrollDirection: Axis.horizontal,
+              itemCount: _moods.length,
+              separatorBuilder: (_, _) => const SizedBox(width: 8),
+              itemBuilder: (_, i) {
+                final m = _moods[i];
+                final active = _selectedMood == m.$1;
+                return InkWell(
+                  borderRadius: BorderRadius.circular(999),
+                  onTap: () {
+                    if (_selectedMood != m.$1) {
+                      setState(() => _selectedMood = m.$1);
+                      unawaited(_loadFeed());
+                    }
+                  },
+                  child: Container(
+                    alignment: Alignment.center,
+                    padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 6),
+                    decoration: BoxDecoration(
+                      color: active ? theme.accent : Colors.white.withValues(alpha: 0.05),
+                      borderRadius: BorderRadius.circular(999),
+                      border: Border.all(
+                        color: active ? theme.accent : AppTheme.glassBorder,
+                      ),
+                    ),
+                    child: Text(
+                      m.$2,
+                      maxLines: 1,
+                      style: TextStyle(
+                        color: active ? Colors.white : AppTheme.muted,
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
+                );
+              },
+            ),
+          ),
+          const SizedBox(height: 12),
 
           // Desktop .home-hero or .empty-hero
           if (topArtists.isNotEmpty)
@@ -243,9 +461,24 @@ class _HomeScreenState extends State<HomeScreen> {
             ),
 
           // Playable discovery songs right at the top of Home
-          if (!_loadingFeed && leadFeedEntry != null)
+          if (!_loadingFeed && leadFeedEntry != null && _selectedMood == 'all')
             ..._buildSongShelf(leadFeedEntry.key, leadFeedEntry.value.take(8).toList(), player,
                 fullQueue: leadFeedEntry.value),
+
+          // Personalized Song Suggestions
+          if (suggestedFlat.isNotEmpty) ...[
+            _sectionHeader(
+              _selectedMood == 'all' ? 'Suggested Songs For You' : 'Curated Vibe Picks',
+              actionLabel: 'Play all',
+              onAction: () => player.playTrack(
+                suggestedFlat.first,
+                queue: suggestedFlat,
+                index: 0,
+                contextTitle: 'Suggested For You',
+              ),
+            ),
+            _buildTrackCarousel(suggestedFlat, 'Suggested For You', suggestedFlat, player),
+          ],
 
           // Recently played
           if (rec.isNotEmpty) ...[
@@ -360,6 +593,38 @@ class _HomeScreenState extends State<HomeScreen> {
             _sectionHeader('Your top tracks', actionLabel: 'See stats', onAction: () => widget.onNavigate('stats')),
             _buildTrackCarousel(topTracks, 'Top Tracks', topTracks, player),
           ],
+
+          // Suggested Mixes & Endless Scroll Shelves
+          for (final entry in remainingSuggested)
+            ..._buildSongShelf(entry.key, entry.value.take(10).toList(), player,
+                fullQueue: entry.value),
+          for (final entry in _infiniteShelves)
+            ..._buildSongShelf(entry.key, entry.value.take(10).toList(), player,
+                fullQueue: entry.value),
+
+          if (_loadingMore)
+            const Padding(
+              padding: EdgeInsets.symmetric(vertical: 20),
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  SizedBox(
+                    width: 18,
+                    height: 18,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  ),
+                  SizedBox(width: 10),
+                  Flexible(
+                    child: Text(
+                      'Loading more songs & mixes…',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(color: AppTheme.muted, fontSize: 12.5, fontWeight: FontWeight.w600),
+                    ),
+                  ),
+                ],
+              ),
+            ),
 
           // Your top artists
           if (topArtists.isNotEmpty) ...[

@@ -53,6 +53,7 @@ const DEFAULTS = () => ({
     closeToTray: true,
     automix: true,
     automixMode: 'smart',
+    automixStyle: 'smart',
     automixDuration: 'auto',
     crossfadeDuration: 6,
     fsViz: 'bokeh',
@@ -60,7 +61,17 @@ const DEFAULTS = () => ({
     autoUpdate: true,
     outputDeviceId: 'default',
     lowResourceMode: false,
-    updateDeferredVersion: ''
+    updateDeferredVersion: '',
+    dj8DMode: 'off',
+    dj8DIntensity: 1.0,
+    djStereoWidth: 1.0,
+    djFilter: 0.0,
+    djBassPunch: false,
+    djBassBoost: 0.0,
+    djReverbPreset: 'off',
+    djReverbLevel: 0.25,
+    eqModalTab: 'dj',
+    sidebarCollapsed: false
   },
   lyricsOffsets: {},
   lastQueue: null,
@@ -129,6 +140,7 @@ function clean(t) {
     artistId: t.artistId || null,
     album: t.album || '',
     albumId: t.albumId || null,
+    albumIndex: t.albumIndex != null ? t.albumIndex : null,
     duration: t.duration || 0,
     thumb: t.thumb || '',
     type: t.type || 'song'
@@ -190,6 +202,7 @@ function mutate(p) {
       if ('closeToTray' in patch) d.settings.closeToTray = !!patch.closeToTray;
       if ('automix' in patch) d.settings.automix = !!patch.automix;
       if ('automixMode' in patch && ['smart', 'crossfade'].includes(patch.automixMode)) d.settings.automixMode = patch.automixMode;
+      if ('automixStyle' in patch && ['smart', 'club', 'echo', 'quick'].includes(patch.automixStyle)) d.settings.automixStyle = patch.automixStyle;
       if ('automixDuration' in patch) {
         if (patch.automixDuration === 'auto' || patch.automixDuration === 'smart') {
           d.settings.automixDuration = 'auto';
@@ -205,12 +218,23 @@ function mutate(p) {
       if ('fsViz' in patch && ['bokeh', 'stardust', 'bubbles', 'waves', 'off'].includes(patch.fsViz)) d.settings.fsViz = patch.fsViz;
       if ('lyricsStyle' in patch && [
         'random', 'cinematic', 'apple-music', 'verci-visual', 'verci-chat', 'verci-notifications',
-        'verci-fisheye', 'verci-code', 'verci-constellation', 'karaoke', 'minimal'
+        'verci-fisheye', 'verci-code', 'verci-constellation', 'karaoke', 'minimal',
+        'neon-pulse', 'vinyl-sleeve', 'waveform-beat', 'glass-focus'
       ].includes(patch.lyricsStyle)) d.settings.lyricsStyle = patch.lyricsStyle;
       if ('autoUpdate' in patch) d.settings.autoUpdate = !!patch.autoUpdate;
       if ('outputDeviceId' in patch) d.settings.outputDeviceId = patch.outputDeviceId ? String(patch.outputDeviceId).slice(0, 200) : 'default';
       if ('lowResourceMode' in patch) d.settings.lowResourceMode = !!patch.lowResourceMode;
       if ('updateDeferredVersion' in patch && typeof patch.updateDeferredVersion === 'string') d.settings.updateDeferredVersion = patch.updateDeferredVersion.slice(0, 32);
+      if ('dj8DMode' in patch && ['off', 'ear2ear', 'slow', 'club', 'fast', 'manual'].includes(patch.dj8DMode)) d.settings.dj8DMode = patch.dj8DMode;
+      if ('dj8DIntensity' in patch) d.settings.dj8DIntensity = Math.max(0.4, Math.min(1.6, Number(patch.dj8DIntensity) || 1.0));
+      if ('djStereoWidth' in patch) d.settings.djStereoWidth = Math.max(0, Math.min(2.5, Number(patch.djStereoWidth) ?? 1.0));
+      if ('djFilter' in patch) d.settings.djFilter = Math.max(-1.0, Math.min(1.0, Number(patch.djFilter) || 0));
+      if ('djBassPunch' in patch) d.settings.djBassPunch = !!patch.djBassPunch;
+      if ('djBassBoost' in patch) d.settings.djBassBoost = Math.max(0, Math.min(1.0, Number(patch.djBassBoost) || 0));
+      if ('djReverbPreset' in patch && ['off', 'studio', 'club', 'arena'].includes(patch.djReverbPreset)) d.settings.djReverbPreset = patch.djReverbPreset;
+      if ('djReverbLevel' in patch) d.settings.djReverbLevel = Math.max(0, Math.min(0.6, Number(patch.djReverbLevel) ?? 0.25));
+      if ('eqModalTab' in patch && ['dj', 'eq', 'automix'].includes(patch.eqModalTab)) d.settings.eqModalTab = patch.eqModalTab;
+      if ('sidebarCollapsed' in patch) d.settings.sidebarCollapsed = !!patch.sidebarCollapsed;
       break;
     }
     case 'stats.record': {

@@ -1,6 +1,9 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
+import '../../providers/player_provider.dart';
+import 'equalizer_screen.dart';
 import '../../providers/library_provider.dart';
 import '../../providers/search_provider.dart';
 import '../../providers/theme_provider.dart';
@@ -230,6 +233,7 @@ class _MainScreenState extends State<MainScreen> {
   }
 
   void _selectTab(int index, {bool popToRoot = false}) {
+    HapticFeedback.selectionClick();
     setState(() {
       if (_activeTab == index || popToRoot) {
         _tabStacks[index].clear();
@@ -441,12 +445,15 @@ class _MainScreenState extends State<MainScreen> {
                       child: Row(
                         children: [
                           IconButton(
+                            constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
+                            padding: EdgeInsets.zero,
+                            visualDensity: VisualDensity.compact,
                             icon: Icon(
                               _canGoBack
                                   ? Icons.arrow_back_ios_new_rounded
                                   : Icons.menu_rounded,
                               color: AppTheme.text,
-                              size: _canGoBack ? 20 : 23,
+                              size: _canGoBack ? 19 : 22,
                             ),
                             tooltip: _canGoBack ? 'Back' : 'Menu',
                             onPressed: _canGoBack
@@ -503,8 +510,9 @@ class _MainScreenState extends State<MainScreen> {
                                     ),
                                   IconButton(
                                     constraints:
-                                        const BoxConstraints(minWidth: 34, minHeight: 34),
+                                        const BoxConstraints(minWidth: 30, minHeight: 30),
                                     padding: EdgeInsets.zero,
+                                    visualDensity: VisualDensity.compact,
                                     tooltip: 'Search',
                                     icon: const Icon(Icons.search_rounded,
                                         color: AppTheme.muted, size: 19),
@@ -514,7 +522,60 @@ class _MainScreenState extends State<MainScreen> {
                               ),
                             ),
                           ),
-                          const SizedBox(width: 8),
+                          const SizedBox(width: 6),
+                          Builder(
+                            builder: (ctx) {
+                              final p = ctx.watch<PlayerProvider>();
+                              final is8d = p.dj8DMode != 'off';
+                              final isBass = p.djBassPunch || p.djBassBoost > 0.05;
+                              final isDj = is8d || isBass || p.djFilter.abs() > 0.05 || p.djReverbPreset != 'off';
+                              final tag = is8d ? '8D' : (isBass ? 'BASS' : null);
+                              return InkWell(
+                                borderRadius: BorderRadius.circular(999),
+                                onTap: () {
+                                  HapticFeedback.lightImpact();
+                                  Navigator.of(ctx).push(
+                                    MaterialPageRoute(builder: (_) => const EqualizerScreen(initialTab: 0)),
+                                  );
+                                },
+                                child: Container(
+                                  height: 34,
+                                  padding: EdgeInsets.symmetric(horizontal: tag != null ? 8 : 7),
+                                  decoration: BoxDecoration(
+                                    color: isDj
+                                        ? accent.withValues(alpha: 0.24)
+                                        : Colors.white.withValues(alpha: 0.06),
+                                    borderRadius: BorderRadius.circular(999),
+                                    border: Border.all(
+                                      color: isDj ? accent : AppTheme.glassBorder,
+                                    ),
+                                  ),
+                                  child: Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      Icon(
+                                        Icons.headphones_rounded,
+                                        size: 16,
+                                        color: isDj ? theme.accentLight : AppTheme.text,
+                                      ),
+                                      if (tag != null) ...[
+                                        const SizedBox(width: 4),
+                                        Text(
+                                          tag,
+                                          style: TextStyle(
+                                            color: theme.accentLight,
+                                            fontSize: 10.5,
+                                            fontWeight: FontWeight.w800,
+                                          ),
+                                        ),
+                                      ],
+                                    ],
+                                  ),
+                                ),
+                              );
+                            },
+                          ),
+                          const SizedBox(width: 6),
                           GestureDetector(
                             onTap: () => showDesktopAuthModal(context),
                             child: Container(
@@ -676,14 +737,21 @@ class _MainScreenState extends State<MainScreen> {
     ];
 
     return Container(
-      decoration: const BoxDecoration(
-        color: AppTheme.playerbarBg,
-        border: Border(top: BorderSide(color: AppTheme.glassBorder)),
+      decoration: BoxDecoration(
+        gradient: LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [
+            AppTheme.playerbarBg.withValues(alpha: 0.94),
+            const Color(0xFF07090E),
+          ],
+        ),
+        border: const Border(top: BorderSide(color: AppTheme.glassBorder)),
       ),
       child: SafeArea(
         top: false,
         child: SizedBox(
-          height: 58,
+          height: 60,
           child: Row(
             children: items.map((item) {
               final idx = item.$1;
@@ -695,25 +763,37 @@ class _MainScreenState extends State<MainScreen> {
                     mainAxisAlignment: MainAxisAlignment.center,
                     children: [
                       AnimatedContainer(
-                        duration: const Duration(milliseconds: 180),
-                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+                        duration: const Duration(milliseconds: 200),
+                        curve: Curves.easeOutCubic,
+                        padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 4),
                         decoration: BoxDecoration(
-                          color: active ? accent.withValues(alpha: 0.18) : Colors.transparent,
+                          gradient: active
+                              ? LinearGradient(
+                                  colors: [
+                                    accent.withValues(alpha: 0.28),
+                                    accent.withValues(alpha: 0.12),
+                                  ],
+                                )
+                              : null,
                           borderRadius: BorderRadius.circular(999),
+                          border: active
+                              ? Border.all(color: accent.withValues(alpha: 0.35))
+                              : null,
                         ),
                         child: Icon(
                           active ? item.$3 : item.$2,
                           color: active ? accentLight : AppTheme.muted,
-                          size: 21,
+                          size: 20,
                         ),
                       ),
                       const SizedBox(height: 2),
                       Text(
                         item.$4,
                         maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
                         style: TextStyle(
-                          color: active ? AppTheme.text : AppTheme.muted,
-                          fontSize: 11,
+                          color: active ? Colors.white : AppTheme.muted,
+                          fontSize: 10.5,
                           fontWeight: active ? FontWeight.w700 : FontWeight.w500,
                         ),
                       ),

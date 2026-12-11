@@ -180,3 +180,14 @@ class YtmSearchResult {
     this.playlists = const [],
   });
 }
+
+
+class YtmHomePage {
+  final List<YtmHomeShelf> shelves;
+  final String? continuation;
+
+  const YtmHomePage({
+    this.shelves = const [],
+    this.continuation,
+  });
+}

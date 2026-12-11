@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:math' as math;
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:audio_service/audio_service.dart';
 import 'package:just_audio/just_audio.dart';
 import 'package:audio_session/audio_session.dart';
@@ -17,15 +18,32 @@ class AudioPlayerService {
   static final AudioPlayerService _instance = AudioPlayerService._internal();
   factory AudioPlayerService() => _instance;
 
-  final AndroidEqualizer _equalizer = AndroidEqualizer();
-  final AndroidLoudnessEnhancer _loudness = AndroidLoudnessEnhancer();
-  late final AudioPlayer _player;
+  static const MethodChannel _nativeChannel = MethodChannel('com.induw.mymusic/native');
+
+  final AndroidEqualizer _equalizerA = AndroidEqualizer();
+  final AndroidLoudnessEnhancer _loudnessA = AndroidLoudnessEnhancer();
+  final AndroidEqualizer _equalizerB = AndroidEqualizer();
+  final AndroidLoudnessEnhancer _loudnessB = AndroidLoudnessEnhancer();
+  late final AudioPlayer _playerA;
+  late final AudioPlayer _playerB;
+  bool _usingDeckA = true;
+
+  AudioPlayer get _player => _usingDeckA ? _playerA : _playerB;
+  AudioPlayer get _standbyPlayer => _usingDeckA ? _playerB : _playerA;
+  AndroidEqualizer get _equalizer => _usingDeckA ? _equalizerA : _equalizerB;
+  AndroidLoudnessEnhancer get _loudness => _usingDeckA ? _loudnessA : _loudnessB;
 
   AudioPlayerService._internal() {
-    _player = AudioPlayer(
+    _playerA = AudioPlayer(
       useProxyForRequestHeaders: false,
       audioPipeline: AudioPipeline(
-        androidAudioEffects: [_equalizer, _loudness],
+        androidAudioEffects: [_equalizerA, _loudnessA],
+      ),
+    );
+    _playerB = AudioPlayer(
+      useProxyForRequestHeaders: false,
+      audioPipeline: AudioPipeline(
+        androidAudioEffects: [_equalizerB, _loudnessB],
       ),
     );
   }
@@ -78,14 +96,14 @@ class AudioPlayerService {
   static const Map<String, List<double>> eqPresets = {
     'flat': [0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
     'warm': [4, 6, 3, -1, -3, 0, 3, 5, 4, 2],
-    'bass': [0, 2, 4, 1.8, -1.5, 0, 0, 0, 0.5, 0.8],
+    'bass': [2.5, 5.2, 6.0, 2.4, -1.4, 0, 0.4, 0.8, 1.2, 1.4],
     'treble': [0, 0, 0, 0, 0, 1, 2.5, 4, 5, 6],
     'pop': [-1, 1, 3, 4, 3, 0, -1, -1, 1, 2],
     'rock': [4, 3, 1.5, -1, -2, 0, 2, 3.5, 4, 4],
     'vocal': [-2, -2, -1, 1, 3, 4, 3, 1, 0, -1],
     'acoustic': [0, 1.5, 1, 1, 1, 1, 2, 2, 2.5, 2.5],
     'electronic': [0, 2.2, 3.8, 1.2, -1.2, 1.0, 1.5, 2.5, 3.0, 3.0],
-    'club': [0, 2.0, 3.5, 1.5, -1.0, 0, 1.0, 1.5, 2.0, 2.0],
+    'club': [2.0, 4.2, 5.0, 2.0, -1.2, 0, 1.2, 1.8, 2.2, 2.4],
     'classical': [0, 2.5, 2, 1.5, -1, -1, 0, 2, 2.5, 2.5],
   };
 
@@ -100,12 +118,15 @@ class AudioPlayerService {
   // AutoMix & Transition settings (parity with desktop)
   bool _autoMixEnabled = true;
   String _autoMixMode = 'smart'; // 'smart' | 'crossfade'
+  String _autoMixStyle = 'smart'; // 'smart' | 'club' | 'echo' | 'quick'
   dynamic _autoMixDuration = 'auto'; // 'auto' | int (1..15)
   int _crossfadeDuration = 6;
   bool _radioEnabled = true;
   bool _isMixing = false;
   bool _autoMixTriggeredForTrack = false;
   Timer? _mixTimer;
+  bool _standbyPreloading = false;
+  Track? _standbyTrack;
 
   // Speed & Pitch Lock
   double _speed = 1.0;
@@ -115,10 +136,12 @@ class AudioPlayerService {
   // EQ & Live DJ Studio state
   List<double> _eqBands = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
   String _eqPreset = 'flat';
-  String _dj8DMode = 'off'; // 'off' | 'slow' | 'club' | 'fast'
-  double _djStereoWidth = 1.0; // 0..2
+  String _dj8DMode = 'off'; // 'off' | 'ear2ear' | 'slow' | 'club' | 'fast' | 'manual'
+  double _dj8DIntensity = 1.0; // 0.4..1.6
+  double _djStereoWidth = 1.0; // 0..2.5
   double _djFilter = 0.0; // -1..1
   bool _djBassPunch = false;
+  double _djBassBoost = 0.0; // 0..1
   String _djReverbPreset = 'off'; // 'off' | 'studio' | 'club' | 'arena'
   double _djAzimuthRad = 0.0;
   Timer? _orbitTimer;
@@ -145,6 +168,18 @@ class AudioPlayerService {
   final _dspStateController = StreamController<void>.broadcast();
   Stream<void> get dspStateStream => _dspStateController.stream;
 
+  final _playerStateRelay = StreamController<PlayerState>.broadcast();
+  Stream<PlayerState> get playerStateStream => _playerStateRelay.stream;
+
+  final _positionRelay = StreamController<Duration>.broadcast();
+  Stream<Duration> get positionStream => _positionRelay.stream;
+
+  final _durationRelay = StreamController<Duration?>.broadcast();
+  Stream<Duration?> get durationStream => _durationRelay.stream;
+
+  final _bufferedRelay = StreamController<Duration>.broadcast();
+  Stream<Duration> get bufferedPositionStream => _bufferedRelay.stream;
+
   AudioPlayer get player => _player;
   Track? get currentTrack => _currentTrack;
   String get contextTitle => _contextTitle;
@@ -157,6 +192,7 @@ class AudioPlayerService {
   double get volume => _volume;
   bool get autoMixEnabled => _autoMixEnabled;
   String get autoMixMode => _autoMixMode;
+  String get autoMixStyle => _autoMixStyle;
   dynamic get autoMixDuration => _autoMixDuration;
   int get crossfadeDuration => _crossfadeDuration;
   bool get radioEnabled => _radioEnabled;
@@ -166,9 +202,11 @@ class AudioPlayerService {
   List<double> get eqBands => List.unmodifiable(_eqBands);
   String get eqPreset => _eqPreset;
   String get dj8DMode => _dj8DMode;
+  double get dj8DIntensity => _dj8DIntensity;
   double get djStereoWidth => _djStereoWidth;
   double get djFilter => _djFilter;
   bool get djBassPunch => _djBassPunch;
+  double get djBassBoost => _djBassBoost;
   String get djReverbPreset => _djReverbPreset;
   double get djAzimuthRad => _djAzimuthRad;
 
@@ -219,48 +257,71 @@ class AudioPlayerService {
 
     _startOrbitLoopIfNeeded();
 
-    _player.positionStream.listen((pos) {
-      _handlePositionTick(pos);
-    });
+    void bindDeckListeners(AudioPlayer deck, bool isDeckA) {
+      deck.positionStream.listen((pos) {
+        if (_usingDeckA != isDeckA) return;
+        _positionRelay.add(pos);
+        _handlePositionTick(pos);
+      });
 
-    _player.playerStateStream.listen((state) {
-      _syncNotificationState();
-      if (state.processingState == ProcessingState.completed) {
-        final pos = _player.position;
-        final dur = _player.duration;
-        if (dur != null &&
-            dur.inSeconds > 5 &&
-            pos.inSeconds >= dur.inSeconds - 3) {
-          next(auto: true);
-        }
-      }
-    });
-
-    _player.durationStream.listen((dur) {
-      final t = _currentTrack;
-      if (t != null && dur != null && dur > Duration.zero && dur != _lastNotifiedDuration) {
-        _lastNotifiedDuration = dur;
-        MediaNotificationBridge.updateDuration(t, dur, contextTitle: _contextTitle);
-      }
-    });
-
-    _player.loopModeStream.listen((_) => _syncNotificationState());
-    _player.shuffleModeEnabledStream.listen((_) => _syncNotificationState());
-
-    _player.playbackEventStream.listen(
-      (_) => _syncNotificationState(),
-      onError: (Object e, StackTrace st) {
-        debugPrint('[AudioPlayerService] Playback event error: $e');
-        if (_tryingPlaybackCandidates) {
-          // Suppress transient candidate probe/source failures while fallback loop tries next stream.
-          return;
-        }
-        _lastError = 'Playback error: $e';
-        _errorController.add(_lastError);
-        _isLoading = false;
+      deck.playerStateStream.listen((state) {
+        if (_usingDeckA != isDeckA) return;
+        _playerStateRelay.add(state);
         _syncNotificationState();
-      },
-    );
+        if (state.processingState == ProcessingState.completed && !_isMixing) {
+          final pos = deck.position;
+          final dur = deck.duration;
+          if (dur != null &&
+              dur.inSeconds > 5 &&
+              pos.inSeconds >= dur.inSeconds - 3) {
+            next(auto: true);
+          }
+        }
+      });
+
+      deck.durationStream.listen((dur) {
+        if (_usingDeckA != isDeckA) return;
+        _durationRelay.add(dur);
+        final t = _currentTrack;
+        if (t != null && dur != null && dur > Duration.zero && dur != _lastNotifiedDuration) {
+          _lastNotifiedDuration = dur;
+          MediaNotificationBridge.updateDuration(t, dur, contextTitle: _contextTitle);
+        }
+      });
+
+      deck.bufferedPositionStream.listen((buf) {
+        if (_usingDeckA != isDeckA) return;
+        _bufferedRelay.add(buf);
+      });
+
+      deck.loopModeStream.listen((_) {
+        if (_usingDeckA != isDeckA) return;
+        _syncNotificationState();
+      });
+      deck.shuffleModeEnabledStream.listen((_) {
+        if (_usingDeckA != isDeckA) return;
+        _syncNotificationState();
+      });
+
+      deck.playbackEventStream.listen(
+        (_) {
+          if (_usingDeckA == isDeckA) _syncNotificationState();
+        },
+        onError: (Object e, StackTrace st) {
+          if (_usingDeckA != isDeckA) return;
+          debugPrint('[AudioPlayerService] Playback event error: $e');
+          if (_tryingPlaybackCandidates) return;
+          _lastError = 'Playback error: $e';
+          _errorController.add(_lastError);
+          _isLoading = false;
+          _syncNotificationState();
+        },
+      );
+    }
+
+    bindDeckListeners(_playerA, true);
+    bindDeckListeners(_playerB, false);
+    unawaited(_syncNativeDsp());
   }
 
   void _syncNotificationState({bool forceIdle = false}) {
@@ -359,6 +420,7 @@ class AudioPlayerService {
       _volume = (s['volume'] as num?)?.toDouble().clamp(0.0, 1.0) ?? 1.0;
       _autoMixEnabled = s['automix'] != false;
       _autoMixMode = s['automixMode'] as String? ?? 'smart';
+      _autoMixStyle = s['automixStyle'] as String? ?? 'smart';
       _autoMixDuration = s['automixDuration'] ?? 'auto';
       _crossfadeDuration = (s['crossfadeDuration'] as num?)?.toInt() ?? 6;
       _radioEnabled = s['radio'] != false;
@@ -370,9 +432,11 @@ class AudioPlayerService {
       }
       _eqPreset = s['eqPreset'] as String? ?? 'flat';
       _dj8DMode = s['dj8DMode'] as String? ?? 'off';
-      _djStereoWidth = (s['djStereoWidth'] as num?)?.toDouble() ?? 1.0;
-      _djFilter = (s['djFilter'] as num?)?.toDouble() ?? 0.0;
+      _dj8DIntensity = (s['dj8DIntensity'] as num?)?.toDouble().clamp(0.4, 1.6) ?? 1.0;
+      _djStereoWidth = (s['djStereoWidth'] as num?)?.toDouble().clamp(0.0, 2.5) ?? 1.0;
+      _djFilter = (s['djFilter'] as num?)?.toDouble().clamp(-1.0, 1.0) ?? 0.0;
       _djBassPunch = s['djBassPunch'] == true;
+      _djBassBoost = (s['djBassBoost'] as num?)?.toDouble().clamp(0.0, 1.0) ?? 0.0;
       _djReverbPreset = s['djReverbPreset'] as String? ?? 'off';
     } catch (_) {}
   }
@@ -405,20 +469,118 @@ class AudioPlayerService {
       AuthSyncService().scheduleAutoPush();
     }
 
-    // AutoMix smart transition trigger near end of track
+    // AutoMix lookahead pre-buffering + true dual-deck overlapping transition
     if (_autoMixEnabled &&
-        !_autoMixTriggeredForTrack &&
         _player.playing &&
         dur != null &&
         dur.inSeconds > 20 &&
-        _player.loopMode != LoopMode.one &&
-        (_currentIndex + 1 < _queue.length || _radioEnabled)) {
-      final mixSec = _effectiveMixDurationSec(dur.inSeconds);
+        _player.loopMode != LoopMode.one) {
       final remaining = dur.inMilliseconds - pos.inMilliseconds;
-      if (remaining > 0 && remaining <= mixSec * 1000) {
-        _autoMixTriggeredForTrack = true;
-        _performSmoothAutoMixFade(mixSec);
+      final nextIdx = _currentIndex + 1 < _queue.length
+          ? _currentIndex + 1
+          : (_player.loopMode == LoopMode.all ? 0 : -1);
+
+      if (nextIdx == -1 && _radioEnabled && remaining <= 28000 && remaining > 5000) {
+        unawaited(_prefetchRadioIfNeeded());
       }
+
+      if (nextIdx >= 0 &&
+          remaining <= 20000 &&
+          remaining > 2000 &&
+          !_standbyPreloading &&
+          !_isMixing &&
+          (_standbyTrack == null || _standbyTrack!.id != _queue[nextIdx].id)) {
+        unawaited(_preloadStandbyDeck(nextIdx));
+      }
+
+      if (!_autoMixTriggeredForTrack &&
+          (nextIdx >= 0 || _radioEnabled)) {
+        final mixSec = _effectiveMixDurationSec(dur.inSeconds);
+        if (remaining > 0 && remaining <= mixSec * 1000) {
+          _autoMixTriggeredForTrack = true;
+          if (nextIdx >= 0 &&
+              _standbyTrack != null &&
+              _standbyTrack!.id == _queue[nextIdx].id &&
+              _standbyPlayer.audioSource != null) {
+            _performDualDeckMix(mixSec, nextIdx, _queue[nextIdx]);
+          } else {
+            _performSmoothAutoMixFade(mixSec);
+          }
+        }
+      }
+    }
+  }
+
+  bool _prefetchingRadio = false;
+  Future<void> _prefetchRadioIfNeeded() async {
+    if (_prefetchingRadio || _currentTrack == null) return;
+    _prefetchingRadio = true;
+    try {
+      final excludeIds = <String>{
+        ..._recentAutoPlayedIds,
+        ..._queue.map((q) => q.cleanId),
+        _currentTrack!.cleanId,
+      };
+      final radioTracks = await _yt.getRadio(
+        _currentTrack!.cleanId,
+        title: _currentTrack!.title,
+        artist: _currentTrack!.artist,
+        excludeIds: excludeIds,
+        likedIds: _likedTrackIds(),
+        likedTitleKeys: _likedTitleKeys(),
+        limit: 25,
+      );
+      final newTracks = radioTracks
+          .where((r) => !_queue.any((q) => q.cleanId == r.cleanId))
+          .toList();
+      if (newTracks.isNotEmpty) {
+        _queue.addAll(newTracks);
+        _queueChangeController.add(_queue);
+      }
+    } catch (_) {
+    } finally {
+      _prefetchingRadio = false;
+    }
+  }
+
+  Future<void> _preloadStandbyDeck(int nextIdx) async {
+    if (nextIdx < 0 || nextIdx >= _queue.length || _standbyPreloading || _isMixing) return;
+    final nextTrack = _queue[nextIdx];
+    _standbyPreloading = true;
+    try {
+      final mediaItem = MediaNotificationBridge.toMediaItem(nextTrack, contextTitle: _contextTitle);
+      String? url;
+      final offlinePath = nextTrack.localPath ?? _storage.getDownloadedPath(nextTrack.id);
+      if (offlinePath != null && offlinePath.isNotEmpty && File(offlinePath).existsSync()) {
+        url = offlinePath;
+      } else if (nextTrack.id.startsWith('saavn:')) {
+        final s = await _saavn
+            .resolveStream(nextTrack.title, nextTrack.artist, directSongId: nextTrack.id)
+            .timeout(const Duration(seconds: 4), onTimeout: () => null);
+        url = s?.url;
+      } else {
+        final ytFuture = _yt.resolveStreamCandidates(nextTrack.cleanId);
+        final saavn = await _saavn
+            .resolveStream(nextTrack.title, nextTrack.artist)
+            .timeout(const Duration(milliseconds: 1600), onTimeout: () => null);
+        if (saavn != null && saavn.url.isNotEmpty) {
+          url = saavn.url;
+        } else {
+          final cands = await ytFuture;
+          if (cands.isNotEmpty) url = cands.first;
+        }
+      }
+      if (url == null || url.isEmpty || _isMixing) return;
+      await _standbyPlayer.setVolume(0.0);
+      await _standbyPlayer
+          .setAudioSource(buildAudioSource(url, mediaItem), preload: true)
+          .timeout(const Duration(seconds: 10));
+      _standbyTrack = nextTrack;
+    } catch (e) {
+      debugPrint('[AudioPlayerService] Standby preload skipped: $e');
+      _standbyTrack = null;
+    } finally {
+      _standbyPreloading = false;
     }
   }
 
@@ -426,10 +588,135 @@ class AudioPlayerService {
     if (_autoMixDuration is int) {
       return _autoMixDuration.clamp(1, 15);
     }
-    if (_autoMixMode == 'smart') {
-      return trackDurSec < 150 ? 4 : 6;
+    if (_autoMixMode == 'crossfade') {
+      return _crossfadeDuration.clamp(1, 15);
     }
-    return _crossfadeDuration.clamp(1, 15);
+    final base = trackDurSec < 150 ? 5 : 7;
+    if (_autoMixStyle == 'quick') return 3;
+    if (_autoMixStyle == 'club') return math.min(12, base + 3);
+    if (_autoMixStyle == 'echo') return math.min(10, base + 2);
+    return base;
+  }
+
+  Future<void> _setDeckMixFilter(AudioPlayer deck, double bassCutDb, double lpfHz) async {
+    try {
+      final sid = deck.androidAudioSessionId;
+      if (sid != null && sid > 0) {
+        await _nativeChannel.invokeMethod('setDeckMixState', {
+          'sessionId': sid,
+          'bassCutDb': bassCutDb,
+          'lpfHz': lpfHz,
+        });
+      }
+    } catch (_) {}
+  }
+
+  Future<void> _clearDeckMixFilter(AudioPlayer deck) async {
+    try {
+      final sid = deck.androidAudioSessionId;
+      if (sid != null && sid > 0) {
+        await _nativeChannel.invokeMethod('clearDeckMixState', {'sessionId': sid});
+      }
+    } catch (_) {}
+  }
+
+  void _performDualDeckMix(int mixSec, int nextIdx, Track nextTrack) {
+    _mixTimer?.cancel();
+    _isMixing = true;
+    _dspStateController.add(null);
+
+    final outDeck = _player;
+    final inDeck = _standbyPlayer;
+    bool swappedMeta = false;
+
+    unawaited(() async {
+      try {
+        await inDeck.setLoopMode(outDeck.loopMode);
+        await inDeck.setShuffleModeEnabled(outDeck.shuffleModeEnabled);
+        await inDeck.setSpeed(_speed);
+        await inDeck.setPitch(_pitchLock ? 1.0 : _speed);
+        await inDeck.setVolume(0.0);
+        unawaited(inDeck.play().catchError((_) {}));
+      } catch (e) {
+        debugPrint('[AudioPlayerService] Dual-deck start error: $e');
+      }
+    }());
+
+    const totalSteps = 24;
+    final stepMs = math.max(55, (mixSec * 1000 / totalSteps).round());
+    int step = 0;
+
+    _mixTimer = Timer.periodic(Duration(milliseconds: stepMs), (timer) async {
+      step++;
+      final t = (step / totalSteps).clamp(0.0, 1.0);
+      final outCurve = math.pow(math.cos(t * math.pi * 0.5), 0.78).toDouble();
+      final inCurve = math.pow(math.sin(t * math.pi * 0.5), 1.15).toDouble();
+      final boost = 1.0 + 0.08 * math.sin(t * math.pi);
+
+      final outVol = (_volume * outCurve * boost).clamp(0.0, 1.0);
+      final inVol = (_volume * inCurve * boost).clamp(0.0, 1.0);
+
+      try {
+        await outDeck.setVolume(outVol);
+        await inDeck.setVolume(inVol);
+      } catch (_) {}
+
+      // Real-time 200Hz bass-swap + LPF sweep on native Media3 PCM processor
+      if (_autoMixStyle != 'quick') {
+        final double outBass = t >= 0.5 ? -22.0 * ((t - 0.5) * 2.0) : 0.0;
+        final double inBass = t < 0.5 ? -22.0 * (1.0 - t * 2.0) : 0.0;
+        final double outLpf = t >= 0.32
+            ? math.max(380.0, 22050.0 - math.pow((t - 0.32) / 0.68, 1.55) * 21500.0)
+            : 22050.0;
+        final double inLpf = (_autoMixStyle == 'club' && t < 0.45)
+            ? 1400.0 + math.pow(t / 0.45, 1.3) * 20650.0
+            : 22050.0;
+        unawaited(_setDeckMixFilter(outDeck, outBass, outLpf));
+        unawaited(_setDeckMixFilter(inDeck, inBass, inLpf));
+      }
+
+      if (!swappedMeta && t >= 0.5) {
+        swappedMeta = true;
+        _usingDeckA = !_usingDeckA;
+        _currentIndex = nextIdx;
+        _currentTrack = nextTrack;
+        _lastNotifiedDuration = null;
+        _statsRecordedForTrackId = null;
+        _autoMixTriggeredForTrack = false;
+        _standbyTrack = null;
+          _recordRecentAutoPlay(nextTrack.cleanId);
+        _trackChangeController.add(_currentTrack);
+        _playerStateRelay.add(inDeck.playerState);
+        _positionRelay.add(inDeck.position);
+        _durationRelay.add(inDeck.duration);
+        MediaNotificationBridge.updateNowPlaying(
+          track: nextTrack,
+          contextTitle: _contextTitle,
+          queue: _queue,
+          currentIndex: _currentIndex,
+          duration: inDeck.duration,
+        );
+        _syncNotificationState();
+        unawaited(_applyHardwareDsp());
+        _storage.addRecent(nextTrack).catchError((_) {});
+        unawaited(saveSessionNow());
+      }
+
+      if (step >= totalSteps) {
+        timer.cancel();
+        _isMixing = false;
+        try {
+          await outDeck.stop();
+          await outDeck.setVolume(0.0);
+        } catch (_) {}
+        unawaited(_clearDeckMixFilter(outDeck));
+        unawaited(_clearDeckMixFilter(inDeck));
+        try {
+          await inDeck.setVolume(_volume);
+        } catch (_) {}
+        _dspStateController.add(null);
+      }
+    });
   }
 
   void _performSmoothAutoMixFade(int mixSec) {
@@ -444,7 +731,6 @@ class AudioPlayerService {
     _mixTimer = Timer.periodic(Duration(milliseconds: stepMs), (timer) async {
       i++;
       final frac = (i / steps).clamp(0.0, 1.0);
-      // Cosine fade out for smooth DJ transition curve
       final vol = _volume * math.cos(frac * math.pi / 2);
       try {
         await _player.setVolume(vol.clamp(0.05, 1.0));
@@ -522,16 +808,19 @@ class AudioPlayerService {
   Future<void> setAutoMixConfig({
     bool? enabled,
     String? mode,
+    String? style,
     dynamic duration,
     int? crossfadeDuration,
   }) async {
     if (enabled != null) _autoMixEnabled = enabled;
     if (mode != null) _autoMixMode = mode;
+    if (style != null) _autoMixStyle = style;
     if (duration != null) _autoMixDuration = duration;
     if (crossfadeDuration != null) _crossfadeDuration = crossfadeDuration.clamp(1, 15);
     await _storage.patchSettings({
       'automix': _autoMixEnabled,
       'automixMode': _autoMixMode,
+      'automixStyle': _autoMixStyle,
       'automixDuration': _autoMixDuration,
       'crossfadeDuration': _crossfadeDuration,
     });
@@ -595,21 +884,65 @@ class AudioPlayerService {
   }
 
   // ---------------- Live DJ & 8D Studio Controls ----------------
+  Future<void> _syncNativeDsp() async {
+    try {
+      await _nativeChannel.invokeMethod('setDspConfig', {
+        'orbitMode': _dj8DMode,
+        'orbitIntensity': _dj8DIntensity,
+        'manualAngle': _djAzimuthRad,
+        'stereoWidth': _djStereoWidth,
+        'djFilter': _djFilter,
+        'bassPunch': _djBassPunch,
+        'bassBoost': _djBassBoost,
+        'reverbPreset': _djReverbPreset,
+        'reverbLevel': 0.28,
+      });
+    } on MissingPluginException {
+      // Ignored in unit/widget tests
+    } catch (_) {}
+  }
+
   Future<void> setDj8DMode(String mode) async {
     _dj8DMode = mode;
     _startOrbitLoopIfNeeded();
+    await _syncNativeDsp();
     await _applyHardwareDsp();
     await _storage.patchSettings({'dj8DMode': mode});
     _dspStateController.add(null);
   }
 
+  Future<void> setDj8DIntensity(double val) async {
+    _dj8DIntensity = val.clamp(0.4, 1.6);
+    await _syncNativeDsp();
+    await _storage.patchSettings({'dj8DIntensity': _dj8DIntensity});
+    _dspStateController.add(null);
+  }
+
   void setDjAzimuthManual(double angleRad) {
+    _dj8DMode = 'manual';
     _djAzimuthRad = angleRad % (2 * math.pi);
+    _startOrbitLoopIfNeeded();
+    unawaited(() async {
+      try {
+        await _nativeChannel.invokeMethod('setDspConfig', {
+          'orbitMode': 'manual',
+          'orbitIntensity': _dj8DIntensity,
+          'manualAngle': _djAzimuthRad,
+          'stereoWidth': _djStereoWidth,
+          'djFilter': _djFilter,
+          'bassPunch': _djBassPunch,
+          'bassBoost': _djBassBoost,
+          'reverbPreset': _djReverbPreset,
+          'reverbLevel': 0.28,
+        });
+      } catch (_) {}
+    }());
     _dspStateController.add(null);
   }
 
   Future<void> setDjStereoWidth(double width) async {
-    _djStereoWidth = width.clamp(0.0, 2.0);
+    _djStereoWidth = width.clamp(0.0, 2.5);
+    await _syncNativeDsp();
     await _applyHardwareDsp();
     await _storage.patchSettings({'djStereoWidth': _djStereoWidth});
     _dspStateController.add(null);
@@ -617,6 +950,7 @@ class AudioPlayerService {
 
   Future<void> setDjFilter(double val) async {
     _djFilter = val.clamp(-1.0, 1.0);
+    await _syncNativeDsp();
     await _applyHardwareDsp();
     await _storage.patchSettings({'djFilter': _djFilter});
     _dspStateController.add(null);
@@ -624,13 +958,23 @@ class AudioPlayerService {
 
   Future<void> setDjBassPunch(bool on) async {
     _djBassPunch = on;
+    await _syncNativeDsp();
     await _applyHardwareDsp();
     await _storage.patchSettings({'djBassPunch': on});
     _dspStateController.add(null);
   }
 
+  Future<void> setDjBassBoost(double level) async {
+    _djBassBoost = level.clamp(0.0, 1.0);
+    await _syncNativeDsp();
+    await _applyHardwareDsp();
+    await _storage.patchSettings({'djBassBoost': _djBassBoost});
+    _dspStateController.add(null);
+  }
+
   Future<void> setDjReverbPreset(String preset) async {
     _djReverbPreset = preset;
+    await _syncNativeDsp();
     await _applyHardwareDsp();
     await _storage.patchSettings({'djReverbPreset': preset});
     _dspStateController.add(null);
@@ -638,18 +982,23 @@ class AudioPlayerService {
 
   Future<void> resetDjStudio() async {
     _dj8DMode = 'off';
+    _dj8DIntensity = 1.0;
     _djAzimuthRad = 0.0;
     _djStereoWidth = 1.0;
     _djFilter = 0.0;
     _djBassPunch = false;
+    _djBassBoost = 0.0;
     _djReverbPreset = 'off';
     _startOrbitLoopIfNeeded();
+    await _syncNativeDsp();
     await _applyHardwareDsp();
     await _storage.patchSettings({
       'dj8DMode': 'off',
+      'dj8DIntensity': 1.0,
       'djStereoWidth': 1.0,
       'djFilter': 0.0,
       'djBassPunch': false,
+      'djBassBoost': 0.0,
       'djReverbPreset': 'off',
     });
     _dspStateController.add(null);
@@ -661,13 +1010,25 @@ class AudioPlayerService {
       _djAzimuthRad = 0.0;
       return;
     }
+    if (_dj8DMode == 'manual') {
+      return;
+    }
     final periodSec = _dj8DMode == 'fast'
         ? 5.0
-        : (_dj8DMode == 'club' ? 10.0 : 16.0);
+        : (_dj8DMode == 'ear2ear' ? 7.5 : (_dj8DMode == 'club' ? 10.0 : 16.0));
     const tickMs = 50;
     final step = (2 * math.pi) / (periodSec * 1000 / tickMs);
-    _orbitTimer = Timer.periodic(const Duration(milliseconds: tickMs), (_) {
-      _djAzimuthRad = (_djAzimuthRad + step) % (2 * math.pi);
+    _orbitTimer = Timer.periodic(const Duration(milliseconds: tickMs), (_) async {
+      try {
+        final nativeAngle = await _nativeChannel.invokeMethod<double>('getDspAzimuth');
+        if (nativeAngle != null && _player.playing) {
+          _djAzimuthRad = nativeAngle;
+        } else {
+          _djAzimuthRad = (_djAzimuthRad + step) % (2 * math.pi);
+        }
+      } catch (_) {
+        _djAzimuthRad = (_djAzimuthRad + step) % (2 * math.pi);
+      }
       _dspStateController.add(null);
     });
   }
@@ -675,10 +1036,7 @@ class AudioPlayerService {
   /// Applies real hardware EQ + Bass Punch + DJ Filter + LoudnessEnhancer to Android AudioPipeline.
   Future<void> _applyHardwareDsp() async {
     try {
-      final anyEq = _eqBands.any((g) => g.abs() > 0.05) ||
-          _djBassPunch ||
-          _djFilter.abs() > 0.05 ||
-          _dj8DMode != 'off';
+      final anyEq = _eqBands.any((g) => g.abs() > 0.05);
       await _equalizer.setEnabled(anyEq);
 
       if (anyEq) {
@@ -687,34 +1045,14 @@ class AudioPlayerService {
         final maxDb = params.maxDecibels;
         for (final band in params.bands) {
           final freq = band.centerFrequency;
-          double targetDb = _interpolate10BandGain(freq);
-
-          if (_djBassPunch && freq <= 150) {
-            targetDb += 4.5;
-          }
-          if (_djFilter < -0.05 && freq > 600) {
-            // Low-pass DJ sweep: attenuate high frequencies
-            final factor = math.min(1.0, (freq - 600) / 8000);
-            targetDb += _djFilter * 11.0 * factor;
-          } else if (_djFilter > 0.05 && freq < 900) {
-            // High-pass DJ sweep: attenuate low frequencies
-            final factor = math.min(1.0, (900 - freq) / 850);
-            targetDb -= _djFilter * 11.0 * factor;
-          }
-          if (_djStereoWidth > 1.15 && freq >= 2000) {
-            targetDb += (_djStereoWidth - 1.0) * 1.8;
-          }
-
+          final double targetDb = _interpolate10BandGain(freq);
           await band.setGain(targetDb.clamp(minDb, maxDb));
         }
       }
 
-      // LoudnessEnhancer expects decibels (Java multiplies by 100 for milliBels).
       double targetGainDb = 0.0;
-      if (_djReverbPreset == 'studio') targetGainDb = 1.2;
-      if (_djReverbPreset == 'club') targetGainDb = 2.6;
-      if (_djReverbPreset == 'arena') targetGainDb = 3.8;
-      if (_djBassPunch) targetGainDb += 1.4;
+      if (_djBassPunch) targetGainDb += 1.0;
+      if (_djBassBoost > 0.1) targetGainDb += _djBassBoost * 1.5;
 
       await _loudness.setEnabled(targetGainDb > 0);
       if (targetGainDb > 0) {
@@ -838,6 +1176,12 @@ class AudioPlayerService {
     final reqId = ++_playRequestId;
     _mixTimer?.cancel();
     _autoMixTriggeredForTrack = false;
+    _standbyTrack = null;
+    unawaited(_clearDeckMixFilter(_player));
+    unawaited(_clearDeckMixFilter(_standbyPlayer));
+    if (!fadeIn) {
+      unawaited(_standbyPlayer.stop().catchError((_) {}));
+    }
     _statsRecordedForTrackId = null;
     if (initialPosition == null || initialPosition <= Duration.zero) {
       _pendingResumePosition = Duration.zero;
@@ -1211,7 +1555,11 @@ class AudioPlayerService {
     _mixTimer?.cancel();
     _isLoading = false;
     _isMixing = false;
-    await _player.stop();
+    await _playerA.stop();
+    await _playerB.stop();
+    _standbyTrack = null;
+    unawaited(_clearDeckMixFilter(_playerA));
+    unawaited(_clearDeckMixFilter(_playerB));
     _dspStateController.add(null);
     _syncNotificationState(forceIdle: true);
   }

@@ -390,16 +390,27 @@ class YtmInnertubeService {
     return null;
   }
 
-  Future<List<YtmHomeShelf>> getHomeShelves() async {
-    final data = await _post('browse', {'browseId': 'FEmusic_home'});
-    if (data == null) return [];
+  String? _extractContinuationToken(Map? sectionList) {
+    if (sectionList == null) return null;
+    final conts = sectionList['continuations'] as List?;
+    if (conts != null && conts.isNotEmpty && conts[0] is Map) {
+      final token = (conts[0] as Map)['nextContinuationData']?['continuation'] as String?;
+      if (token != null && token.isNotEmpty) return token;
+    }
+    final contents = sectionList['contents'] as List?;
+    if (contents != null) {
+      for (final item in contents) {
+        if (item is Map && item['continuationItemRenderer'] is Map) {
+          final token = item['continuationItemRenderer']?['continuationEndpoint']
+              ?['continuationCommand']?['token'] as String?;
+          if (token != null && token.isNotEmpty) return token;
+        }
+      }
+    }
+    return null;
+  }
 
-    final tabs = data['contents']?['singleColumnBrowseResultsRenderer']?['tabs'] as List? ?? [];
-    if (tabs.isEmpty) return [];
-    final sections = (tabs[0] as Map?)?['tabRenderer']?['content']
-            ?['sectionListRenderer']?['contents'] as List? ??
-        [];
-
+  List<YtmHomeShelf> _parseHomeSections(List sections) {
     final shelves = <YtmHomeShelf>[];
     for (final sec in sections) {
       if (sec is! Map) continue;
@@ -452,7 +463,38 @@ class YtmInnertubeService {
       );
       if (!out.isEmpty) shelves.add(out);
     }
-    return shelves.take(10).toList();
+    return shelves;
+  }
+
+  Future<YtmHomePage> getHomePage({String? continuation}) async {
+    if (continuation != null && continuation.isNotEmpty) {
+      final data = await _post('browse', {'continuation': continuation});
+      if (data == null) return const YtmHomePage();
+      final sectionList = data['continuationContents']?['sectionListContinuation'] as Map?;
+      final sections = sectionList?['contents'] as List? ?? [];
+      return YtmHomePage(
+        shelves: _parseHomeSections(sections),
+        continuation: _extractContinuationToken(sectionList),
+      );
+    }
+
+    final data = await _post('browse', {'browseId': 'FEmusic_home'});
+    if (data == null) return const YtmHomePage();
+
+    final tabs = data['contents']?['singleColumnBrowseResultsRenderer']?['tabs'] as List? ?? [];
+    if (tabs.isEmpty) return const YtmHomePage();
+    final sectionList = (tabs[0] as Map?)?['tabRenderer']?['content']
+        ?['sectionListRenderer'] as Map?;
+    final sections = sectionList?['contents'] as List? ?? [];
+    return YtmHomePage(
+      shelves: _parseHomeSections(sections).take(10).toList(),
+      continuation: _extractContinuationToken(sectionList),
+    );
+  }
+
+  Future<List<YtmHomeShelf>> getHomeShelves() async {
+    final page = await getHomePage();
+    return page.shelves;
   }
 
   /// Fetches YouTube Music's real Up Next radio queue (`RDAMVM<id>`) for [videoId].

@@ -14,6 +14,7 @@ import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import com.ryanheise.audioservice.AudioServiceActivity
+import com.ryanheise.just_audio.SpatialDspEngine
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 import java.io.File
@@ -52,7 +53,7 @@ class MainActivity : AudioServiceActivity() {
                             }
                             result.success(
                                 mapOf(
-                                    "versionName" to (pkgInfo.versionName ?: "1.2.2"),
+                                    "versionName" to (pkgInfo.versionName ?: "1.3.0"),
                                     "versionCode" to code
                                 )
                             )
@@ -233,6 +234,44 @@ class MainActivity : AudioServiceActivity() {
                         } catch (e: Exception) {
                             result.error("INSTALL_ERR", e.message, null)
                         }
+                    }
+
+                    "setDspConfig" -> {
+                        val mode = call.argument<String>("orbitMode") ?: "off"
+                        val intensity = call.argument<Double>("orbitIntensity") ?: 1.0
+                        val manualAngle = call.argument<Double>("manualAngle") ?: 0.0
+                        val width = call.argument<Double>("stereoWidth") ?: 1.0
+                        val filter = call.argument<Double>("djFilter") ?: 0.0
+                        val punch = call.argument<Boolean>("bassPunch") ?: false
+                        val boost = call.argument<Double>("bassBoost") ?: 0.0
+                        val reverb = call.argument<String>("reverbPreset") ?: "off"
+                        val revLevel = call.argument<Double>("reverbLevel") ?: 0.25
+                        SpatialDspEngine.setConfig(mode, intensity, manualAngle, width, filter, punch, boost, reverb, revLevel)
+                        result.success(true)
+                    }
+
+                    "setManualDspAngle" -> {
+                        val angle = call.argument<Double>("angle") ?: 0.0
+                        SpatialDspEngine.setManualAngle(angle)
+                        result.success(true)
+                    }
+
+                    "setDeckMixState" -> {
+                        val sid = call.argument<Int>("sessionId") ?: 0
+                        val bassCutDb = call.argument<Double>("bassCutDb") ?: 0.0
+                        val lpfHz = call.argument<Double>("lpfHz") ?: 22050.0
+                        SpatialDspEngine.setDeckMixState(sid, bassCutDb, lpfHz)
+                        result.success(true)
+                    }
+
+                    "clearDeckMixState" -> {
+                        val sid = call.argument<Int>("sessionId") ?: 0
+                        SpatialDspEngine.clearDeckMixState(sid)
+                        result.success(true)
+                    }
+
+                    "getDspAzimuth" -> {
+                        result.success(SpatialDspEngine.getCurrentAzimuthRad().toDouble())
                     }
 
                     else -> result.notImplemented()

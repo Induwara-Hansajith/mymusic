@@ -39,15 +39,27 @@
     return buffer;
   }
 
+  function makeWarmthCurve(amount) {
+    const k = Math.max(0, amount) * 18;
+    const n = 512;
+    const curve = new Float32Array(n);
+    for (let i = 0; i < n; i++) {
+      const x = (i * 2) / n - 1;
+      curve[i] = k > 0.01 ? ((Math.PI + k) * x) / (Math.PI + k * Math.abs(x)) : x;
+    }
+    return curve;
+  }
+
   function formatAzimuthText(angleRad, orbitMode) {
     if (orbitMode === 'off') return 'FRONT • 0° (CENTER)';
+    const modeTag = orbitMode === 'ear2ear' ? 'EAR-TO-EAR • ' : '';
     const deg = Math.round(((angleRad * 180) / Math.PI) % 360);
-    if (deg === 0 || deg === 360) return 'FRONT • 0°';
-    if (deg === 90) return 'RIGHT • +90°';
-    if (deg === 180) return 'REAR • 180°';
-    if (deg === 270) return 'LEFT • -90°';
-    if (deg < 180) return `RIGHT • +${deg}°`;
-    return `LEFT • -${360 - deg}°`;
+    if (deg === 0 || deg === 360) return `${modeTag}FRONT • 0°`;
+    if (deg === 90) return `${modeTag}RIGHT • +90°`;
+    if (deg === 180) return `${modeTag}REAR • 180°`;
+    if (deg === 270) return `${modeTag}LEFT • -90°`;
+    if (deg < 180) return `${modeTag}RIGHT • +${deg}°`;
+    return `${modeTag}LEFT • -${360 - deg}°`;
   }
 
   class LiveDJStudio {
@@ -130,13 +142,21 @@
       this.vuDataR = null;
 
       // State Parameters
-      this.orbitMode = options.orbitMode || 'off'; // 'off' | 'slow' | 'club' | 'fast' | 'manual'
+      this.orbitMode = options.orbitMode || 'off'; // 'off' | 'ear2ear' | 'slow' | 'club' | 'fast' | 'manual'
+      this.orbitIntensity = options.orbitIntensity != null ? Math.max(0.4, Math.min(1.6, Number(options.orbitIntensity) || 1.0)) : 1.0;
       this.orbitAngle = 0; // 0 = Front, PI/2 = Right, PI = Rear, 3PI/2 = Left
       this.stereoWidth = options.stereoWidth != null ? options.stereoWidth : 1.0;
       this.djFilter = options.djFilter || 0.0; // -1.0 (Low-Pass) .. 0.0 .. 1.0 (High-Pass)
       this.reverbPreset = options.reverbPreset || 'off'; // 'off' | 'studio' | 'club' | 'arena'
       this.reverbLevel = options.reverbLevel != null ? options.reverbLevel : 0.25;
       this.bassPunch = !!options.bassPunch;
+      this.bassBoost = options.bassBoost != null ? Math.max(0, Math.min(1.0, Number(options.bassBoost) || 0)) : 0.0;
+      this.subBassNode = null;
+      this.bassClarityDipNode = null;
+      this.bassWarmthShaper = null;
+      this.bassWarmthDry = null;
+      this.bassWarmthWet = null;
+      this.bassCompGain = null;
 
       // Radar Canvas and Animation
       this.radarCanvas = null;
@@ -169,20 +189,46 @@
         this.djFilterNode.frequency.setValueAtTime(1000, now);
         this.djFilterNode.Q.setValueAtTime(0.7, now);
 
-        // 3. DJ Club Bass Punch (+2.8dB at 90Hz peaking for musical punch without small speaker rattle)
+        // 3. Multi-Stage Club Sub-Bass Boost + Punch Engine
+        // Stage A: Deep Sub-Bass Weight (62Hz peaking)
+        this.subBassNode = this.ctx.createBiquadFilter();
+        this.subBassNode.type = 'peaking';
+        this.subBassNode.frequency.setValueAtTime(62, now);
+        this.subBassNode.Q.setValueAtTime(0.95, now);
+
+        // Stage B: Upper-Bass Kick Punch (105Hz peaking)
         this.bassPunchNode = this.ctx.createBiquadFilter();
         this.bassPunchNode.type = 'peaking';
-        this.bassPunchNode.frequency.setValueAtTime(90, now);
-        this.bassPunchNode.Q.setValueAtTime(1.2, now);
-        this.bassPunchNode.gain.setValueAtTime(this.bassPunch ? 2.8 : 0, now);
+        this.bassPunchNode.frequency.setValueAtTime(105, now);
+        this.bassPunchNode.Q.setValueAtTime(1.15, now);
 
-        // Connect Input -> DJ Filter -> Bass Punch
+        // Stage C: Clarity Mud-Cut (260Hz subtle dip when heavy bass is engaged)
+        this.bassClarityDipNode = this.ctx.createBiquadFilter();
+        this.bassClarityDipNode.type = 'peaking';
+        this.bassClarityDipNode.frequency.setValueAtTime(260, now);
+        this.bassClarityDipNode.Q.setValueAtTime(1.2, now);
+
+        // Stage D: Subtle Analog Sub-Harmonic Warmth Saturator + Headroom Compensation
+        this.bassWarmthShaper = this.ctx.createWaveShaper();
+        this.bassWarmthShaper.curve = makeWarmthCurve(0.28);
+        this.bassWarmthShaper.oversample = '2x';
+        this.bassWarmthDry = this.ctx.createGain();
+        this.bassWarmthWet = this.ctx.createGain();
+        this.bassCompGain = this.ctx.createGain();
+
         this.inputNode.connect(this.djFilterNode);
-        this.djFilterNode.connect(this.bassPunchNode);
+        this.djFilterNode.connect(this.subBassNode);
+        this.subBassNode.connect(this.bassPunchNode);
+        this.bassPunchNode.connect(this.bassClarityDipNode);
+        this.bassClarityDipNode.connect(this.bassWarmthDry);
+        this.bassClarityDipNode.connect(this.bassWarmthShaper);
+        this.bassWarmthShaper.connect(this.bassWarmthWet);
+        this.bassWarmthDry.connect(this.bassCompGain);
+        this.bassWarmthWet.connect(this.bassCompGain);
 
         // 4. Stereo Expander (Direct Mid-Side with Zero Phase Distortion)
         this.splitterNode = this.ctx.createChannelSplitter(2);
-        this.bassPunchNode.connect(this.splitterNode);
+        this.bassCompGain.connect(this.splitterNode);
 
         // Mid signal: (L + R) * 0.5
         this.midSumL = this.ctx.createGain();
@@ -431,6 +477,7 @@
         this.vuDataR = new Uint8Array(this.vuAnalyserR.frequencyBinCount);
 
         // Apply Initial Parameters
+        this._syncBassStage();
         this.applyStereoWidth(this.stereoWidth);
         this.applyDjFilter(this.djFilter);
         this.applyReverb(this.reverbPreset, this.reverbLevel);
@@ -455,7 +502,8 @@
       // Update 8D Orbit Angle
       if (this.orbitMode !== 'off' && this.orbitMode !== 'manual') {
         let speed = 0;
-        if (this.orbitMode === 'slow') speed = (Math.PI * 2) / 16.0; // 16s cycle
+        if (this.orbitMode === 'ear2ear') speed = (Math.PI * 2) / 7.5; // 7.5s sculpted ear-to-ear sweep
+        else if (this.orbitMode === 'slow') speed = (Math.PI * 2) / 16.0; // 16s cycle
         else if (this.orbitMode === 'club') speed = (Math.PI * 2) / 10.0; // 10s cycle
         else if (this.orbitMode === 'fast') speed = (Math.PI * 2) / 5.0; // 5s cycle
 
@@ -487,19 +535,25 @@
       if (!this.pannerL || !this.pannerR || !this.ctx) return;
       const now = this.ctx.currentTime || 0;
 
+      const intensity = this.orbitIntensity || 1.0;
+      const isEar2Ear = this.orbitMode === 'ear2ear';
       // Horizontal pan factor: -1.0 (full Left) to +1.0 (full Right)
-      const P = Math.sin(angle);
+      const rawP = Math.sin(angle);
+      const P = isEar2Ear
+        ? Math.max(-1, Math.min(1, Math.tanh(rawP * 1.48 * intensity) / Math.tanh(1.48)))
+        : Math.max(-1, Math.min(1, rawP * Math.min(1.25, intensity)));
       // Rear hemisphere factor: 0 (front/sides) to 1.0 (direct rear)
       const B = Math.max(0, -Math.cos(angle));
 
       // 3D Distance and Elevation
-      const R = 2.2 + B * 0.6; // expands slightly behind the listener
-      const Y = (this.orbitMode === 'off') ? 0 : 0.35 * Math.sin(angle * 2);
+      const R = (isEar2Ear ? 1.9 : 2.2) + B * 0.65;
+      const Y = (this.orbitMode === 'off') ? 0 : (isEar2Ear ? 0.22 : 0.35) * Math.sin(angle * 2);
 
-      // Left & Right Soundstage Angles (separated by 60° for natural stereo soundstage)
-      const spread = Math.PI / 6; // 30 deg offset
-      const angleL = angle - spread;
-      const angleR = angle + spread;
+      // Left & Right Soundstage Angles
+      const spread = isEar2Ear ? (Math.PI / 10) : (Math.PI / 6);
+      const baseAngle = isEar2Ear ? Math.atan2(P, Math.cos(angle)) : angle;
+      const angleL = baseAngle - spread;
+      const angleR = baseAngle + spread;
 
       const xL = R * Math.sin(angleL);
       const zL = -R * Math.cos(angleL);
@@ -520,21 +574,20 @@
       }
 
       // 2. Dynamic Interaural Level Difference (ILD)
-      // Natural ear bleed floor = 0.14 (-17.1 dB)
-      const bleed = 0.14;
+      const baseBleed = isEar2Ear ? 0.045 : 0.14;
+      const bleed = Math.max(0.03, baseBleed / Math.max(0.75, intensity));
       const rawL = Math.cos((P + 1) * Math.PI / 4);
       const rawR = Math.sin((P + 1) * Math.PI / 4);
       const gainL = bleed + (1 - bleed) * rawL;
       const gainR = bleed + (1 - bleed) * rawR;
 
       if (this.ildGainL && this.ildGainR) {
-        this.ildGainL.gain.setTargetAtTime(gainL, now, 0.025);
-        this.ildGainR.gain.setTargetAtTime(gainR, now, 0.025);
+        this.ildGainL.gain.setTargetAtTime(gainL, now, 0.02);
+        this.ildGainR.gain.setTargetAtTime(gainR, now, 0.02);
       }
 
       // 3. Dynamic Interaural Time Difference (ITD)
-      // Head-width micro delay: up to 0.65ms
-      const maxDelaySec = 0.00065;
+      const maxDelaySec = (isEar2Ear ? 0.00085 : 0.00065) * Math.min(1.35, intensity);
       const delayL = (P > 0) ? P * maxDelaySec : 0;
       const delayR = (P < 0) ? (-P) * maxDelaySec : 0;
 
@@ -652,12 +705,43 @@
       }
     }
 
+    _syncBassStage() {
+      if (!this.ctx || !this.subBassNode || !this.bassPunchNode) return;
+      const now = this.ctx.currentTime || 0;
+      const lvl = Math.max(0, Math.min(1, this.bassBoost || 0));
+      const punch = this.bassPunch ? 1 : 0;
+
+      const subDb = lvl * 6.5 + punch * 2.5;
+      const punchDb = lvl * 4.2 + punch * 3.0;
+      const dipDb = -(lvl * 1.4 + punch * 0.8);
+      const warmthWet = Math.min(0.24, lvl * 0.16 + punch * 0.08);
+      const warmthDry = Math.sqrt(Math.max(0.5, 1.0 - warmthWet * 0.5));
+      const totalLowDb = Math.max(subDb, punchDb);
+      const compGain = totalLowDb > 0 ? Math.pow(10, -Math.min(4.2, totalLowDb * 0.36) / 20) : 1.0;
+
+      this.subBassNode.gain.setTargetAtTime(subDb, now, 0.03);
+      this.bassPunchNode.gain.setTargetAtTime(punchDb, now, 0.03);
+      if (this.bassClarityDipNode) this.bassClarityDipNode.gain.setTargetAtTime(dipDb, now, 0.03);
+      if (this.bassWarmthWet) this.bassWarmthWet.gain.setTargetAtTime(warmthWet, now, 0.03);
+      if (this.bassWarmthDry) this.bassWarmthDry.gain.setTargetAtTime(warmthDry, now, 0.03);
+      if (this.bassCompGain) this.bassCompGain.gain.setTargetAtTime(compGain, now, 0.03);
+    }
+
+    set8DIntensity(val) {
+      this.orbitIntensity = Math.max(0.4, Math.min(1.6, Number(val) || 1.0));
+      this.updatePannerPosition(this.orbitAngle);
+    }
+
+    // Controls: Club Bass Boost Level (0.0 .. 1.0)
+    setBassBoost(level) {
+      this.bassBoost = Math.max(0, Math.min(1.0, Number(level) || 0));
+      this._syncBassStage();
+    }
+
     // Controls: DJ Bass Punch
     setBassPunch(enable) {
       this.bassPunch = !!enable;
-      if (!this.ctx || !this.bassPunchNode) return;
-      const now = this.ctx.currentTime || 0;
-      this.bassPunchNode.gain.setTargetAtTime(this.bassPunch ? 2.8 : 0, now, 0.03);
+      this._syncBassStage();
     }
 
     // Controls: DJ Room Ambience (Master Reverb)
@@ -722,6 +806,7 @@
              Math.abs(this.stereoWidth - 1.0) > 0.08 ||
              Math.abs(this.djFilter) > 0.05 ||
              this.bassPunch ||
+             (this.bassBoost || 0) > 0.05 ||
              this.reverbPreset !== 'off';
     }
 

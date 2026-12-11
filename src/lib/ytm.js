@@ -486,22 +486,127 @@ async function suggestions(query) {
   }
 }
 
+let homeFeedSession = null;
+
+function parseHomeSections(sections) {
+  const shelves = [];
+  for (const sec of (sections || [])) {
+    const title = (sec.header && T(sec.header.title)) || '';
+    const items = parseShelfItems(sec.contents);
+    if (items.songs.length || items.albums.length || items.artists.length || items.playlists.length || items.videos.length) {
+      shelves.push({ title, ...items });
+    }
+  }
+  return shelves;
+}
+
 async function home() {
   await ensureInit();
   try {
     const h = await ytm.getHomeFeed();
-    const shelves = [];
-    for (const sec of (h.sections || [])) {
-      const title = (sec.header && T(sec.header.title)) || '';
-      const items = parseShelfItems(sec.contents);
-      if (items.songs.length || items.albums.length || items.artists.length || items.playlists.length || items.videos.length) {
-        shelves.push({ title, ...items });
-      }
-    }
-    return shelves.slice(0, 5);
+    homeFeedSession = h;
+    return parseHomeSections(h.sections).slice(0, 8);
   } catch {
     return [];
   }
+}
+
+async function homeMore() {
+  await ensureInit();
+  try {
+    if (!homeFeedSession) {
+      homeFeedSession = await ytm.getHomeFeed();
+      return { shelves: parseHomeSections(homeFeedSession.sections), hasMore: !!homeFeedSession.has_continuation };
+    }
+    if (!homeFeedSession.has_continuation || typeof homeFeedSession.getContinuation !== 'function') {
+      return { shelves: [], hasMore: false };
+    }
+    const nextFeed = await homeFeedSession.getContinuation();
+    homeFeedSession = nextFeed;
+    return {
+      shelves: parseHomeSections(nextFeed.sections),
+      hasMore: !!(nextFeed && nextFeed.has_continuation)
+    };
+  } catch (e) {
+    console.error('[ytm:homeMore] failed:', (e && e.message) || e);
+    return { shelves: [], hasMore: false };
+  }
+}
+
+const MOOD_DISCOVERY_QUERIES = {
+  all: ['top hits 2026 music', 'trending pop hits', 'indie chill gems', 'electronic dance hits', 'late night r&b'],
+  upbeat: ['upbeat pop dance hits', 'feel good party songs', 'high energy workout music', 'electro pop anthems'],
+  chill: ['chill lofi beats', 'acoustic chill songs', 'ambient indie relaxing', 'sunday morning acoustic'],
+  focus: ['deep focus instrumental', 'ambient study beats', 'cinematic instrumental', 'minimal electronic focus'],
+  latenight: ['late night drive music', 'moody r&b slow jams', 'midnight synthwave', 'after hours chill'],
+  throwbacks: ['2000s classic hits', '90s pop rock classics', 'greatest throwback anthems', 'retro 80s synth hits']
+};
+
+async function homeSuggestions({ seeds = [], artists = [], mood = 'all', page = 0 } = {}) {
+  await ensureInit();
+  const shelves = [];
+  const seenIds = new Set();
+  const cleanMood = MOOD_DISCOVERY_QUERIES[mood] ? mood : 'all';
+
+  try {
+    // 1. Real YouTube Music related tracks for a rotating seed track
+    if (Array.isArray(seeds) && seeds.length > 0 && (cleanMood === 'all' || page === 0)) {
+      const seed = seeds[page % seeds.length];
+      if (seed && seed.id && VIDEO_ID.test(seed.id)) {
+        const rel = await radio(seed.id);
+        const filtered = (rel || []).filter(t => t && t.id && !seenIds.has(t.id));
+        filtered.forEach(t => seenIds.add(t.id));
+        if (filtered.length) {
+          shelves.push({
+            title: seed.title ? `Similar to ${seed.title}` : 'Recommended For You',
+            songs: filtered.slice(0, 12),
+            albums: [], artists: [], playlists: [], videos: []
+          });
+        }
+      }
+    }
+
+    // 2. Artist / Mood search discovery shelves
+    const queries = [];
+    if (cleanMood === 'all' && Array.isArray(artists) && artists.length > 0) {
+      const artistName = artists[page % artists.length];
+      if (artistName) {
+        queries.push({ title: `More vibes like ${artistName}`, q: `${artistName} mix` });
+      }
+    }
+    const moodList = MOOD_DISCOVERY_QUERIES[cleanMood];
+    const mq = moodList[page % moodList.length];
+    if (mq) {
+      const labelMap = {
+        all: 'Discover Something New',
+        upbeat: 'Upbeat & Energetic Picks',
+        chill: 'Chill & Unwind Mix',
+        focus: 'Deep Focus Sessions',
+        latenight: 'Late Night Vibes',
+        throwbacks: 'Timeless Throwbacks'
+      };
+      queries.push({ title: labelMap[cleanMood] || 'Fresh Picks', q: mq });
+    }
+
+    const resList = await Promise.all(queries.map(async ({ title, q }) => {
+      try {
+        const res = await search(q, 'songs');
+        const songs = (res && res.songs ? res.songs : []).filter(t => t && t.id && !seenIds.has(t.id));
+        songs.forEach(t => seenIds.add(t.id));
+        if (!songs.length) return null;
+        return { title, songs: songs.slice(0, 12), albums: [], artists: [], playlists: [], videos: [] };
+      } catch {
+        return null;
+      }
+    }));
+
+    for (const sh of resList) {
+      if (sh) shelves.push(sh);
+    }
+  } catch (e) {
+    console.error('[ytm:homeSuggestions] failed:', (e && e.message) || e);
+  }
+  return shelves;
 }
 
 async function album(id) {
@@ -522,8 +627,9 @@ async function album(id) {
     artistId: null,
     year: (T(header.subtitle).match(/\d{4}/) || [''])[0],
     thumb: albumThumb,
-    tracks: (a.contents || []).filter(r => r.type === 'MusicResponsiveListItem' && r.id).map(r => {
+    tracks: (a.contents || []).filter(r => r.type === 'MusicResponsiveListItem' && r.id).map((r, idx) => {
       const t = trackFromRow(r);
+      t.albumIndex = idx;
       if (!t.thumb) t.thumb = albumThumb;
       if (!t.album) t.album = albumTitle;
       if (!t.albumId) t.albumId = id;
@@ -907,4 +1013,4 @@ async function artistThumb(name, artistId) {
   return null;
 }
 
-module.exports = { search, suggestions, home, album, artist, playlist, stream, lyrics, translate, radio, artistThumb, getYtDlpPath };
+module.exports = { search, suggestions, home, homeMore, homeSuggestions, album, artist, playlist, stream, lyrics, translate, radio, artistThumb, getYtDlpPath };

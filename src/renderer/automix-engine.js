@@ -462,6 +462,12 @@
         bassFilter.frequency.value = this.options.bassCutFrequencyHz || 200;
         bassFilter.gain.value = 0.0;
 
+        const midFilter = this.audioCtx.createBiquadFilter();
+        midFilter.type = 'peaking';
+        midFilter.frequency.value = 1150;
+        midFilter.Q.value = 0.85;
+        midFilter.gain.value = 0.0;
+
         const sweepFilter = this.audioCtx.createBiquadFilter();
         sweepFilter.type = 'lowpass';
         sweepFilter.frequency.value = 22050;
@@ -471,17 +477,23 @@
         gainNode.gain.value = 1.0;
 
         sourceNode.connect(bassFilter);
-        bassFilter.connect(sweepFilter);
+        bassFilter.connect(midFilter);
+        midFilter.connect(sweepFilter);
         sweepFilter.connect(gainNode);
         gainNode.connect(this.masterGain);
 
-        this.deckGraphs.set(deckId, { sourceNode, bassFilter, sweepFilter, gainNode });
+        this.deckGraphs.set(deckId, { sourceNode, bassFilter, midFilter, sweepFilter, gainNode });
       } catch (e) {
         console.warn(`[AutoMixEngine] Cannot wire ${deckId} via MediaElementSource (CORS fallback active):`, e);
       }
     }
 
-    makeMixDecision(outTrack, inTrack, outMeta, inMeta, isSequentialAlbum = false) {
+    makeMixDecision(outTrack, inTrack, outMeta, inMeta, isSequentialAlbum = false, userConfig = {}) {
+      const userMode = userConfig.mode || 'smart';
+      const style = userConfig.style || 'smart';
+      const durPref = userConfig.durationSetting;
+      const customDur = (durPref && durPref !== 'auto') ? Math.max(1, Math.min(15, Number(durPref) || 6)) : null;
+      const crossfadeDur = Math.max(1, Math.min(15, Number(userConfig.crossfadeDuration) || this.options.defaultDurationSec || 6));
       if (!this.options.enabled) {
         return {
           mode: 'equal-power-crossfade',
@@ -504,6 +516,32 @@
         cueInSec = Math.min(inMeta.introEndSec * 0.35, 3.2);
       }
 
+      // Explicit Manual Crossfade mode or Quick style
+      if (userMode === 'crossfade') {
+        const durationSec = customDur != null ? customDur : crossfadeDur;
+        return {
+          mode: 'equal-power-crossfade',
+          style,
+          durationSec,
+          cueInSec: 0,
+          cueOutSec: Math.max(0, (outTrack?.durationSec || 180) - durationSec),
+          tempoRatio: 1.0,
+          barAlignmentOffsetSec: 0,
+          bassSwapEnabled: style === 'club',
+          filterSweepEnabled: style === 'club' || style === 'echo',
+          midDuckDb: style === 'echo' ? -3.0 : -1.5,
+          reason: `Manual ${durationSec}s smooth crossfade`
+        };
+      }
+
+      const clampStyleDur = (smartDur) => {
+        if (customDur != null) return customDur;
+        if (style === 'quick') return Math.min(3.5, Math.max(2.0, smartDur * 0.45));
+        if (style === 'club') return Math.min(12.0, Math.max(7.5, smartDur * 1.2));
+        if (style === 'echo') return Math.min(11.0, Math.max(6.5, smartDur * 1.05));
+        return smartDur;
+      };
+
       // 1. Beat-Matched Mix (Expanded BPM compatibility window)
       if (outMeta && inMeta && outMeta.bpm && inMeta.bpm) {
         const bpmA = outMeta.bpm;
@@ -524,55 +562,62 @@
           }
         }
 
-        // Allow up to ±14% tempo matching
         if (best.ratio >= 0.86 && best.ratio <= 1.14) {
-          const tempoRatio = Math.max(0.86, Math.min(1.14, 1 / best.ratio));
+          const tempoRatio = style === 'quick' ? 1.0 : Math.max(0.86, Math.min(1.14, 1 / best.ratio));
           const barSec = (outMeta.beatIntervalSec ? 4 * outMeta.beatIntervalSec : 2.0);
-          const durationSec = Math.max(6.0, Math.min(10.0, barSec * 2));
+          const smartDur = Math.max(5.0, Math.min(9.5, barSec * 2));
+          const durationSec = clampStyleDur(smartDur);
           const cueOutSec = Math.max(0, (outTrack?.durationSec || 180) - durationSec);
 
           return {
             mode: 'beat-matched',
+            style,
             durationSec,
-            cueInSec,
+            cueInSec: style === 'quick' ? Math.min(cueInSec, 1.2) : cueInSec,
             cueOutSec,
             tempoRatio,
             barAlignmentOffsetSec: inMeta.firstDownbeatSec || 0,
             bassSwapEnabled: true,
-            filterSweepEnabled: true,
-            reason: `Beat-matched at ~${Math.round(bpmB)} BPM (${Math.round(tempoRatio * 100)}% tempo sync, 2-bar mix)`
+            filterSweepEnabled: style !== 'quick',
+            midDuckDb: style === 'club' ? -2.8 : (style === 'echo' ? -3.4 : -2.0),
+            reason: `Beat-matched (${style}) at ~${Math.round(bpmB)} BPM (${Math.round(tempoRatio * 100)}% sync)`
           };
         }
       }
 
-      // 2. Sequential Album: Smooth musical blend with bass swap (NOT an abrupt 0.25s gapless cut!)
+      // 2. Sequential Album: Smooth musical blend preserving album pacing
       if (isSequentialAlbum) {
-        const durationSec = 4.8;
+        const durationSec = clampStyleDur(4.2);
         return {
           mode: 'album-blend',
+          style,
           durationSec,
-          cueInSec: Math.min(cueInSec, 1.2),
+          cueInSec: Math.min(cueInSec, 0.8),
           cueOutSec: Math.max(0, (outTrack?.durationSec || 180) - durationSec),
           tempoRatio: 1.0,
           barAlignmentOffsetSec: 0,
           bassSwapEnabled: true,
-          filterSweepEnabled: true,
-          reason: 'Sequential album DJ mix with low-end bass swap'
+          filterSweepEnabled: style !== 'quick',
+          midDuckDb: -1.5,
+          reason: 'Sequential album DJ blend with low-end bass swap'
         };
       }
 
-      // 3. Dynamic DJ Filter Blend (Energy Crossfade + Bass Swap + Filter Sweep)
-      const durationSec = Math.max(6.0, Math.min(10.0, this.options.defaultDurationSec || 7.0));
+      // 3. Dynamic DJ Filter Blend (Energy Crossfade + Bass Swap + Mid Duck + Filter Sweep)
+      const baseSmart = (outTrack?.durationSec && outTrack.durationSec < 150) ? 4.8 : (this.options.defaultDurationSec || 6.5);
+      const durationSec = clampStyleDur(baseSmart);
       return {
         mode: 'dj-filter-blend',
+        style,
         durationSec,
         cueInSec,
         cueOutSec: Math.max(0, (outTrack?.durationSec || 180) - durationSec),
         tempoRatio: 1.0,
         barAlignmentOffsetSec: 0,
-        bassSwapEnabled: true,
-        filterSweepEnabled: true,
-        reason: 'DJ filter sweep transition with 200Hz bass swap'
+        bassSwapEnabled: style !== 'echo',
+        filterSweepEnabled: style !== 'quick',
+        midDuckDb: style === 'club' ? -2.8 : (style === 'echo' ? -3.4 : -2.2),
+        reason: `DJ ${style} transition (${durationSec.toFixed(1)}s)`
       };
     }
 
@@ -630,18 +675,36 @@
         }
       }
 
-      // 2. DJ Low-Pass Filter Sweep (Smoothly dissolves outgoing highs after midpoint)
+      // 1b. Midrange Vocal Clash Ducking (prevents mud when two vocals overlap)
+      const midDuck = decision.midDuckDb != null ? decision.midDuckDb : -2.0;
+      if (this.webAudioEnabled && midDuck < 0) {
+        const duckAmt = midDuck * Math.sin(clampedT * Math.PI);
+        if (outGraph && outGraph.midFilter) {
+          outGraph.midFilter.gain.setValueAtTime(duckAmt * (0.4 + 0.6 * clampedT), now);
+        }
+        if (inGraph && inGraph.midFilter) {
+          inGraph.midFilter.gain.setValueAtTime(duckAmt * (1.0 - 0.6 * clampedT), now);
+        }
+      }
+
+      // 2. DJ Filter Sweep (Outgoing LPF dissolve + Incoming warm arrival in Club/Echo)
       if (decision.filterSweepEnabled !== false && this.webAudioEnabled) {
-        if (clampedT >= 0.35 && outGraph && outGraph.sweepFilter) {
-          const sweepP = (clampedT - 0.35) / 0.65;
-          const freq = Math.max(500, 22050 - Math.pow(sweepP, 1.6) * 21450);
+        const sweepFloor = decision.style === 'club' ? 340 : (decision.style === 'echo' ? 750 : 500);
+        if (clampedT >= 0.32 && outGraph && outGraph.sweepFilter) {
+          const sweepP = (clampedT - 0.32) / 0.68;
+          const freq = Math.max(sweepFloor, 22050 - Math.pow(sweepP, 1.55) * (22050 - sweepFloor));
           outGraph.sweepFilter.frequency.setValueAtTime(freq, now);
         } else if (outGraph && outGraph.sweepFilter) {
           outGraph.sweepFilter.frequency.setValueAtTime(22050, now);
         }
 
         if (inGraph && inGraph.sweepFilter) {
-          inGraph.sweepFilter.frequency.setValueAtTime(22050, now);
+          if (decision.style === 'club' && clampedT < 0.45) {
+            const openP = clampedT / 0.45;
+            inGraph.sweepFilter.frequency.setValueAtTime(1400 + Math.pow(openP, 1.3) * 20650, now);
+          } else {
+            inGraph.sweepFilter.frequency.setValueAtTime(22050, now);
+          }
         }
       }
 
@@ -664,6 +727,7 @@
         if (this.audioCtx) {
           const now = this.audioCtx.currentTime;
           if (graph.bassFilter) graph.bassFilter.gain.setValueAtTime(0, now);
+          if (graph.midFilter) graph.midFilter.gain.setValueAtTime(0, now);
           if (graph.sweepFilter) graph.sweepFilter.frequency.setValueAtTime(22050, now);
           if (graph.gainNode) graph.gainNode.gain.setValueAtTime(1.0, now);
         }

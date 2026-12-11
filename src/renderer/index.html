@@ -15,15 +15,23 @@
   <div id="aurora" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i></div>
   <canvas id="viz" aria-hidden="true"></canvas>
   <div id="app">
+    <div id="sidebarBackdrop"></div>
     <aside id="sidebar"></aside>
     <div id="main">
       <header id="topbar">
         <div class="nav-btns">
+          <button id="btnMobileMenu" class="iconbtn mobile-only-btn" title="Menu" data-action="toggle-mobile-menu" aria-label="Open Navigation">
+            <svg class="ic" viewBox="0 0 24 24"><path d="M3 6h18v2H3V6zm0 5h18v2H3v-2zm0 5h18v2H3v-2z" fill="currentColor"/></svg>
+          </button>
           <button id="btnBack" class="iconbtn" title="Back" data-action="history-back"></button>
           <button id="btnFwd" class="iconbtn" title="Forward" data-action="history-fwd"></button>
+          <div id="topbarBreadcrumb" class="topbar-breadcrumb">Home</div>
         </div>
         <div id="searchWrap">
-          <input id="searchInput" type="text" placeholder="Search songs, albums, artists…" spellcheck="false" autocomplete="off">
+          <input id="searchInput" type="text" placeholder="Search songs, albums, artists… (Ctrl+K)" spellcheck="false" autocomplete="off">
+          <button id="searchClearBtn" class="hidden" title="Clear search" data-action="search-clear" aria-label="Clear search">
+            <svg class="ic" viewBox="0 0 24 24"><path d="M18.3 5.71 12 12l6.3 6.29-1.41 1.41L10.59 13.41 4.29 19.7 2.88 18.29 9.17 12 2.88 5.71 4.29 4.3 10.59 10.59 16.89 4.3z" fill="currentColor"/></svg>
+          </button>
           <button id="searchBtn" title="Search" data-action="search-submit" aria-label="Search">
             <svg class="ic" viewBox="0 0 24 24"><path d="M15.5 14h-.79l-.28-.27A6.471 6.471 0 0 0 16 9.5 6.5 6.5 0 1 0 9.5 16c1.61 0 3.09-.59 4.23-1.57l.27.28v.79l5 4.99L20.49 19l-4.99-5zm-6 0C7.01 14 5 11.99 5 9.5S7.01 5 9.5 5 14 7.01 14 9.5 11.99 14 9.5 14z" fill="currentColor"/></svg>
           </button>

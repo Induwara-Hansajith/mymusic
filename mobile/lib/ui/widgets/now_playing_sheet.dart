@@ -55,9 +55,39 @@ class _NowPlayingSheetState extends State<NowPlayingSheet>
     'verci-fisheye',
     'verci-code',
     'verci-constellation',
+    'neon-pulse',
+    'vinyl-sleeve',
+    'waveform-beat',
+    'glass-focus',
     'karaoke',
     'minimal',
   };
+
+  static const List<String> _randomStylePool = [
+    'cinematic',
+    'apple-music',
+    'neon-pulse',
+    'vinyl-sleeve',
+    'waveform-beat',
+    'glass-focus',
+    'verci-visual',
+    'verci-chat',
+    'verci-notifications',
+    'verci-fisheye',
+    'verci-code',
+    'verci-constellation',
+  ];
+
+  static const List<(String, String)> _quickStyleChips = [
+    ('cinematic', '✨ Cinematic'),
+    ('apple-music', '🎵 Blur'),
+    ('neon-pulse', '⚡ Neon'),
+    ('vinyl-sleeve', '💿 Vinyl'),
+    ('waveform-beat', '📊 Beats'),
+    ('glass-focus', '🫧 Glass'),
+    ('verci-fisheye', '👁️ 3D'),
+    ('karaoke', '🎤 Karaoke'),
+  ];
 
   static const List<Map<String, String>> _fsVizOptions = [
     {'id': 'bokeh', 'name': 'Petals & Bokeh'},
@@ -746,7 +776,9 @@ class _NowPlayingSheetState extends State<NowPlayingSheet>
     final safePrefStyle = _validLyricsStyles.contains(theme.lyricsStyle)
         ? theme.lyricsStyle
         : 'random';
-    final style = safePrefStyle == 'random' ? 'cinematic' : safePrefStyle;
+    final style = safePrefStyle == 'random'
+        ? _randomStylePool[track.id.hashCode.abs() % _randomStylePool.length]
+        : safePrefStyle;
 
     _syncLyricKeys(track.id, synced.length);
     final justOpenedLyrics = _lastLyricsTab != 1;
@@ -800,6 +832,10 @@ class _NowPlayingSheetState extends State<NowPlayingSheet>
                     DropdownMenuItem(value: 'verci-fisheye', child: Text('👁️ 3D Fisheye')),
                     DropdownMenuItem(value: 'verci-code', child: Text('💻 Code Terminal')),
                     DropdownMenuItem(value: 'verci-constellation', child: Text('🌌 Constellation')),
+                    DropdownMenuItem(value: 'neon-pulse', child: Text('⚡ Neon Synthwave')),
+                    DropdownMenuItem(value: 'vinyl-sleeve', child: Text('💿 Vinyl Liner')),
+                    DropdownMenuItem(value: 'waveform-beat', child: Text('📊 Beat Bars')),
+                    DropdownMenuItem(value: 'glass-focus', child: Text('🫧 Glass Spotlight')),
                     DropdownMenuItem(value: 'karaoke', child: Text('🎤 Classic Karaoke')),
                     DropdownMenuItem(value: 'minimal', child: Text('📄 Minimalist')),
                   ],
@@ -822,6 +858,44 @@ class _NowPlayingSheetState extends State<NowPlayingSheet>
                 onPressed: _translating ? null : () => _toggleTranslate(player, track),
               ),
             ],
+          ),
+
+          const SizedBox(height: 8),
+
+          // Quick Style Chips Bar
+          SizedBox(
+            height: 30,
+            child: ListView.separated(
+              scrollDirection: Axis.horizontal,
+              itemCount: _quickStyleChips.length,
+              separatorBuilder: (_, _) => const SizedBox(width: 6),
+              itemBuilder: (_, idx) {
+                final c = _quickStyleChips[idx];
+                final active = style == c.$1;
+                return InkWell(
+                  borderRadius: BorderRadius.circular(999),
+                  onTap: () => theme.setLyricsStyle(c.$1),
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                    decoration: BoxDecoration(
+                      color: active ? accent : Colors.white.withValues(alpha: 0.06),
+                      borderRadius: BorderRadius.circular(999),
+                      border: Border.all(
+                        color: active ? accent : AppTheme.glassBorder,
+                      ),
+                    ),
+                    child: Text(
+                      c.$2,
+                      style: TextStyle(
+                        color: active ? Colors.white : AppTheme.muted,
+                        fontSize: 11,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
+                );
+              },
+            ),
           ),
 
           const SizedBox(height: 8),
@@ -936,6 +1010,7 @@ class _NowPlayingSheetState extends State<NowPlayingSheet>
                                       distance: distance,
                                       index: i,
                                       accent: accent,
+                                      timeSec: line.timeSec,
                                     ),
                                   ),
                                 );
@@ -995,6 +1070,7 @@ class _NowPlayingSheetState extends State<NowPlayingSheet>
     required int distance,
     required int index,
     required Color accent,
+    double timeSec = 0,
   }) {
     const animDuration = Duration(milliseconds: 380);
     const animCurve = Curves.easeOutCubic;
@@ -1114,6 +1190,266 @@ class _NowPlayingSheetState extends State<NowPlayingSheet>
                 fontSize: 14.5,
                 fontWeight: isCur ? FontWeight.bold : FontWeight.normal,
               ),
+            ),
+          ),
+        ),
+      );
+    }
+
+    if (style == 'neon-pulse') {
+      return AnimatedOpacity(
+        duration: animDuration,
+        curve: animCurve,
+        opacity: isCur ? 1.0 : math.max(0.26, 0.65 - distance * 0.14),
+        child: AnimatedScale(
+          duration: animDuration,
+          curve: animCurve,
+          scale: isCur ? 1.06 : 0.94,
+          child: AnimatedContainer(
+            duration: animDuration,
+            curve: animCurve,
+            margin: const EdgeInsets.symmetric(vertical: 6, horizontal: 4),
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(14),
+              gradient: isCur
+                  ? LinearGradient(
+                      colors: [
+                        const Color(0xFFEC4899).withValues(alpha: 0.20),
+                        const Color(0xFF38BDF8).withValues(alpha: 0.18),
+                      ],
+                    )
+                  : null,
+              border: Border.all(
+                color: isCur ? const Color(0xFF38BDF8).withValues(alpha: 0.7) : Colors.transparent,
+              ),
+              boxShadow: isCur
+                  ? [
+                      BoxShadow(color: const Color(0xFFEC4899).withValues(alpha: 0.25), blurRadius: 18),
+                      BoxShadow(color: const Color(0xFF38BDF8).withValues(alpha: 0.22), blurRadius: 16),
+                    ]
+                  : null,
+            ),
+            child: Text(
+              text,
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                color: Colors.white,
+                fontSize: 17.5,
+                fontWeight: isCur ? FontWeight.w800 : FontWeight.w600,
+                shadows: isCur
+                    ? const [
+                        Shadow(color: Color(0xCCEC4899), offset: Offset(-1.2, 0), blurRadius: 8),
+                        Shadow(color: Color(0xCC38BDF8), offset: Offset(1.2, 0), blurRadius: 8),
+                      ]
+                    : null,
+              ),
+            ),
+          ),
+        ),
+      );
+    }
+
+    if (style == 'vinyl-sleeve') {
+      return AnimatedOpacity(
+        duration: animDuration,
+        curve: animCurve,
+        opacity: isCur ? 1.0 : math.max(0.32, 0.7 - distance * 0.12),
+        child: Container(
+          margin: const EdgeInsets.symmetric(vertical: 4),
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+          decoration: BoxDecoration(
+            border: Border(
+              left: BorderSide(
+                color: isCur ? accent : Colors.white.withValues(alpha: 0.12),
+                width: isCur ? 3 : 1.5,
+              ),
+            ),
+            color: isCur ? const Color(0x1FFFD7A0) : Colors.transparent,
+          ),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.baseline,
+            textBaseline: TextBaseline.alphabetic,
+            children: [
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                decoration: BoxDecoration(
+                  color: isCur ? accent : Colors.white.withValues(alpha: 0.08),
+                  borderRadius: BorderRadius.circular(6),
+                ),
+                child: Text(
+                  _fmt(Duration(seconds: timeSec.round())),
+                  style: TextStyle(
+                    fontFamily: 'monospace',
+                    color: isCur ? Colors.white : AppTheme.muted,
+                    fontSize: 10.5,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(
+                  text,
+                  style: TextStyle(
+                    fontFamily: 'serif',
+                    color: isCur ? const Color(0xFFFFF7E6) : AppTheme.muted,
+                    fontSize: isCur ? 17 : 15,
+                    fontWeight: isCur ? FontWeight.w700 : FontWeight.w500,
+                    height: 1.38,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+
+    if (style == 'waveform-beat') {
+      return AnimatedOpacity(
+        duration: animDuration,
+        curve: animCurve,
+        opacity: isCur ? 1.0 : math.max(0.28, 0.68 - distance * 0.14),
+        child: AnimatedScale(
+          duration: animDuration,
+          curve: animCurve,
+          scale: isCur ? 1.05 : 0.94,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 6),
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                if (isCur) ...[
+                  _BeatBarPill(accent: accent),
+                  const SizedBox(width: 10),
+                ],
+                Flexible(
+                  child: Text(
+                    text,
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      color: isCur ? Colors.white : AppTheme.muted,
+                      fontSize: 17.5,
+                      fontWeight: isCur ? FontWeight.w800 : FontWeight.w600,
+                      shadows: isCur
+                          ? [Shadow(color: accent.withValues(alpha: 0.55), blurRadius: 16)]
+                          : null,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+    }
+
+    if (style == 'glass-focus') {
+      return AnimatedOpacity(
+        duration: animDuration,
+        curve: animCurve,
+        opacity: isCur ? 1.0 : math.max(0.24, 0.62 - distance * 0.15),
+        child: AnimatedScale(
+          duration: animDuration,
+          curve: animCurve,
+          scale: isCur ? 1.05 : 0.92,
+          child: AnimatedContainer(
+            duration: animDuration,
+            curve: animCurve,
+            margin: const EdgeInsets.symmetric(vertical: 6, horizontal: 4),
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(18),
+              color: isCur ? Colors.white.withValues(alpha: 0.11) : Colors.transparent,
+              border: Border.all(
+                color: isCur ? Colors.white.withValues(alpha: 0.24) : Colors.transparent,
+              ),
+              boxShadow: isCur
+                  ? [BoxShadow(color: accent.withValues(alpha: 0.22), blurRadius: 20)]
+                  : null,
+            ),
+            child: Text(
+              text,
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                color: isCur ? Colors.white : AppTheme.muted,
+                fontSize: 17.5,
+                fontWeight: isCur ? FontWeight.w800 : FontWeight.w500,
+              ),
+            ),
+          ),
+        ),
+      );
+    }
+
+    if (style == 'verci-constellation') {
+      return AnimatedOpacity(
+        duration: animDuration,
+        curve: animCurve,
+        opacity: isCur ? 1.0 : math.max(0.30, 0.72 - distance * 0.14),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 7, horizontal: 8),
+          child: Row(
+            children: [
+              Column(
+                children: [
+                  Container(
+                    width: isCur ? 12 : 8,
+                    height: isCur ? 12 : 8,
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      color: isCur ? Colors.white : Colors.white.withValues(alpha: 0.25),
+                      border: Border.all(color: isCur ? accent : Colors.transparent, width: 2),
+                      boxShadow: isCur
+                          ? [BoxShadow(color: accent.withValues(alpha: 0.75), blurRadius: 12)]
+                          : null,
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(width: 14),
+              Expanded(
+                child: Text(
+                  text,
+                  style: TextStyle(
+                    color: isCur ? Colors.white : AppTheme.muted,
+                    fontSize: isCur ? 18 : 15.5,
+                    fontWeight: isCur ? FontWeight.w800 : FontWeight.w600,
+                    shadows: isCur
+                        ? [Shadow(color: accent.withValues(alpha: 0.7), blurRadius: 18)]
+                        : null,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+
+    if (style == 'minimal') {
+      return AnimatedOpacity(
+        duration: animDuration,
+        curve: animCurve,
+        opacity: isCur ? 1.0 : 0.42,
+        child: Container(
+          margin: const EdgeInsets.symmetric(vertical: 4),
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+          decoration: BoxDecoration(
+            border: Border(
+              left: BorderSide(
+                color: isCur ? accent : Colors.transparent,
+                width: 2.5,
+              ),
+            ),
+          ),
+          child: Text(
+            text,
+            style: TextStyle(
+              color: isCur ? Colors.white : AppTheme.muted,
+              fontSize: isCur ? 17.5 : 15.5,
+              fontWeight: isCur ? FontWeight.w700 : FontWeight.w500,
             ),
           ),
         ),
@@ -1336,4 +1672,30 @@ class _FsVisualizerPainter extends CustomPainter {
   @override
   bool shouldRepaint(covariant _FsVisualizerPainter old) =>
       old.t != t || old.mode != mode || old.accent != accent || old.isPlaying != isPlaying;
+}
+
+
+class _BeatBarPill extends StatelessWidget {
+  final Color accent;
+  const _BeatBarPill({required this.accent});
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.end,
+      children: [
+        for (final h in const [8.0, 16.0, 12.0, 18.0])
+          Container(
+            width: 3,
+            height: h,
+            margin: const EdgeInsets.symmetric(horizontal: 1.2),
+            decoration: BoxDecoration(
+              color: accent,
+              borderRadius: BorderRadius.circular(2),
+            ),
+          ),
+      ],
+    );
+  }
 }

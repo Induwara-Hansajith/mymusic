@@ -62,7 +62,9 @@ const I = {
   logIn: '<path d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4M10 17l5-5-5-5M15 12H3"/>',
   logOut: '<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9"/>',
   shield: '<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>',
-  lock: '<rect x="3" y="11" width="18" height="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/>'
+  lock: '<rect x="3" y="11" width="18" height="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/>',
+  panelLeft: '<rect x="3" y="3" width="18" height="18" rx="2"/><path d="M9 3v18"/>',
+  sparkles: '<path d="M12 3l1.8 4.2L18 9l-4.2 1.8L12 15l-1.8-4.2L6 9l4.2-1.8zM19 15l.9 2.1L22 18l-2.1.9L19 21l-.9-2.1L16 18l2.1-.9z"/>'
 };
 const FILLED = new Set(['play', 'pause', 'next', 'prev']);
 const icon = (n, cls = '') =>
@@ -502,21 +504,51 @@ async function boot() {
   }
 }
 
+function applySidebarCollapsed(collapsed) {
+  const sb = $('#sidebar');
+  if (sb) sb.classList.toggle('collapsed', !!collapsed);
+}
+
+function toggleMobileMenu(force) {
+  const sb = $('#sidebar');
+  const bd = $('#sidebarBackdrop');
+  if (!sb) return;
+  const next = typeof force === 'boolean' ? force : !sb.classList.contains('mobile-open');
+  sb.classList.toggle('mobile-open', next);
+  if (bd) bd.classList.toggle('mobile-open', next);
+}
+
 function buildShell() {
+  const collapsed = !!settings().sidebarCollapsed;
+  applySidebarCollapsed(collapsed);
   $('#sidebar').innerHTML = `
-    <div class="brand"><span class="logo">${icon('music')}</span>My Music</div>
+    <div class="brand">
+      <div class="brand-left">
+        <span class="logo">${icon('music')}</span>
+        <span class="brand-name">My Music</span>
+      </div>
+      <button id="btnSidebarToggle" class="iconbtn sidebar-collapse-btn" data-action="toggle-sidebar" title="Collapse / Expand Sidebar">${icon('panelLeft')}</button>
+    </div>
+    <div class="nav-section-label">Discover</div>
     <nav>
-      <button class="navbtn" data-nav="home">${icon('home')}Home</button>
-      <button class="navbtn" data-nav="search">${icon('search')}Search</button>
-      <button class="navbtn" data-nav="liked">${icon('heart')}Liked Songs</button>
-      <button class="navbtn" data-nav="recent">${icon('clock')}Recently Played</button>
-      <button class="navbtn" data-nav="downloads">${icon('download')}Downloads</button>
-      <button class="navbtn" data-nav="stats">${icon('stats')}Stats</button>
-      <button class="navbtn" data-nav="settings">${icon('settings')}Settings</button>
+      <button class="navbtn" data-nav="home" title="Home">${icon('home')}<span class="nav-label">Home</span></button>
+      <button class="navbtn" data-nav="search" title="Search">${icon('search')}<span class="nav-label">Search</span></button>
+    </nav>
+    <div class="nav-section-label">Your Library</div>
+    <nav>
+      <button class="navbtn" data-nav="liked" title="Liked Songs">${icon('heart')}<span class="nav-label">Liked Songs</span></button>
+      <button class="navbtn" data-nav="recent" title="Recently Played">${icon('clock')}<span class="nav-label">Recently Played</span></button>
+      <button class="navbtn" data-nav="downloads" title="Downloads">${icon('download')}<span class="nav-label">Downloads</span></button>
+      <button class="navbtn" data-nav="stats" title="Stats">${icon('stats')}<span class="nav-label">Stats</span></button>
+    </nav>
+    <div class="nav-section-label">Studio</div>
+    <nav>
+      <button class="navbtn" data-action="open-eq" title="Live DJ &amp; 8D Audio Studio">${icon('dj')}<span class="nav-label">8D &amp; DJ Studio</span><span id="navDjBadge" class="nav-dj-badge hidden"></span></button>
+      <button class="navbtn" data-nav="settings" title="Settings">${icon('settings')}<span class="nav-label">Settings</span></button>
     </nav>
     <div class="pl-head">
-      <span>Playlists</span>
-      <div style="display:flex;align-items:center;gap:4px;">
+      <span class="pl-head-label">Playlists</span>
+      <div class="pl-head-actions" style="display:flex;align-items:center;gap:4px;">
         <button data-action="pl-import" title="Import playlist (Spotify, YouTube, CSV)">${icon('import')}</button>
         <button data-action="pl-create" title="New playlist">${icon('plus')}</button>
       </div>
@@ -664,10 +696,15 @@ function buildShell() {
                       <option value="verci-fisheye">👁️ Verci 3D Fisheye Lens</option>
                       <option value="verci-code">💻 Verci Code Terminal</option>
                       <option value="verci-constellation">🌌 Verci Constellation Nodes</option>
+                      <option value="neon-pulse">⚡ Neon Synthwave Pulse</option>
+                      <option value="vinyl-sleeve">💿 Editorial Vinyl Liner</option>
+                      <option value="waveform-beat">📊 Rhythmic Beat Bars</option>
+                      <option value="glass-focus">🫧 Liquid Glass Spotlight</option>
                       <option value="karaoke">🎤 Classic Karaoke</option>
                       <option value="minimal">📄 Minimalist Clean</option>
                     </select>
                   </div>
+                  <div id="fs-lyrics-quick-pills" class="fs-lyrics-quick-pills"></div>
                   <div id="fs-cinematic-mood-badge" class="fs-mood-badge hidden" title="Detected Emotional Tone">
                     <span class="mood-dot"></span> <span id="fs-mood-text">Dreaming</span>
                   </div>
@@ -763,7 +800,7 @@ function buildShell() {
 
 function renderSidebarPlaylists() {
   $('#plList').innerHTML = S.store.playlists.map(pl =>
-    `<button class="plbtn ${S.view === 'localpl' && S.params.id === pl.id ? 'on' : ''}" data-action="local-pl" data-id="${esc(pl.id)}" title="${esc(pl.name)}">${icon('music')}${esc(pl.name)}</button>`
+    `<button class="plbtn ${S.view === 'localpl' && S.params.id === pl.id ? 'on' : ''}" data-action="local-pl" data-id="${esc(pl.id)}" title="${esc(pl.name)}">${icon('music')}<span class="pl-label">${esc(pl.name)}</span></button>`
   ).join('') || '<div class="q-empty" style="padding:4px 12px">No playlists yet</div>';
 }
 
@@ -829,9 +866,30 @@ function navFwd() {
   render(); updateNavActive();
 }
 
+const VIEW_LABELS = {
+  home: 'Home',
+  search: 'Search',
+  album: 'Album',
+  artist: 'Artist',
+  ytplaylist: 'Playlist',
+  localpl: 'My Playlist',
+  liked: 'Liked Songs',
+  recent: 'Recently Played',
+  downloads: 'Downloads',
+  stats: 'Listening Stats',
+  settings: 'Settings'
+};
+
 function updateNavActive() {
-  $$('#sidebar .navbtn').forEach(b => b.classList.toggle('on', b.dataset.nav === S.view || (S.view === 'localpl' && b.dataset.nav === 'search')));
+  $$('#sidebar .navbtn').forEach(b => b.classList.toggle('on', !!b.dataset.nav && (b.dataset.nav === S.view || (S.view === 'localpl' && b.dataset.nav === 'search'))));
   renderSidebarPlaylists();
+  const bc = $('#topbarBreadcrumb');
+  if (bc) {
+    let label = VIEW_LABELS[S.view] || 'Home';
+    if (S.view === 'search' && S.params && S.params.q) label = `Search • ${S.params.q}`;
+    bc.textContent = label;
+  }
+  toggleMobileMenu(false);
 }
 
 function render() {
@@ -843,7 +901,13 @@ function render() {
 }
 
 const content = $('#content');
-function set(html) { content.innerHTML = html; content.scrollTop = 0; }
+function set(html) {
+  content.innerHTML = html;
+  content.scrollTop = 0;
+  content.classList.remove('view-enter');
+  void content.offsetWidth;
+  content.classList.add('view-enter');
+}
 
 function rerenderKeepScroll() {
   const st = content.scrollTop;
@@ -923,7 +987,105 @@ function ctxHeader({ type, title, meta, thumb, round = false, listKey, extraActi
 }
 
 // ---------- views ----------
+const HOME_MOODS = [
+  { id: 'all', label: '✨ For You' },
+  { id: 'upbeat', label: '⚡ Upbeat' },
+  { id: 'chill', label: '🌙 Chill' },
+  { id: 'focus', label: '🎧 Focus' },
+  { id: 'latenight', label: '🌌 Late Night' },
+  { id: 'throwbacks', label: '📀 Throwbacks' }
+];
+
+function resetHomeInfiniteState(mood) {
+  if (S.homeInfinite && S.homeInfinite.observer) {
+    try { S.homeInfinite.observer.disconnect(); } catch {}
+  }
+  S.homeInfinite = {
+    mood: mood || (S.homeInfinite && S.homeInfinite.mood) || 'all',
+    page: 0,
+    loadingMore: false,
+    ytmExhausted: false,
+    shelfIdx: 0,
+    seenIds: new Set(),
+    seenTitles: new Set(),
+    observer: null
+  };
+}
+
+function getTasteSeeds() {
+  const stats = (S.store && S.store.playStats) || {};
+  const topTracks = Object.entries(stats.tracks || {})
+    .sort((a, b) => (b[1].plays || 0) - (a[1].plays || 0))
+    .slice(0, 6)
+    .map(([id, t]) => ({ id, title: t.title, artist: t.artist }));
+  const topArtists = Object.entries(stats.artists || {})
+    .sort((a, b) => (b[1].plays || 0) - (a[1].plays || 0))
+    .slice(0, 8)
+    .map(([name]) => name);
+  const favSeeds = (S.store.favorites || []).slice(0, 6).map(t => ({ id: t.id, title: t.title, artist: t.artist }));
+  const recSeeds = (S.store.recent || []).slice(0, 6).map(t => ({ id: t.id, title: t.title, artist: t.artist }));
+  const seen = new Set();
+  const seeds = [];
+  for (const t of [...topTracks, ...favSeeds, ...recSeeds]) {
+    if (t && t.id && !seen.has(t.id)) {
+      seen.add(t.id);
+      seeds.push(t);
+    }
+  }
+  return { seeds, artists: topArtists };
+}
+
+function renderQuickPicksBlock(songs, listKey, title = 'Suggested Songs For You') {
+  if (!songs || !songs.length) return '';
+  S.lists[listKey] = songs;
+  return `
+    <div class="sechead">
+      <h2>${esc(title)}</h2>
+      <button class="seeall" data-action="home-play-all" data-list="${esc(listKey)}">Play all</button>
+    </div>
+    <div class="quick-picks-grid">
+      ${songs.map((t, i) => `
+        <div class="qp-tile tcard" data-list="${esc(listKey)}" data-idx="${i}">
+          <div class="qp-thumb-wrap" data-action="row-play">
+            <img src="${esc(upgradeThumbUrl(t.thumb, false))}" alt="" loading="lazy">
+            <div class="qp-play-overlay">${icon('play')}</div>
+          </div>
+          <div class="qp-meta" data-action="row-play">
+            <div class="qp-title">${esc(t.title)}</div>
+            <div class="qp-sub">${esc(t.artist)}${t.duration ? ' • ' + fmtDur(t.duration) : ''}</div>
+          </div>
+          <button class="iconbtn qp-menu" data-action="row-menu" title="More">${icon('dots')}</button>
+        </div>
+      `).join('')}
+    </div>`;
+}
+
+function renderShelfHtml(sh, shelfIdx, seenIds, seenTitles) {
+  if (!sh) return '';
+  const rawTitle = (sh.title || 'For you').trim();
+  const titleKey = rawTitle.toLowerCase();
+  const rawSongs = (sh.songs || []).filter(t => t && t.id && (!seenIds || !seenIds.has(t.id)));
+  const cards = [...(sh.albums || []), ...(sh.playlists || []), ...(sh.artists || [])].slice(0, 12);
+  if (!rawSongs.length && !cards.length) return '';
+  if (seenTitles && seenTitles.has(titleKey) && !cards.length && rawSongs.length < 3) return '';
+  if (seenTitles) seenTitles.add(titleKey);
+  if (seenIds) rawSongs.forEach(t => seenIds.add(t.id));
+
+  const key = 'home-feed-' + shelfIdx;
+  let html = `<div class="sechead"><h2>${esc(rawTitle)}</h2>${rawSongs.length ? `<button class="seeall" data-action="home-play-all" data-list="${esc(key)}">Play all</button>` : ''}</div>`;
+  if (cards.length) {
+    html += `<div class="grid">${cards.map(it => card(it, it.type === 'artist' ? 'artist' : it.type === 'playlist' ? 'ytplaylist' : 'album', it.type === 'artist')).join('')}</div>`;
+  }
+  if (rawSongs.length) {
+    S.lists[key] = rawSongs.slice(0, 12);
+    html += rowsBlock(S.lists[key], key);
+  }
+  return html;
+}
+
 function renderHome() {
+  resetHomeInfiniteState();
+  const curMood = S.homeInfinite.mood;
   const rec = S.store.recent.slice(0, 8);
   const fav = S.store.favorites.slice(0, 8);
   S.lists['home-recent'] = rec;
@@ -937,49 +1099,67 @@ function renderHome() {
     .sort((a, b) => (b[1].plays || 0) - (a[1].plays || 0))
     .slice(0, 6);
 
-  let html = `<h1 class="page-title">Home</h1>`;
+  const hour = new Date().getHours();
+  const greeting = hour < 12 ? 'Good morning' : (hour < 18 ? 'Good afternoon' : 'Good evening');
+
+  let html = `<div class="home-top-head"><h1 class="page-title">Home</h1><button class="ghostbtn home-refresh-btn" data-action="home-refresh" title="Refresh song suggestions">${icon('sync')} Refresh Picks</button></div>`;
   if (topArtists.length) {
     const name = topArtists[0][0];
     html += `<div class="home-hero">
       <div class="home-hero-eyebrow">Made for you</div>
-      <div class="home-hero-title">Welcome back</div>
-      <div class="home-hero-sub">Your top artist is <b>${esc(name)}</b> — here are mixes, recommendations and more to keep the music going.</div>
+      <div class="home-hero-title">${greeting}</div>
+      <div class="home-hero-sub">Inspired by <b>${esc(name)}</b> &amp; your listening history — endless mixes and curated suggestions below.</div>
     </div>`;
   } else if (!rec.length && !fav.length) {
-    html += `<div class="empty-hero"><b>Welcome to My Music</b><br>Type in the search bar above to find any song, album, artist or playlist from YouTube Music.</div>`;
+    html += `<div class="empty-hero"><b>Welcome to My Music</b><br>Explore endless music suggestions below, or search any song, album, artist, or playlist above.</div>`;
   }
-  if (rec.length) {
-    S.lists['home-recent'] = S.store.recent;
-    html += `<div class="sechead"><h2>Recently played</h2><button class="seeall" data-nav="recent">Show all</button></div>` + rowsBlock(rec, 'home-recent');
-  }
-  if (fav.length) {
-    S.lists['home-liked'] = S.store.favorites;
-    html += `<div class="sechead"><h2>Liked songs</h2><button class="seeall" data-nav="liked">Show all</button></div>` + rowsBlock(fav, 'home-liked');
-  }
-  if (topTracks.length) {
-    S.lists['home-top'] = topTracks.map(([id, t]) => ({ id, title: t.title, artist: t.artist, thumb: t.thumb, duration: t.duration }));
-    html += `<div class="sechead"><h2>Your top tracks</h2><button class="seeall" data-nav="stats">See stats</button></div>` + rowsBlock(S.lists['home-top'], 'home-top');
-  }
-  if (topArtists.length) {
-    html += `<div class="sechead"><h2>Your top artists</h2></div>`;
-    html += `<div class="grid">${topArtists.map(([name, a]) => {
-      const thumb = a.thumb || (S.artistThumbs && S.artistThumbs[name]);
-      const thumbHtml = thumb
-        ? `<img class="artist-img" src="${esc(upgradeThumbUrl(thumb, true))}" alt="${esc(name)}">`
-        : `<div class="artist-avatar">${esc(name.slice(0,1).toUpperCase())}</div>`;
-      return `<button class="card round artist-chip" data-action="${a.id ? 'artist' : 'home-artist-search'}" data-id="${esc(a.id || '')}" data-query="${esc(name)}">
-        <div class="card-thumb" data-artist-thumb-home="${esc(name)}">${thumbHtml}</div>
-        <div class="card-title">${esc(name)}</div>
-        <div class="card-sub">${a.plays} plays</div>
-      </button>`;
-    }).join('')}</div>`;
+
+  html += `<div class="home-mood-bar">
+    ${HOME_MOODS.map(m => `<button class="home-mood-chip ${curMood === m.id ? 'active' : ''}" data-action="home-mood" data-mood="${m.id}">${m.label}</button>`).join('')}
+  </div>`;
+
+  html += `<div id="homeQuickPicks"><div class="home-skeleton">${[0,1].map(()=>'<div class="skel-row"></div>').join('')}</div></div>`;
+
+  if (curMood === 'all') {
+    if (rec.length) {
+      S.lists['home-recent'] = S.store.recent;
+      html += `<div class="sechead"><h2>Recently played</h2><button class="seeall" data-nav="recent">Show all</button></div>` + rowsBlock(rec, 'home-recent');
+    }
+    if (fav.length) {
+      S.lists['home-liked'] = S.store.favorites;
+      html += `<div class="sechead"><h2>Liked songs</h2><button class="seeall" data-nav="liked">Show all</button></div>` + rowsBlock(fav, 'home-liked');
+    }
+    if (topTracks.length) {
+      S.lists['home-top'] = topTracks.map(([id, t]) => ({ id, title: t.title, artist: t.artist, thumb: t.thumb, duration: t.duration }));
+      html += `<div class="sechead"><h2>Your top tracks</h2><button class="seeall" data-nav="stats">See stats</button></div>` + rowsBlock(S.lists['home-top'], 'home-top');
+    }
+    if (topArtists.length) {
+      html += `<div class="sechead"><h2>Your top artists</h2></div>`;
+      html += `<div class="grid">${topArtists.map(([name, a]) => {
+        const thumb = a.thumb || (S.artistThumbs && S.artistThumbs[name]);
+        const thumbHtml = thumb
+          ? `<img class="artist-img" src="${esc(upgradeThumbUrl(thumb, true))}" alt="${esc(name)}">`
+          : `<div class="artist-avatar">${esc(name.slice(0,1).toUpperCase())}</div>`;
+        return `<button class="card round artist-chip" data-action="${a.id ? 'artist' : 'home-artist-search'}" data-id="${esc(a.id || '')}" data-query="${esc(name)}">
+          <div class="card-thumb" data-artist-thumb-home="${esc(name)}">${thumbHtml}</div>
+          <div class="card-title">${esc(name)}</div>
+          <div class="card-sub">${a.plays} plays</div>
+        </button>`;
+      }).join('')}</div>`;
+    }
   }
   html += `<div id="homePersonal"></div>`;
   html += `<div id="homeFeed"><div class="home-skeleton">${[0,1,2,3].map(()=>'<div class="skel-row"></div>').join('')}</div></div>`;
+  html += `<div id="homeInfiniteSentinel" class="home-infinite-sentinel">
+    <div id="homeInfiniteLoader" class="home-infinite-loader hidden">
+      <div class="home-spinner"></div><span>Loading more songs &amp; mixes…</span>
+    </div>
+  </div>`;
   set(html);
   loadTopArtistThumbs(topArtists);
   loadPersonalizedFeed();
   loadHomeFeed();
+  setupHomeInfiniteScroll();
 }
 
 function findArtistId(name) {
@@ -1048,53 +1228,56 @@ async function loadTopArtistThumbs(artistsList) {
 
 async function loadPersonalizedFeed() {
   const tok = ++S.homePersonalTok;
-  const el = null;
-  // build personalized shelves from top artists
-  const stats = (S.store && S.store.playStats) || {};
-  const topArtists = Object.entries(stats.artists || {})
-    .sort((a, b) => (b[1].plays || 0) - (a[1].plays || 0))
-    .slice(0, 3)
-    .map(([name]) => name);
-  const recentTracks = (S.store.recent || []).slice(0, 3);
-  const queries = [];
-  // "More from your top artist"
-  if (topArtists[0]) queries.push({ title: `More from ${topArtists[0]}`, q: topArtists[0] });
-  // "Because you listened to X"
-  if (recentTracks[0]) queries.push({ title: `Because you played ${recentTracks[0].title}`, q: recentTracks[0].artist || recentTracks[0].title });
-  // "Recommended for you" from second top artist
-  if (topArtists[1]) queries.push({ title: `You might also like ${topArtists[1]}`, q: topArtists[1] });
+  const mood = (S.homeInfinite && S.homeInfinite.mood) || 'all';
+  const { seeds, artists } = getTasteSeeds();
+  const qpEl = $('#homeQuickPicks');
+  const pEl = $('#homePersonal');
 
-  if (queries.length > 2) queries.length = 2;
+  try {
+    const shelves = await call('ytm:home-suggestions', { seeds, artists, mood, page: 0 });
+    if (tok !== S.homePersonalTok || S.view !== 'home') return;
 
-  if (!queries.length) return;
+    const allSuggested = [];
+    const seen = (S.homeInfinite && S.homeInfinite.seenIds) || new Set();
+    for (const sh of (shelves || [])) {
+      for (const song of (sh.songs || [])) {
+        if (song && song.id && !seen.has(song.id)) {
+          seen.add(song.id);
+          allSuggested.push(song);
+        }
+      }
+    }
 
-  const container = $('#homePersonal');
-  if (!container) return;
-  container.innerHTML = `<div class="home-skeleton">${[0,1,2].map(()=>'<div class="skel-row"></div>').join('')}</div>`;
+    if (qpEl) {
+      const moodLabel = (HOME_MOODS.find(m => m.id === mood)?.label || 'For You').replace(/^[^a-zA-Z0-9]+/, '').trim();
+      const qpTitle = mood === 'all' ? 'Quick Picks & Song Suggestions' : `${moodLabel} Song Suggestions`;
+      qpEl.innerHTML = allSuggested.length
+        ? renderQuickPicksBlock(allSuggested.slice(0, 9), 'home-quick-picks', qpTitle)
+        : '';
+    }
 
-  // Fire all searches in parallel to cut load time
-  const results = await Promise.all(queries.map(async ({ title, q }, qi) => {
-    try {
-      const res = await call('ytm:search', { query: q, filter: 'songs' });
-      if (tok !== S.homePersonalTok || S.view !== 'home') return null;
-      const songs = (res && res.songs ? res.songs : []).slice(0, 6);
-      if (!songs.length) return null;
-      const key = 'home-personal-' + qi;
-      S.lists[key] = songs;
-      return `<div class="sechead"><h2>${esc(title)}</h2></div>` + rowsBlock(songs, key);
-    } catch { return null; }
-  }));
-
-  const c2 = $('#homePersonal');
-  if (c2 && tok === S.homePersonalTok) {
-    const html = results.filter(Boolean).join('');
-    c2.innerHTML = html || '';
+    if (pEl) {
+      let html = '';
+      const qpSet = new Set(allSuggested.slice(0, 9).map(x => x.id));
+      (shelves || []).forEach((sh) => {
+        const remaining = (sh.songs || []).filter(song => !qpSet.has(song.id));
+        if (!remaining.length) return;
+        const idx = S.homeInfinite ? S.homeInfinite.shelfIdx++ : Math.floor(Math.random() * 10000);
+        const key = 'home-personal-' + idx;
+        S.lists[key] = remaining.slice(0, 12);
+        html += `<div class="sechead"><h2>${esc(sh.title)}</h2><button class="seeall" data-action="home-play-all" data-list="${esc(key)}">Play all</button></div>` + rowsBlock(S.lists[key], key);
+      });
+      pEl.innerHTML = html;
+    }
+  } catch {
+    if (qpEl && tok === S.homePersonalTok) qpEl.innerHTML = '';
+    if (pEl && tok === S.homePersonalTok) pEl.innerHTML = '';
   }
 }
 
-// home-artist-search action handled in click delegation below (search by name)
 async function loadHomeFeed() {
   const tok = ++S.homeTok;
+  const mood = (S.homeInfinite && S.homeInfinite.mood) || 'all';
   const renderHomeFeedFallback = (msg) => {
     const el = $('#homeFeed');
     if (!el || tok !== S.homeTok || S.view !== 'home') return;
@@ -1110,24 +1293,29 @@ async function loadHomeFeed() {
     </div>`;
   };
   try {
+    if (mood !== 'all') {
+      const { seeds, artists } = getTasteSeeds();
+      const moodShelves = await call('ytm:home-suggestions', { seeds, artists, mood, page: 1 });
+      if (tok !== S.homeTok || S.view !== 'home') return;
+      const el = $('#homeFeed');
+      if (!el) return;
+      let html = '';
+      (moodShelves || []).forEach(sh => {
+        const idx = S.homeInfinite ? S.homeInfinite.shelfIdx++ : 0;
+        html += renderShelfHtml(sh, idx, S.homeInfinite?.seenIds, S.homeInfinite?.seenTitles);
+      });
+      el.innerHTML = html || '';
+      return;
+    }
+
     const shelves = await call('ytm:home');
     if (tok !== S.homeTok || S.view !== 'home') return;
     const el = $('#homeFeed');
     if (!el) return;
     let html = '';
-    (shelves || []).forEach((sh, n) => {
-      const key = 'home-feed-' + n;
-      const items = [...(sh.albums || []), ...(sh.playlists || []), ...(sh.artists || []), ...(sh.videos || []), ...(sh.songs || [])];
-      if (!items.length) return;
-      html += `<div class="sechead"><h2>${esc(sh.title || 'For you')}</h2></div>`;
-      if ((sh.albums && sh.albums.length) || (sh.playlists && sh.playlists.length) || (sh.artists && sh.artists.length)) {
-        const cards = [...(sh.albums || []), ...(sh.playlists || []), ...(sh.artists || [])].slice(0, 12);
-        html += `<div class="grid">${cards.map(it => card(it, it.type === 'artist' ? 'artist' : it.type === 'playlist' ? 'ytplaylist' : 'album', it.type === 'artist')).join('')}</div>`;
-      }
-      if (sh.songs && sh.songs.length) {
-        S.lists[key] = sh.songs.slice(0, 12);
-        html += rowsBlock(S.lists[key], key);
-      }
+    (shelves || []).forEach((sh) => {
+      const idx = S.homeInfinite ? S.homeInfinite.shelfIdx++ : 0;
+      html += renderShelfHtml(sh, idx, S.homeInfinite?.seenIds, S.homeInfinite?.seenTitles);
     });
     if (!html) {
       renderHomeFeedFallback('Search above or retry loading personalized shelves.');
@@ -1137,6 +1325,76 @@ async function loadHomeFeed() {
   } catch (err) {
     if (tok !== S.homeTok || S.view !== 'home') return;
     renderHomeFeedFallback(err && err.message ? err.message : 'Unable to reach YouTube Music.');
+  }
+}
+
+async function loadMoreHomeFeed() {
+  if (S.view !== 'home' || !S.homeInfinite || S.homeInfinite.loadingMore) return;
+  const state = S.homeInfinite;
+  const tok = S.homeTok;
+  state.loadingMore = true;
+  const loader = $('#homeInfiniteLoader');
+  if (loader) loader.classList.remove('hidden');
+
+  try {
+    let appendedHtml = '';
+    const mood = state.mood || 'all';
+    const useYtmCont = mood === 'all' && !state.ytmExhausted && (state.page % 2 === 0);
+
+    if (useYtmCont) {
+      const more = await call('ytm:home-more').catch(() => ({ shelves: [], hasMore: false }));
+      if (tok !== S.homeTok || S.view !== 'home') return;
+      if (!more || !more.hasMore) state.ytmExhausted = true;
+      for (const sh of (more?.shelves || [])) {
+        appendedHtml += renderShelfHtml(sh, state.shelfIdx++, state.seenIds, state.seenTitles);
+      }
+    }
+
+    if (!appendedHtml) {
+      const { seeds, artists } = getTasteSeeds();
+      const suggShelves = await call('ytm:home-suggestions', {
+        seeds,
+        artists,
+        mood,
+        page: state.page + 1
+      }).catch(() => []);
+      if (tok !== S.homeTok || S.view !== 'home') return;
+      for (const sh of (suggShelves || [])) {
+        appendedHtml += renderShelfHtml(sh, state.shelfIdx++, state.seenIds, state.seenTitles);
+      }
+    }
+
+    state.page++;
+    const feedEl = $('#homeFeed');
+    if (feedEl && appendedHtml) {
+      feedEl.insertAdjacentHTML('beforeend', appendedHtml);
+    }
+  } finally {
+    state.loadingMore = false;
+    if (loader) loader.classList.add('hidden');
+  }
+}
+
+function setupHomeInfiniteScroll() {
+  const sentinel = $('#homeInfiniteSentinel');
+  if (!sentinel || !S.homeInfinite) return;
+  if ('IntersectionObserver' in window) {
+    const obs = new IntersectionObserver((entries) => {
+      if (entries.some(e => e.isIntersecting) && S.view === 'home') {
+        loadMoreHomeFeed();
+      }
+    }, { root: content, rootMargin: '420px 0px' });
+    obs.observe(sentinel);
+    S.homeInfinite.observer = obs;
+  }
+  if (!content._homeScrollBound) {
+    content._homeScrollBound = true;
+    content.addEventListener('scroll', () => {
+      if (S.view !== 'home' || !S.homeInfinite || S.homeInfinite.loadingMore) return;
+      if (content.scrollTop + content.clientHeight >= content.scrollHeight - 480) {
+        loadMoreHomeFeed();
+      }
+    }, { passive: true });
   }
 }
 
@@ -1510,7 +1768,13 @@ async function startAutoMix(nextPos, isQuick = false) {
       { id: nextTrack.id, title: nextTrack.title, artist: nextTrack.artist, album: nextTrack.album, durationSec: nextTrack.duration || 180 },
       automixS.curMeta || null,
       automixS.preloadedMeta || null,
-      isSequential
+      isSequential,
+      {
+        mode: settings().automixMode || 'smart',
+        style: settings().automixStyle || 'smart',
+        durationSetting: settings().automixDuration || 'auto',
+        crossfadeDuration: settings().crossfadeDuration || 6
+      }
     );
   }
 
@@ -1697,9 +1961,16 @@ function handleAutomixTimeupdate(ct, d) {
 
   let nextPos = S.oi + 1;
   if (nextPos >= S.order.length) {
-    if (settings().repeat === 'all') nextPos = 0;
-    else if (settings().radio && radioFailStreak < 3) return;
-    else return;
+    if (settings().repeat === 'all') {
+      nextPos = 0;
+    } else if (settings().radio && radioFailStreak < 3) {
+      if (remain <= 28 && !radioLoading && t) {
+        fetchRadioTracks(t).catch(() => {});
+      }
+      return;
+    } else {
+      return;
+    }
   }
 
   // 1. Lookahead pre-buffering (20s before track end for zero latency)
@@ -1707,14 +1978,32 @@ function handleAutomixTimeupdate(ct, d) {
     preloadNextTrack(nextPos);
   }
 
-  // 2. Trigger AutoMix transition
+  // 2. Trigger AutoMix transition (duration + early quiet-outro energy sensing)
   if (!automixS.mixing && remain > 0.4) {
     const targetPos = settings().repeat === 'one' ? S.oi : nextPos;
     const mixDur = getAutomixDuration(effectiveDuration);
-    // Smart Outro compensation: account for common trailing silence on longer songs
     const triggerLead = (effectiveDuration > 120) ? 1.4 : 0.8;
-    if (remain <= (mixDur + triggerLead)) {
-      console.log(`[automix] track nearing end (${remain.toFixed(1)}s remain, lead ${triggerLead}s), starting ${mixDur}s DJ AutoMix transition`);
+    let quietOutroTrigger = false;
+    if (remain <= Math.min(18, mixDur + 6.5) && remain > mixDur + triggerLead && autoMixEngine && autoMixEngine.analyser) {
+      try {
+        if (!automixS._rmsBuf) automixS._rmsBuf = new Uint8Array(autoMixEngine.analyser.fftSize || 2048);
+        autoMixEngine.analyser.getByteTimeDomainData(automixS._rmsBuf);
+        let sumSq = 0;
+        const buf = automixS._rmsBuf;
+        for (let i = 0; i < buf.length; i += 4) {
+          const v = (buf[i] - 128) / 128;
+          sumSq += v * v;
+        }
+        const rms = Math.sqrt(sumSq / (buf.length / 4));
+        automixS._quietCount = (rms < 0.032) ? ((automixS._quietCount || 0) + 1) : 0;
+        if (automixS._quietCount >= 4) quietOutroTrigger = true;
+      } catch {}
+    } else {
+      automixS._quietCount = 0;
+    }
+    if (remain <= (mixDur + triggerLead) || quietOutroTrigger) {
+      automixS._quietCount = 0;
+      console.log(`[automix] starting ${mixDur}s DJ AutoMix (${remain.toFixed(1)}s remain${quietOutroTrigger ? ', quiet-outro' : ''})`);
       startAutoMix(targetPos, false);
     }
   }
@@ -3219,6 +3508,10 @@ function formatLyricWords(text) {
 const LYRIC_STYLE_POOL = [
   'cinematic',
   'apple-music',
+  'neon-pulse',
+  'vinyl-sleeve',
+  'waveform-beat',
+  'glass-focus',
   'verci-visual',
   'verci-chat',
   'verci-notifications',
@@ -3231,6 +3524,10 @@ const LYRIC_STYLE_LABELS = {
   'random': 'Auto-Randomize per Song',
   'cinematic': 'Cinematic Story (SONARA)',
   'apple-music': 'Apple Music Kinetic Blur',
+  'neon-pulse': 'Neon Synthwave Pulse',
+  'vinyl-sleeve': 'Editorial Vinyl Liner',
+  'waveform-beat': 'Rhythmic Beat Bars',
+  'glass-focus': 'Liquid Glass Spotlight',
   'verci-visual': 'Verci Visual (Animated Emojis)',
   'verci-chat': 'Verci iMessage Conversation',
   'verci-notifications': 'Verci iOS Lock-Screen Notifications',
@@ -3240,6 +3537,17 @@ const LYRIC_STYLE_LABELS = {
   'karaoke': 'Classic Karaoke',
   'minimal': 'Minimalist Clean'
 };
+
+const QUICK_LYRIC_CHIPS = [
+  { id: 'cinematic', label: '✨ Cinematic' },
+  { id: 'apple-music', label: '🎵 Apple Blur' },
+  { id: 'neon-pulse', label: '⚡ Neon' },
+  { id: 'vinyl-sleeve', label: '💿 Vinyl' },
+  { id: 'waveform-beat', label: '📊 Beats' },
+  { id: 'glass-focus', label: '🫧 Glass' },
+  { id: 'verci-fisheye', label: '👁️ 3D Lens' },
+  { id: 'karaoke', label: '🎤 Karaoke' }
+];
 
 function getEffectiveLyricsStyle(t) {
   const pref = (settings().lyricsStyle) || 'random';
@@ -3289,6 +3597,7 @@ function renderFsLyrics(t) {
     }
     styleSel.value = isRandom ? 'random' : curStyle;
   }
+  renderQuickLyricPills(curStyle);
 
   const hasLyrics = !!(r && ((r.synced && r.synced.length) || (r.plain && typeof r.plain === 'string' && r.plain.trim().length > 0)));
 
@@ -3319,7 +3628,8 @@ function renderFsLyrics(t) {
       const words = formatLyricWords(l.text);
       const lineNum = String(idx + 1).padStart(2, '0');
       const isAlt = idx % 2 === 1;
-      return `<div class="fs-ly-row ${isAlt ? 'bubble-out' : 'bubble-in'}" data-t="${l.t != null ? l.t : ''}" data-idx="${idx}"><span class="verci-code-prefix"><span class="code-ln">${lineNum}</span> <span class="code-kw">const</span> <span class="code-fn">verse_${lineNum}</span> = </span><span class="ly-text-content">${words}</span><span class="code-cursor">█</span><div class="verci-chat-tail"></div></div>`;
+      const ts = l.t != null ? fmtDur(l.t) : '';
+      return `<div class="fs-ly-row ${isAlt ? 'bubble-out' : 'bubble-in'}" data-t="${l.t != null ? l.t : ''}" data-idx="${idx}"><span class="ly-ts-pill">${ts}</span><span class="verci-code-prefix"><span class="code-ln">${lineNum}</span> <span class="code-kw">const</span> <span class="code-fn">verse_${lineNum}</span> = </span><span class="ly-beat-bars" aria-hidden="true"><i></i><i></i><i></i><i></i></span><span class="ly-text-content">${words}</span><span class="code-cursor">█</span><div class="verci-chat-tail"></div></div>`;
     }).join('');
     S._fsLines = Array.from(body.querySelectorAll('.fs-ly-row')).map(row => ({
       el: row,
@@ -4160,7 +4470,8 @@ function renderLyricsContent(t) {
       const words = formatLyricWords(l.text);
       const lineNum = String(idx + 1).padStart(2, '0');
       const isAlt = idx % 2 === 1;
-      return `<div class="ly-line ${isAlt ? 'bubble-out' : 'bubble-in'}" data-t="${l.t != null ? l.t : ''}" data-idx="${idx}"><span class="verci-code-prefix"><span class="code-ln">${lineNum}</span> </span><span class="ly-text-content">${words}</span><span class="code-cursor">█</span><div class="verci-chat-tail"></div></div>`;
+      const ts = l.t != null ? fmtDur(l.t) : '';
+      return `<div class="ly-line ${isAlt ? 'bubble-out' : 'bubble-in'}" data-t="${l.t != null ? l.t : ''}" data-idx="${idx}"><span class="ly-ts-pill">${ts}</span><span class="verci-code-prefix"><span class="code-ln">${lineNum}</span> </span><span class="ly-beat-bars" aria-hidden="true"><i></i><i></i><i></i></span><span class="ly-text-content">${words}</span><span class="code-cursor">█</span><div class="verci-chat-tail"></div></div>`;
     }).join('');
     S._spLines = Array.from(el.querySelectorAll('.ly-line')).map(row => ({
       el: row,
@@ -4473,9 +4784,21 @@ function highlightLyric(time) {
   }
 }
 
+function renderQuickLyricPills(activeStyle) {
+  const wrap = $('#fs-lyrics-quick-pills');
+  if (!wrap) return;
+  wrap.innerHTML = QUICK_LYRIC_CHIPS.map(c =>
+    `<button class="fs-ly-chip ${activeStyle === c.id ? 'active' : ''}" data-ly-chip="${c.id}">${c.label}</button>`
+  ).join('');
+  wrap.querySelectorAll('.fs-ly-chip').forEach(btn => {
+    btn.addEventListener('click', () => setLyricsStyle(btn.dataset.lyChip));
+  });
+}
+
 function setLyricsStyle(style) {
   const validStyles = [
-    'random', 'cinematic', 'apple-music', 'verci-visual', 'verci-chat', 'verci-notifications',
+    'random', 'cinematic', 'apple-music', 'neon-pulse', 'vinyl-sleeve', 'waveform-beat', 'glass-focus',
+    'verci-visual', 'verci-chat', 'verci-notifications',
     'verci-fisheye', 'verci-code', 'verci-constellation', 'karaoke', 'minimal'
   ];
   if (!validStyles.includes(style)) return;
@@ -4851,8 +5174,15 @@ function bindShellEvents() {
     }
   }, 350);
 
+  const searchClearBtn = $('#searchClearBtn');
+  const syncSearchClear = () => {
+    if (searchClearBtn) searchClearBtn.classList.toggle('hidden', !input.value.trim());
+  };
+  syncSearchClear();
+
   input.addEventListener('input', () => {
     suggIdx = -1;
+    syncSearchClear();
     doSuggestions();
     doLiveSearch();
   });
@@ -4950,6 +5280,7 @@ function bindShellEvents() {
 
   // delegated clicks (nav, actions)
   document.addEventListener('click', onClick);
+  $('#sidebarBackdrop')?.addEventListener('click', () => toggleMobileMenu(false));
 
   // right-click on cards/rows opens the same menu
   document.addEventListener('contextmenu', (e) => {
@@ -4963,7 +5294,9 @@ function bindShellEvents() {
   // keyboard
   document.addEventListener('keydown', (e) => {
     const typing = Boolean(e.target && typeof e.target.matches === 'function' && e.target.matches('input, textarea'));
-    if (e.key === '/' && !typing) { e.preventDefault(); input.focus(); input.select(); }
+    if ((e.key === '/' && !typing) || ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k')) {
+      e.preventDefault(); input.focus(); input.select();
+    }
     else if (e.code === 'Space' && !typing && !e.target.closest('button')) { e.preventDefault(); togglePlay(); }
     else if (!typing && e.key === 'ArrowRight' && audio.duration) audio.currentTime += 5;
     else if (!typing && e.key === 'ArrowLeft' && audio.duration) audio.currentTime -= 5;
@@ -5172,6 +5505,33 @@ function onClick(e) {
     case 'toggle-automix':
     case 'pb-automix': setAutomix(!settings().automix); break;
     case 'toggle-radio': setRadio(!settings().radio); break;
+    case 'toggle-sidebar': {
+      const next = !settings().sidebarCollapsed;
+      settings().sidebarCollapsed = next;
+      applySidebarCollapsed(next);
+      mutate({ type: 'settings.set', patch: { sidebarCollapsed: next } });
+      break;
+    }
+    case 'toggle-mobile-menu': toggleMobileMenu(); break;
+    case 'search-clear': {
+      const inp = $('#searchInput');
+      if (inp) { inp.value = ''; inp.focus(); }
+      $('#searchClearBtn')?.classList.add('hidden');
+      $('#sugg')?.classList.remove('open');
+      break;
+    }
+    case 'home-mood': {
+      const mood = el.dataset.mood || 'all';
+      if (S.homeInfinite) S.homeInfinite.mood = mood;
+      renderHome();
+      break;
+    }
+    case 'home-refresh': renderHome(); break;
+    case 'home-play-all': {
+      const list = S.lists[el.dataset.list];
+      if (list && list.length) playContext(list, 0);
+      break;
+    }
     case 'search-submit': doSearch($('#searchInput').value); break;
     case 'history-back': navBack(); break;
     case 'history-fwd': navFwd(); break;
@@ -5270,14 +5630,14 @@ function onClick(e) {
 const EQ_FREQS = [31, 62, 125, 250, 500, 1000, 2000, 4000, 8000, 16000];
 const EQ_PRESETS = {
   flat: { name: 'Flat', gains: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0] },
-  bass: { name: 'Bass Boost', gains: [0, 2.0, 4.0, 1.8, -1.5, 0, 0, 0, 0.5, 0.8] },
+  bass: { name: 'Bass Boost', gains: [2.5, 5.2, 6.0, 2.4, -1.4, 0, 0.4, 0.8, 1.2, 1.4] },
   bass_reduce: { name: 'Bass Reducer', gains: [-8, -6, -4, -2, 0, 0, 0, 0, 0, 0] },
   rock: { name: 'Rock', gains: [0, 2.5, 1.5, 0, -1, -1, 1, 2, 3, 3.5] },
   pop: { name: 'Pop', gains: [0, 1, 2.5, 3.5, 2.5, 1, -1, -1, 1, 2] },
   vocal: { name: 'Vocal', gains: [-2, -2, -1, 1, 3, 4, 3, 1, 0, -1] },
   acoustic: { name: 'Acoustic', gains: [0, 1.5, 1, 1, 1, 1, 2, 2, 2.5, 2.5] },
-  electronic: { name: 'Electronic', gains: [0, 2.2, 3.8, 1.2, -1.2, 1.0, 1.5, 2.5, 3.0, 3.0] },
-  club: { name: 'Club', gains: [0, 2.0, 3.5, 1.5, -1.0, 0, 1.0, 1.5, 2.0, 2.0] },
+  electronic: { name: 'Electronic', gains: [1.5, 3.2, 4.4, 1.6, -1.2, 1.0, 1.5, 2.5, 3.0, 3.0] },
+  club: { name: 'Club', gains: [2.0, 4.2, 5.0, 2.0, -1.2, 0, 1.2, 1.8, 2.2, 2.4] },
   classical: { name: 'Classical', gains: [0, 2.5, 2, 1.5, -1, -1, 0, 2, 2.5, 2.5] }
 };
 
@@ -5363,9 +5723,11 @@ function getLiveDjStudio() {
   const s = settings();
   liveDjStudioInstance = new LiveDJStudio(ctx, {
     orbitMode: s.dj8DMode || 'off',
+    orbitIntensity: s.dj8DIntensity != null ? s.dj8DIntensity : 1.0,
     stereoWidth: s.djStereoWidth != null ? s.djStereoWidth : 1.0,
     djFilter: s.djFilter || 0.0,
     bassPunch: !!s.djBassPunch,
+    bassBoost: s.djBassBoost != null ? s.djBassBoost : 0.0,
     reverbPreset: s.djReverbPreset || 'off',
     reverbLevel: s.djReverbLevel != null ? s.djReverbLevel : 0.25
   });
@@ -5381,23 +5743,29 @@ function updateEqBadge() {
   const btn = $('#pb-eq');
   if (!btn) return;
   const dj = window.liveDjStudioInstance;
-  const is8d = dj && dj.is8DActive();
-  const isDj = dj && dj.isDjActive();
+  const is8d = dj ? dj.is8DActive() : ((settings().dj8DMode || 'off') !== 'off');
+  const isBass = dj ? (dj.bassPunch || (dj.bassBoost || 0) > 0.05) : (!!settings().djBassPunch || (settings().djBassBoost || 0) > 0.05);
+  const isDj = dj ? dj.isDjActive() : (is8d || isBass);
 
   let badge = btn.querySelector('.pb-eq-badge');
-  if (is8d || isDj) {
+  if (is8d || isBass || isDj) {
     if (!badge) {
       badge = document.createElement('span');
       badge.className = 'pb-eq-badge';
       btn.appendChild(badge);
     }
-    badge.textContent = is8d ? '8D' : 'DJ';
+    badge.textContent = is8d ? '8D' : (isBass ? 'BASS' : 'DJ');
     btn.classList.add('dj-active');
-    btn.title = is8d ? 'Live DJ Studio: 8D Spatial Audio Active' : 'Live DJ Studio: DSP Active';
+    btn.title = is8d ? 'Live DJ Studio: Ear-to-Ear 8D Spatial Active' : (isBass ? 'Live DJ Studio: Sub-Bass Boost Active' : 'Live DJ Studio: DSP Active');
   } else {
     if (badge) badge.remove();
     btn.classList.remove('dj-active');
     btn.title = 'Equalizer & Live DJ Studio';
+  }
+  const navDjBadge = $('#navDjBadge');
+  if (navDjBadge) {
+    navDjBadge.textContent = is8d ? '8D' : (isBass ? 'BASS' : '');
+    navDjBadge.classList.toggle('hidden', !is8d && !isBass);
   }
 }
 
@@ -5508,16 +5876,19 @@ function openEqModal() {
   const curPitchLock = settings().pitchLock !== false;
   const curAutomix = settings().automix !== false;
   const curAutomixMode = settings().automixMode || 'smart';
+  const curAutomixStyle = settings().automixStyle || 'smart';
   const curCrossfadeDuration = settings().crossfadeDuration || 6;
   const curAutomixDuration = settings().automixDuration || 'auto';
 
   // DJ State
   const cur8D = dj ? dj.orbitMode : (settings().dj8DMode || 'off');
+  const cur8DIntensity = dj ? dj.orbitIntensity : (settings().dj8DIntensity != null ? settings().dj8DIntensity : 1.0);
   const curWidth = dj ? dj.stereoWidth : (settings().djStereoWidth != null ? settings().djStereoWidth : 1.0);
   const curFilter = dj ? dj.djFilter : (settings().djFilter || 0.0);
   const curBassPunch = dj ? dj.bassPunch : !!settings().djBassPunch;
+  const curBassBoost = dj ? dj.bassBoost : (settings().djBassBoost || 0.0);
   const curReverb = dj ? dj.reverbPreset : (settings().djReverbPreset || 'off');
-  const curAzimuth = cur8D === 'off' ? 'FRONT • 0° (CENTER)' : 'ORBIT ACTIVE';
+  const curAzimuth = cur8D === 'off' ? 'FRONT • 0° (CENTER)' : (cur8D === 'ear2ear' ? 'EAR-TO-EAR • ACTIVE' : 'ORBIT ACTIVE');
 
   let curTab = settings().eqModalTab || 'dj';
 
@@ -5585,9 +5956,17 @@ function openEqModal() {
             </div>
             <div class="dj-orbit-modes">
               <button class="dj-orbit-btn ${cur8D === 'off' ? 'active' : ''}" data-8d-mode="off">Center (Off)</button>
+              <button class="dj-orbit-btn ${cur8D === 'ear2ear' ? 'active' : ''}" data-8d-mode="ear2ear">🎧 Ear-to-Ear</button>
               <button class="dj-orbit-btn ${cur8D === 'slow' ? 'active' : ''}" data-8d-mode="slow">Slow 16s</button>
               <button class="dj-orbit-btn ${cur8D === 'club' ? 'active' : ''}" data-8d-mode="club">Club 10s</button>
               <button class="dj-orbit-btn ${cur8D === 'fast' ? 'active' : ''}" data-8d-mode="fast">Hyperspace 5s</button>
+            </div>
+            <div class="dj-ctrl-section" style="width:100%;margin-top:8px;padding:10px 12px;">
+              <div class="dj-ctrl-header" style="margin-bottom:4px;">
+                <span class="dj-ctrl-name" style="font-size:11.5px;">8D Spatial Depth</span>
+                <span class="dj-ctrl-val" id="dj8DIntVal">${Math.round(cur8DIntensity * 100)}%</span>
+              </div>
+              <input type="range" id="dj8DIntInput" class="dj-slider" min="0.4" max="1.6" step="0.05" value="${cur8DIntensity}">
             </div>
           </div>
 
@@ -5629,6 +6008,24 @@ function openEqModal() {
               <input type="range" id="djFilterInput" class="dj-slider dj-bipolar-slider" min="-1.0" max="1.0" step="0.02" value="${curFilter}">
             </div>
 
+            <!-- Club Sub-Bass Boost Engine -->
+            <div class="dj-ctrl-section">
+              <div class="dj-ctrl-header">
+                <div class="dj-ctrl-label-wrap">
+                  <span class="dj-ctrl-name">Club Sub-Bass Boost</span>
+                  <span class="dj-ctrl-badge">62Hz Sub + 105Hz Kick + Clarity</span>
+                </div>
+                <span class="dj-ctrl-val" id="djBassBoostVal">${Math.round(curBassBoost * 100)}%</span>
+              </div>
+              <div class="dj-bass-pills" style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px;">
+                <button class="dj-pill ${curBassBoost === 0 ? 'active' : ''}" data-bass="0">Off</button>
+                <button class="dj-pill ${Math.abs(curBassBoost - 0.35) < 0.05 ? 'active' : ''}" data-bass="0.35">Warm</button>
+                <button class="dj-pill ${Math.abs(curBassBoost - 0.65) < 0.05 ? 'active' : ''}" data-bass="0.65">Deep Club</button>
+                <button class="dj-pill ${curBassBoost >= 0.95 ? 'active' : ''}" data-bass="1.0">Subwoofer</button>
+              </div>
+              <input type="range" id="djBassBoostInput" class="dj-slider" min="0" max="1" step="0.05" value="${curBassBoost}">
+            </div>
+
             <!-- Bottom Row: Bass Punch & Room Ambience -->
             <div class="dj-ctrl-row">
               <!-- Club Bass Punch -->
@@ -5636,7 +6033,7 @@ function openEqModal() {
                 <span class="dj-punch-icon">💥</span>
                 <div class="dj-punch-meta">
                   <span class="dj-punch-title">Club Sub-Bass Punch</span>
-                  <span class="dj-punch-sub">+3.8dB @ 75Hz Punch</span>
+                  <span class="dj-punch-sub">+5.5dB @ 62Hz &amp; 105Hz</span>
                 </div>
                 <span class="dj-punch-led ${curBassPunch ? 'on' : ''}"></span>
               </button>
@@ -5696,6 +6093,13 @@ function openEqModal() {
             <button class="automix-mode-btn ${!curAutomix ? 'active' : ''}" data-automix-mode="off">
               Off (Gapless)
             </button>
+          </div>
+          <div class="automix-style-row ${curAutomix ? '' : 'hidden'}" id="automixStyleWrap" style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:10px 0;">
+            <span style="font-size:12px;font-weight:600;color:var(--muted);">Transition Style:</span>
+            <button class="dj-pill ${curAutomixStyle === 'smart' ? 'active' : ''}" data-automix-style="smart">✨ Smart DJ</button>
+            <button class="dj-pill ${curAutomixStyle === 'club' ? 'active' : ''}" data-automix-style="club">🎛️ Club Bass-Swap</button>
+            <button class="dj-pill ${curAutomixStyle === 'echo' ? 'active' : ''}" data-automix-style="echo">🌊 Echo Fade</button>
+            <button class="dj-pill ${curAutomixStyle === 'quick' ? 'active' : ''}" data-automix-style="quick">⚡ Quick Cut</button>
           </div>
           <div class="automix-duration-row ${curAutomix ? '' : 'hidden'}" id="automixDurWrap">
             <span style="font-size:12px;font-weight:600;">Transition Duration</span>
@@ -5782,7 +6186,7 @@ function openEqModal() {
     });
   });
 
-  // DJ Tab Events: 8D Modes
+  // DJ Tab Events: 8D Modes & Intensity
   modalEl.querySelectorAll('.dj-orbit-btn').forEach(btn => {
     btn.addEventListener('click', () => {
       const mode = btn.dataset['8dMode'];
@@ -5791,17 +6195,48 @@ function openEqModal() {
       settings().dj8DMode = mode;
       mutate({ type: 'settings.set', patch: { dj8DMode: mode } });
       updateEqBadge();
-    if (settings().lowResourceMode === undefined) {
-      const isLowEnd = (typeof navigator !== 'undefined') && (
-        (navigator.hardwareConcurrency && navigator.hardwareConcurrency <= 4) ||
-        (navigator.deviceMemory && navigator.deviceMemory <= 4) ||
-        /Android.*(Go|Lite)/i.test(navigator.userAgent)
-      );
-      settings().lowResourceMode = !!isLowEnd;
-    }
-    applyLowResourceMode(settings().lowResourceMode);
     });
   });
+  const intInput = $('#dj8DIntInput', modalEl);
+  const intVal = $('#dj8DIntVal', modalEl);
+  if (intInput && intVal) {
+    intInput.addEventListener('input', (e) => {
+      const val = parseFloat(e.target.value);
+      intVal.textContent = Math.round(val * 100) + '%';
+      if (dj) dj.set8DIntensity(val);
+      settings().dj8DIntensity = val;
+      mutate({ type: 'settings.set', patch: { dj8DIntensity: val } });
+    });
+  }
+
+  // DJ Tab Events: Club Sub-Bass Boost
+  const bassBoostInput = $('#djBassBoostInput', modalEl);
+  const bassBoostVal = $('#djBassBoostVal', modalEl);
+  modalEl.querySelectorAll('.dj-bass-pills .dj-pill').forEach(pill => {
+    pill.addEventListener('click', () => {
+      const b = parseFloat(pill.dataset.bass);
+      modalEl.querySelectorAll('.dj-bass-pills .dj-pill').forEach(p => p.classList.toggle('active', p === pill));
+      if (bassBoostInput) bassBoostInput.value = b;
+      if (bassBoostVal) bassBoostVal.textContent = Math.round(b * 100) + '%';
+      if (dj) dj.setBassBoost(b);
+      settings().djBassBoost = b;
+      mutate({ type: 'settings.set', patch: { djBassBoost: b } });
+      updateEqBadge();
+    });
+  });
+  if (bassBoostInput && bassBoostVal) {
+    bassBoostInput.addEventListener('input', (e) => {
+      const b = parseFloat(e.target.value);
+      bassBoostVal.textContent = Math.round(b * 100) + '%';
+      modalEl.querySelectorAll('.dj-bass-pills .dj-pill').forEach(p => {
+        p.classList.toggle('active', Math.abs(parseFloat(p.dataset.bass) - b) < 0.04);
+      });
+      if (dj) dj.setBassBoost(b);
+      settings().djBassBoost = b;
+      mutate({ type: 'settings.set', patch: { djBassBoost: b } });
+      updateEqBadge();
+    });
+  }
 
   // DJ Tab Events: Stereo Width Slider and Pills
   const stereoInput = $('#djStereoInput', modalEl);
@@ -5816,15 +6251,6 @@ function openEqModal() {
       settings().djStereoWidth = w;
       mutate({ type: 'settings.set', patch: { djStereoWidth: w } });
       updateEqBadge();
-    if (settings().lowResourceMode === undefined) {
-      const isLowEnd = (typeof navigator !== 'undefined') && (
-        (navigator.hardwareConcurrency && navigator.hardwareConcurrency <= 4) ||
-        (navigator.deviceMemory && navigator.deviceMemory <= 4) ||
-        /Android.*(Go|Lite)/i.test(navigator.userAgent)
-      );
-      settings().lowResourceMode = !!isLowEnd;
-    }
-    applyLowResourceMode(settings().lowResourceMode);
     });
   });
   if (stereoInput && stereoVal) {
@@ -5838,15 +6264,6 @@ function openEqModal() {
       settings().djStereoWidth = w;
       mutate({ type: 'settings.set', patch: { djStereoWidth: w } });
       updateEqBadge();
-    if (settings().lowResourceMode === undefined) {
-      const isLowEnd = (typeof navigator !== 'undefined') && (
-        (navigator.hardwareConcurrency && navigator.hardwareConcurrency <= 4) ||
-        (navigator.deviceMemory && navigator.deviceMemory <= 4) ||
-        /Android.*(Go|Lite)/i.test(navigator.userAgent)
-      );
-      settings().lowResourceMode = !!isLowEnd;
-    }
-    applyLowResourceMode(settings().lowResourceMode);
     });
   }
 
@@ -5867,15 +6284,6 @@ function openEqModal() {
       settings().djFilter = f;
       mutate({ type: 'settings.set', patch: { djFilter: f } });
       updateEqBadge();
-    if (settings().lowResourceMode === undefined) {
-      const isLowEnd = (typeof navigator !== 'undefined') && (
-        (navigator.hardwareConcurrency && navigator.hardwareConcurrency <= 4) ||
-        (navigator.deviceMemory && navigator.deviceMemory <= 4) ||
-        /Android.*(Go|Lite)/i.test(navigator.userAgent)
-      );
-      settings().lowResourceMode = !!isLowEnd;
-    }
-    applyLowResourceMode(settings().lowResourceMode);
     });
   }
   if (filterReset && filterInput && filterVal) {
@@ -5886,15 +6294,6 @@ function openEqModal() {
       settings().djFilter = 0;
       mutate({ type: 'settings.set', patch: { djFilter: 0 } });
       updateEqBadge();
-    if (settings().lowResourceMode === undefined) {
-      const isLowEnd = (typeof navigator !== 'undefined') && (
-        (navigator.hardwareConcurrency && navigator.hardwareConcurrency <= 4) ||
-        (navigator.deviceMemory && navigator.deviceMemory <= 4) ||
-        /Android.*(Go|Lite)/i.test(navigator.userAgent)
-      );
-      settings().lowResourceMode = !!isLowEnd;
-    }
-    applyLowResourceMode(settings().lowResourceMode);
     });
   }
 
@@ -5910,15 +6309,6 @@ function openEqModal() {
       settings().djBassPunch = nextPunch;
       mutate({ type: 'settings.set', patch: { djBassPunch: nextPunch } });
       updateEqBadge();
-    if (settings().lowResourceMode === undefined) {
-      const isLowEnd = (typeof navigator !== 'undefined') && (
-        (navigator.hardwareConcurrency && navigator.hardwareConcurrency <= 4) ||
-        (navigator.deviceMemory && navigator.deviceMemory <= 4) ||
-        /Android.*(Go|Lite)/i.test(navigator.userAgent)
-      );
-      settings().lowResourceMode = !!isLowEnd;
-    }
-    applyLowResourceMode(settings().lowResourceMode);
     });
   }
 
@@ -5933,15 +6323,6 @@ function openEqModal() {
       settings().djReverbPreset = r;
       mutate({ type: 'settings.set', patch: { djReverbPreset: r } });
       updateEqBadge();
-    if (settings().lowResourceMode === undefined) {
-      const isLowEnd = (typeof navigator !== 'undefined') && (
-        (navigator.hardwareConcurrency && navigator.hardwareConcurrency <= 4) ||
-        (navigator.deviceMemory && navigator.deviceMemory <= 4) ||
-        /Android.*(Go|Lite)/i.test(navigator.userAgent)
-      );
-      settings().lowResourceMode = !!isLowEnd;
-    }
-    applyLowResourceMode(settings().lowResourceMode);
     });
   });
 
@@ -6033,6 +6414,7 @@ function openEqModal() {
     }
   }
 
+  const styleWrap = $('#automixStyleWrap', modalEl);
   modalEl.querySelectorAll('.automix-mode-btn').forEach(btn => {
     btn.addEventListener('click', () => {
       const mode = btn.dataset.automixMode;
@@ -6040,16 +6422,27 @@ function openEqModal() {
       if (mode === 'off') {
         settings().automix = false;
         if (durWrap) durWrap.classList.add('hidden');
+        if (styleWrap) styleWrap.classList.add('hidden');
         updateAutomixDesc();
         mutate({ type: 'settings.set', patch: { automix: false } });
       } else {
         settings().automix = true;
         settings().automixMode = mode;
         if (durWrap) durWrap.classList.remove('hidden');
+        if (styleWrap) styleWrap.classList.remove('hidden');
         updateAutomixDesc();
         mutate({ type: 'settings.set', patch: { automix: true, automixMode: mode } });
       }
       updateShuffleRepeatBtns();
+    });
+  });
+
+  modalEl.querySelectorAll('[data-automix-style]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const st = btn.dataset.automixStyle;
+      modalEl.querySelectorAll('[data-automix-style]').forEach(b => b.classList.toggle('active', b === btn));
+      settings().automixStyle = st;
+      mutate({ type: 'settings.set', patch: { automixStyle: st } });
     });
   });
 
@@ -6094,17 +6487,21 @@ function openEqModal() {
       if (curTab === 'dj') {
         if (dj) {
           dj.set8DMode('off');
+          dj.set8DIntensity(1.0);
           dj.applyStereoWidth(1.0);
           dj.applyDjFilter(0);
           dj.setBassPunch(false);
+          dj.setBassBoost(0.0);
           dj.applyReverb('off', 0.25);
         }
         settings().dj8DMode = 'off';
+        settings().dj8DIntensity = 1.0;
         settings().djStereoWidth = 1.0;
         settings().djFilter = 0;
         settings().djBassPunch = false;
+        settings().djBassBoost = 0.0;
         settings().djReverbPreset = 'off';
-        mutate({ type: 'settings.set', patch: { dj8DMode: 'off', djStereoWidth: 1.0, djFilter: 0, djBassPunch: false, djReverbPreset: 'off' } });
+        mutate({ type: 'settings.set', patch: { dj8DMode: 'off', dj8DIntensity: 1.0, djStereoWidth: 1.0, djFilter: 0, djBassPunch: false, djBassBoost: 0.0, djReverbPreset: 'off' } });
         openEqModal(); // re-render tab
       } else if (curTab === 'eq') {
         const flatBtn = modalEl.querySelector('[data-eq-preset="flat"]');
@@ -6114,15 +6511,6 @@ function openEqModal() {
         if (smartBtn) smartBtn.click();
       }
       updateEqBadge();
-    if (settings().lowResourceMode === undefined) {
-      const isLowEnd = (typeof navigator !== 'undefined') && (
-        (navigator.hardwareConcurrency && navigator.hardwareConcurrency <= 4) ||
-        (navigator.deviceMemory && navigator.deviceMemory <= 4) ||
-        /Android.*(Go|Lite)/i.test(navigator.userAgent)
-      );
-      settings().lowResourceMode = !!isLowEnd;
-    }
-    applyLowResourceMode(settings().lowResourceMode);
     });
   }
 
@@ -6135,15 +6523,6 @@ function openEqModal() {
         modalVuRaf = 0;
       }
       updateEqBadge();
-    if (settings().lowResourceMode === undefined) {
-      const isLowEnd = (typeof navigator !== 'undefined') && (
-        (navigator.hardwareConcurrency && navigator.hardwareConcurrency <= 4) ||
-        (navigator.deviceMemory && navigator.deviceMemory <= 4) ||
-        /Android.*(Go|Lite)/i.test(navigator.userAgent)
-      );
-      settings().lowResourceMode = !!isLowEnd;
-    }
-    applyLowResourceMode(settings().lowResourceMode);
     }
   };
 }
@@ -7311,6 +7690,10 @@ function renderSettings(tok) {
             <option value="verci-fisheye" ${s.lyricsStyle === 'verci-fisheye' ? 'selected' : ''}>👁️ Verci 3D Fisheye Lens Stack</option>
             <option value="verci-code" ${s.lyricsStyle === 'verci-code' ? 'selected' : ''}>💻 Verci Code Terminal & Cursor</option>
             <option value="verci-constellation" ${s.lyricsStyle === 'verci-constellation' ? 'selected' : ''}>🌌 Verci Constellation Star Nodes</option>
+            <option value="neon-pulse" ${s.lyricsStyle === 'neon-pulse' ? 'selected' : ''}>⚡ Neon Synthwave Pulse</option>
+            <option value="vinyl-sleeve" ${s.lyricsStyle === 'vinyl-sleeve' ? 'selected' : ''}>💿 Editorial Vinyl Liner</option>
+            <option value="waveform-beat" ${s.lyricsStyle === 'waveform-beat' ? 'selected' : ''}>📊 Rhythmic Beat Bars</option>
+            <option value="glass-focus" ${s.lyricsStyle === 'glass-focus' ? 'selected' : ''}>🫧 Liquid Glass Spotlight</option>
             <option value="karaoke" ${s.lyricsStyle === 'karaoke' ? 'selected' : ''}>🎤 Classic Karaoke</option>
             <option value="minimal" ${s.lyricsStyle === 'minimal' ? 'selected' : ''}>📄 Minimalist Clean</option>
           </select>
@@ -7372,10 +7755,10 @@ function renderSettings(tok) {
         <div style="display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap">
           <div>
             <div style="display:flex;align-items:center;gap:8px;margin-bottom:4px">
-              <span style="background:rgba(139, 92, 246, 0.2);color:#c4b5fd;font-weight:700;font-size:11px;padding:2px 8px;border-radius:999px;border:1px solid rgba(139, 92, 246, 0.4)">v1.2.2 UPDATE</span>
+              <span style="background:rgba(139, 92, 246, 0.2);color:#c4b5fd;font-weight:700;font-size:11px;padding:2px 8px;border-radius:999px;border:1px solid rgba(139, 92, 246, 0.4)">v1.3.0 UPDATE</span>
               <h3 style="margin:0;font-size:15px;font-weight:700">What's New in MyMusic</h3>
             </div>
-            <p class="settings-desc" style="margin:0">Zero-skip IPv4 playback proxy with JioSaavn fallback, HD cover artwork cards, Audio Output Device routing, and Sonara Audio.</p>
+            <p class="settings-desc" style="margin:0">Ear-to-Ear 8D spatial audio, Club Sub-Bass Boost, Dual-Deck Smart AutoMix, 15 Lyrics Styles, Endless Home Feed & Suggestions, and collapsible Studio Navigation.</p>
           </div>
           <button id="relaunchIntroBtn" class="primarybtn" style="background:linear-gradient(135deg,#7c3aed,#06b6d4);color:#fff;font-weight:600;padding:8px 18px;border-radius:999px;border:none;cursor:pointer;display:inline-flex;align-items:center;gap:6px">
             <svg class="ic" viewBox="0 0 24 24" fill="currentColor" style="width:16px;height:16px"><polygon points="5 3 19 12 5 21 5 3"/></svg> Watch Premiere Intro
