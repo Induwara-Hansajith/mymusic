@@ -13,7 +13,7 @@ class LocalAudioProxy {
   factory LocalAudioProxy() => _instance;
   LocalAudioProxy._internal() {
     _client.connectionTimeout = const Duration(seconds: 6);
-    _client.connectionFactory = _connectPreferringIpv4;
+    _client.connectionFactory = connectPreferringIpv4;
   }
 
   static const int _chunkSize = 512 * 1024;
@@ -28,7 +28,7 @@ class LocalAudioProxy {
   final Map<String, _ProxyTarget> _targets = {};
   final Random _rng = Random();
 
-  static Future<ConnectionTask<Socket>> _connectPreferringIpv4(
+  static Future<ConnectionTask<Socket>> connectPreferringIpv4(
     Uri uri,
     String? proxyHost,
     int? proxyPort,
@@ -212,12 +212,56 @@ class LocalAudioProxy {
       return;
     }
 
+    int startOffset = 0;
+    if (range != null) {
+      final m = RegExp(r'bytes=(\d+)-').firstMatch(range);
+      if (m != null) startOffset = int.tryParse(m.group(1) ?? '0') ?? 0;
+    }
+    int expectedBytes = int.tryParse(cl ?? '0') ?? 0;
+    if (expectedBytes <= 0 && up.contentLength > 0) {
+      expectedBytes = up.contentLength;
+    }
+
     final sw = Stopwatch()..start();
     int totalBytes = 0;
-    await for (final chunk in up) {
-      req.response.add(chunk);
-      totalBytes += chunk.length;
+    try {
+      await for (final chunk in up.timeout(const Duration(seconds: 15))) {
+        req.response.add(chunk);
+        totalBytes += chunk.length;
+      }
+    } catch (_) {}
+
+    // Seamlessly resume upstream Range if TCP dropped before full Content-Length
+    int resumeAttempts = 0;
+    while (expectedBytes > 0 &&
+        totalBytes < expectedBytes &&
+        resumeAttempts < 3 &&
+        up.statusCode >= 200 &&
+        up.statusCode < 300) {
+      resumeAttempts++;
+      final resumeOffset = startOffset + totalBytes;
+      final endOffset = startOffset + expectedBytes - 1;
+      try {
+        final nextUp = await _openUpstream(
+          target.url,
+          rangeHeader: 'bytes=$resumeOffset-$endOffset',
+        );
+        if (nextUp.statusCode != 206 && nextUp.statusCode != 200) {
+          await nextUp.drain<void>().catchError((_) {});
+          break;
+        }
+        final before = totalBytes;
+        await for (final chunk in nextUp.timeout(const Duration(seconds: 15))) {
+          req.response.add(chunk);
+          totalBytes += chunk.length;
+        }
+        await req.response.flush();
+        if (totalBytes <= before) break;
+      } catch (_) {
+        await Future<void>.delayed(const Duration(milliseconds: 250));
+      }
     }
+
     sw.stop();
     if (totalBytes >= 32 * 1024) {
       NetworkQualityService.instance.recordTransferSample(
@@ -226,6 +270,29 @@ class LocalAudioProxy {
       );
     }
     await req.response.close();
+  }
+
+  Future<HttpClientResponse?> _openSliceWithRetry(
+    String url,
+    int sliceStart,
+    int sliceEnd,
+  ) async {
+    for (int attempt = 0; attempt < 3; attempt++) {
+      try {
+        final up = await _openUpstream(
+          url,
+          rangeHeader: 'bytes=$sliceStart-$sliceEnd',
+        );
+        if (up.statusCode == 200 || up.statusCode == 206) {
+          return up;
+        }
+        await up.drain<void>().catchError((_) {});
+      } catch (_) {}
+      if (attempt < 2) {
+        await Future<void>.delayed(Duration(milliseconds: 250 * (attempt + 1)));
+      }
+    }
+    return null;
   }
 
   Future<void> _serveBounded(HttpRequest req, _ProxyTarget target) async {
@@ -267,12 +334,8 @@ class LocalAudioProxy {
 
     // Open and validate the first slice BEFORE committing response status/Content-Length headers.
     final firstSliceEnd = (start + _chunkSize - 1).clamp(start, end);
-    final firstUp = await _openUpstream(
-      target.url,
-      rangeHeader: 'bytes=$start-$firstSliceEnd',
-    );
-    if (firstUp.statusCode != 200 && firstUp.statusCode != 206) {
-      await firstUp.drain<void>().catchError((_) {});
+    final firstUp = await _openSliceWithRetry(target.url, start, firstSliceEnd);
+    if (firstUp == null) {
       req.response.statusCode = HttpStatus.badGateway;
       await req.response.close();
       return;
@@ -290,29 +353,46 @@ class LocalAudioProxy {
     final sw = Stopwatch()..start();
     int servedBytes = 0;
 
-    await for (final chunk in firstUp) {
+    int cursor = start;
+    await for (final chunk in firstUp.timeout(const Duration(seconds: 15))) {
       req.response.add(chunk);
       servedBytes += chunk.length;
+      cursor += chunk.length;
     }
     await req.response.flush();
-    int cursor = firstSliceEnd + 1;
+    if (cursor <= firstSliceEnd) {
+      cursor = firstSliceEnd + 1;
+    }
 
     while (cursor <= end) {
       final sliceEnd = (cursor + _chunkSize - 1).clamp(cursor, end);
-      final up = await _openUpstream(
-        target.url,
-        rangeHeader: 'bytes=$cursor-$sliceEnd',
-      );
-      if (up.statusCode != 200 && up.statusCode != 206) {
-        await up.drain<void>().catchError((_) {});
-        break;
+      final up = await _openSliceWithRetry(target.url, cursor, sliceEnd);
+      if (up == null) {
+        // Destroy socket on unrecoverable mid-stream failure so client detects truncation instead of clean EOF.
+        try {
+          final sock = await req.response.detachSocket(writeHeaders: false);
+          sock.destroy();
+        } catch (_) {
+          try {
+            await req.response.close();
+          } catch (_) {}
+        }
+        return;
       }
       final sliceSw = Stopwatch()..start();
       int sliceBytes = 0;
-      await for (final chunk in up) {
-        req.response.add(chunk);
-        sliceBytes += chunk.length;
-        servedBytes += chunk.length;
+      try {
+        await for (final chunk in up.timeout(const Duration(seconds: 15))) {
+          req.response.add(chunk);
+          sliceBytes += chunk.length;
+          servedBytes += chunk.length;
+          cursor += chunk.length;
+        }
+      } catch (_) {
+        if (sliceBytes == 0) {
+          cursor = sliceEnd + 1;
+        }
+        continue;
       }
       sliceSw.stop();
       if (sliceBytes >= 32 * 1024) {
@@ -322,7 +402,7 @@ class LocalAudioProxy {
         );
       }
       await req.response.flush();
-      cursor = sliceEnd + 1;
+      if (sliceBytes == 0) break;
     }
     sw.stop();
     if (servedBytes >= 32 * 1024) {

@@ -19,11 +19,61 @@ import 'saavn_service.dart';
 import 'storage_service.dart';
 import 'auth_sync_service.dart';
 
+enum InterruptionAction {
+  ignore,
+  duck,
+  restoreVolume,
+  pauseForInterruption,
+  resumeFromInterruption,
+}
+
 class AudioPlayerService {
   static final AudioPlayerService _instance = AudioPlayerService._internal();
   factory AudioPlayerService() => _instance;
 
   static const MethodChannel _nativeChannel = MethodChannel('com.induw.mymusic/native');
+
+  /// Decides how audio focus changes should affect active playback so transient
+  /// notifications duck smoothly and resume properly even on `unknown` end events.
+  @visibleForTesting
+  static InterruptionAction decideAudioInterruption({
+    required bool begin,
+    required AudioInterruptionType type,
+    required bool isPlaying,
+    required bool pausedByInterruption,
+  }) {
+    if (begin) {
+      switch (type) {
+        case AudioInterruptionType.duck:
+          return isPlaying ? InterruptionAction.duck : InterruptionAction.ignore;
+        case AudioInterruptionType.pause:
+        case AudioInterruptionType.unknown:
+          return isPlaying
+              ? InterruptionAction.pauseForInterruption
+              : InterruptionAction.ignore;
+      }
+    }
+    switch (type) {
+      case AudioInterruptionType.duck:
+        return InterruptionAction.restoreVolume;
+      case AudioInterruptionType.pause:
+      case AudioInterruptionType.unknown:
+        return pausedByInterruption
+            ? InterruptionAction.resumeFromInterruption
+            : InterruptionAction.restoreVolume;
+    }
+  }
+
+  /// Detects unexpected mid-song EOF (truncated stream) vs normal track completion.
+  @visibleForTesting
+  static bool isPrematureCompletion({
+    required Duration position,
+    required Duration? duration,
+    required bool isMixing,
+  }) {
+    if (isMixing || duration == null || duration.inSeconds <= 15) return false;
+    return position.inSeconds > 3 && position.inSeconds < duration.inSeconds - 8;
+  }
 
   final AndroidEqualizer _equalizerA = AndroidEqualizer();
   final AndroidLoudnessEnhancer _loudnessA = AndroidLoudnessEnhancer();
@@ -38,11 +88,23 @@ class AudioPlayerService {
   AndroidEqualizer get _equalizer => _usingDeckA ? _equalizerA : _equalizerB;
   AndroidLoudnessEnhancer get _loudness => _usingDeckA ? _loudnessA : _loudnessB;
 
+  static const AudioLoadConfiguration _loadConfig = AudioLoadConfiguration(
+    androidLoadControl: AndroidLoadControl(
+      minBufferDuration: Duration(seconds: 60),
+      maxBufferDuration: Duration(seconds: 150),
+      bufferForPlaybackDuration: Duration(milliseconds: 1200),
+      bufferForPlaybackAfterRebufferDuration: Duration(milliseconds: 2500),
+      prioritizeTimeOverSizeThresholds: true,
+      backBufferDuration: Duration(seconds: 15),
+    ),
+  );
+
   AudioPlayerService._internal() {
     _playerA = AudioPlayer(
       handleInterruptions: false,
       handleAudioSessionActivation: false,
       useProxyForRequestHeaders: false,
+      audioLoadConfiguration: _loadConfig,
       audioPipeline: AudioPipeline(
         androidAudioEffects: [_equalizerA, _loudnessA],
       ),
@@ -51,6 +113,7 @@ class AudioPlayerService {
       handleInterruptions: false,
       handleAudioSessionActivation: false,
       useProxyForRequestHeaders: false,
+      audioLoadConfiguration: _loadConfig,
       audioPipeline: AudioPipeline(
         androidAudioEffects: [_equalizerB, _loudnessB],
       ),
@@ -184,6 +247,13 @@ class AudioPlayerService {
   Timer? _preCacheDebounce;
   bool _wasBuffering = false;
   DateTime? _bufferingStartedAt;
+  Timer? _bufferingStallWatch;
+  bool _pausedByInterruption = false;
+  bool _userManuallyPaused = false;
+  Timer? _duckRestoreWatch;
+  Timer? _interruptionResumeWatch;
+  int _midTrackRecoveryCount = 0;
+  String? _recoveringTrackId;
 
   final _trackChangeController = StreamController<Track?>.broadcast();
   Stream<Track?> get currentTrackStream => _trackChangeController.stream;
@@ -277,38 +347,71 @@ class AudioPlayerService {
       final session = await AudioSession.instance;
       await session.configure(const AudioSessionConfiguration.music());
       session.becomingNoisyEventStream.listen((_) {
-        unawaited(pause());
+        _pausedByInterruption = false;
+        _userManuallyPaused = true;
+        _interruptionResumeWatch?.cancel();
+        unawaited(_player.pause());
       });
-      bool resumeOnFocusGain = false;
       session.interruptionEventStream.listen((event) {
-        if (event.begin) {
-          switch (event.type) {
-            case AudioInterruptionType.duck:
-              unawaited(_player.setVolume((_volume * 0.4).clamp(0.0, 1.0)).catchError((_) {}));
-              break;
-            case AudioInterruptionType.pause:
-            case AudioInterruptionType.unknown:
-              if (_player.playing) {
-                resumeOnFocusGain = true;
-                unawaited(pause());
-              }
-              break;
-          }
-        } else {
-          switch (event.type) {
-            case AudioInterruptionType.duck:
+        final action = decideAudioInterruption(
+          begin: event.begin,
+          type: event.type,
+          isPlaying: _player.playing,
+          pausedByInterruption: _pausedByInterruption,
+        );
+        switch (action) {
+          case InterruptionAction.duck:
+            _duckRestoreWatch?.cancel();
+            unawaited(
+              _player.setVolume((_volume * 0.35).clamp(0.0, 1.0)).catchError((_) {}),
+            );
+            if (_isMixing) {
+              unawaited(
+                _standbyPlayer
+                    .setVolume((_volume * 0.35).clamp(0.0, 1.0))
+                    .catchError((_) {}),
+              );
+            }
+            _duckRestoreWatch = Timer(const Duration(seconds: 5), () {
               unawaited(_player.setVolume(_volume).catchError((_) {}));
-              break;
-            case AudioInterruptionType.pause:
-              if (resumeOnFocusGain) {
-                resumeOnFocusGain = false;
-                unawaited(resume());
+            });
+            break;
+          case InterruptionAction.restoreVolume:
+            _duckRestoreWatch?.cancel();
+            if (!_isMixing) {
+              unawaited(_player.setVolume(_volume).catchError((_) {}));
+            }
+            break;
+          case InterruptionAction.pauseForInterruption:
+            _pausedByInterruption = true;
+            _userManuallyPaused = false;
+            unawaited(_player.pause().catchError((_) {}));
+            _interruptionResumeWatch?.cancel();
+            _interruptionResumeWatch = Timer(const Duration(milliseconds: 2800), () async {
+              if (!_pausedByInterruption || _userManuallyPaused || _player.playing) {
+                return;
               }
-              break;
-            case AudioInterruptionType.unknown:
-              resumeOnFocusGain = false;
-              break;
-          }
+              try {
+                final env = await _nativeChannel
+                    .invokeMapMethod<String, dynamic>('getAudioEnvironment');
+                final otherMusic = env?['isMusicActive'] == true;
+                final inCall = env?['isInCall'] == true;
+                if (!otherMusic && !inCall && _pausedByInterruption && !_userManuallyPaused) {
+                  _pausedByInterruption = false;
+                  await _resumeFromInterruption();
+                }
+              } catch (_) {}
+            });
+            break;
+          case InterruptionAction.resumeFromInterruption:
+            _pausedByInterruption = false;
+            _interruptionResumeWatch?.cancel();
+            if (!_userManuallyPaused) {
+              unawaited(_resumeFromInterruption());
+            }
+            break;
+          case InterruptionAction.ignore:
+            break;
         }
       });
     } catch (e) {
@@ -344,7 +447,29 @@ class AudioPlayerService {
             _wasBuffering = true;
             _bufferingStartedAt = DateTime.now();
           }
+          if (!_tryingPlaybackCandidates &&
+              _bufferingStallWatch == null &&
+              deck.position.inMilliseconds > 1500 &&
+              _currentTrack != null) {
+            final stallTrackId = _currentTrack!.id;
+            final stallReqId = _playRequestId;
+            _bufferingStallWatch = Timer(const Duration(seconds: 9), () {
+              _bufferingStallWatch = null;
+              if (_usingDeckA != isDeckA ||
+                  _playRequestId != stallReqId ||
+                  _currentTrack?.id != stallTrackId ||
+                  _tryingPlaybackCandidates ||
+                  !_player.playing) {
+                return;
+              }
+              if (_player.processingState == ProcessingState.buffering) {
+                _recoverMidTrackPlayback(deck.position, reason: 'Hung mid-track buffer');
+              }
+            });
+          }
         } else if (state.processingState == ProcessingState.ready) {
+          _bufferingStallWatch?.cancel();
+          _bufferingStallWatch = null;
           if (_wasBuffering) {
             final startedAt = _bufferingStartedAt;
             if (startedAt != null &&
@@ -356,6 +481,8 @@ class AudioPlayerService {
             _bufferingStartedAt = null;
           }
         } else if (state.processingState == ProcessingState.idle) {
+          _bufferingStallWatch?.cancel();
+          _bufferingStallWatch = null;
           _wasBuffering = false;
           _bufferingStartedAt = null;
         }
@@ -367,11 +494,23 @@ class AudioPlayerService {
           unawaited(_renderAndPushNotifVizFrame());
         }
         if (state.processingState == ProcessingState.completed && !_isMixing) {
+          _bufferingStallWatch?.cancel();
+          _bufferingStallWatch = null;
           final pos = deck.position;
           final dur = deck.duration;
-          if (dur != null &&
+          if (!_tryingPlaybackCandidates &&
+              isPrematureCompletion(
+                position: pos,
+                duration: dur,
+                isMixing: _isMixing,
+              ) &&
+              _midTrackRecoveryCount < 2) {
+            _recoverMidTrackPlayback(pos, reason: 'Premature stream EOF');
+          } else if (dur != null &&
               dur.inSeconds > 5 &&
               pos.inSeconds >= dur.inSeconds - 3) {
+            next(auto: true);
+          } else if (dur != null && dur.inSeconds > 15 && pos.inSeconds > 3) {
             next(auto: true);
           }
         }
@@ -409,6 +548,13 @@ class AudioPlayerService {
           if (_usingDeckA != isDeckA) return;
           debugPrint('[AudioPlayerService] Playback event error: $e');
           if (_tryingPlaybackCandidates) return;
+          final pos = deck.position;
+          if (_currentTrack != null &&
+              pos.inSeconds >= 3 &&
+              _midTrackRecoveryCount < 2) {
+            _recoverMidTrackPlayback(pos, reason: 'Mid-track stream error');
+            return;
+          }
           _lastError = 'Playback error: $e';
           _errorController.add(_lastError);
           _isLoading = false;
@@ -553,7 +699,7 @@ class AudioPlayerService {
       return;
     }
     if (_notifVizTimer != null && _notifVizTimer!.isActive) return;
-    _notifVizTimer = Timer.periodic(const Duration(milliseconds: 1800), (_) {
+    _notifVizTimer = Timer.periodic(const Duration(milliseconds: 2600), (_) {
       unawaited(_renderAndPushNotifVizFrame());
     });
   }
@@ -1746,6 +1892,33 @@ class AudioPlayerService {
     return ok;
   }
 
+  Future<void> _recoverMidTrackPlayback(
+    Duration resumePos, {
+    required String reason,
+  }) async {
+    final track = _currentTrack;
+    if (track == null || _tryingPlaybackCandidates) return;
+    if (_recoveringTrackId != track.id) {
+      _recoveringTrackId = track.id;
+      _midTrackRecoveryCount = 0;
+    }
+    if (_midTrackRecoveryCount >= 2) return;
+    _midTrackRecoveryCount++;
+    debugPrint(
+      '[AudioPlayerService] $reason at ${resumePos.inSeconds}s for ${track.title} (attempt $_midTrackRecoveryCount)',
+    );
+    NetworkQualityService.instance.recordBufferStall();
+    _yt.invalidateStream(track.id);
+    unawaited(AudioPreCacheService.instance.evictTrack(track.id));
+    await playTrack(
+      track,
+      index: _currentIndex,
+      initialPosition: resumePos > Duration.zero ? resumePos : null,
+      isAutoAdvance: true,
+      isRecovery: true,
+    );
+  }
+
   Future<void> playTrack(
     Track track, {
     List<Track>? newQueue,
@@ -1753,10 +1926,21 @@ class AudioPlayerService {
     String? contextTitle,
     bool fadeIn = false,
     bool isAutoAdvance = false,
+    bool isRecovery = false,
     Duration? initialPosition,
   }) async {
     final reqId = ++_playRequestId;
     _preCacheDebounce?.cancel();
+    _bufferingStallWatch?.cancel();
+    _bufferingStallWatch = null;
+    _duckRestoreWatch?.cancel();
+    _interruptionResumeWatch?.cancel();
+    _pausedByInterruption = false;
+    _userManuallyPaused = false;
+    if (!isRecovery) {
+      _recoveringTrackId = track.id;
+      _midTrackRecoveryCount = 0;
+    }
     AudioPreCacheService.instance.cancelScheduled();
     _mixGeneration++;
     _mixTimer?.cancel();
@@ -2066,7 +2250,24 @@ class AudioPlayerService {
     await _storage.patchSettings({'shuffle': next});
   }
 
+  Future<void> _resumeFromInterruption() async {
+    if (_userManuallyPaused || _player.playing) return;
+    try {
+      final session = await AudioSession.instance;
+      await session.setActive(true);
+    } catch (_) {}
+    unawaited(_player.setVolume(_volume).catchError((_) {}));
+    unawaited(
+      _player.play().catchError((Object e) {
+        debugPrint('[AudioPlayerService] Interruption resume warning: $e');
+      }),
+    );
+  }
+
   Future<void> resume() async {
+    _pausedByInterruption = false;
+    _userManuallyPaused = false;
+    _interruptionResumeWatch?.cancel();
     if (_player.audioSource == null && _currentTrack != null) {
       final resumePos = _pendingResumePosition;
       await playTrack(
@@ -2074,6 +2275,11 @@ class AudioPlayerService {
         initialPosition: resumePos > Duration.zero ? resumePos : null,
       );
     } else {
+      try {
+        final session = await AudioSession.instance;
+        await session.setActive(true);
+      } catch (_) {}
+      unawaited(_player.setVolume(_volume).catchError((_) {}));
       unawaited(
         _player.play().catchError((Object e) {
           debugPrint('[AudioPlayerService] resume play error: $e');
@@ -2083,11 +2289,20 @@ class AudioPlayerService {
   }
 
   Future<void> pause() async {
+    _pausedByInterruption = false;
+    _userManuallyPaused = true;
+    _interruptionResumeWatch?.cancel();
     await _player.pause();
     await saveSessionNow();
   }
 
   Future<void> stop() async {
+    _pausedByInterruption = false;
+    _userManuallyPaused = false;
+    _bufferingStallWatch?.cancel();
+    _bufferingStallWatch = null;
+    _duckRestoreWatch?.cancel();
+    _interruptionResumeWatch?.cancel();
     await saveSessionNow();
     _playRequestId++;
     _mixGeneration++;

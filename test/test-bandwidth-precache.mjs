@@ -128,4 +128,52 @@ describe('Adaptive bandwidth quality and Next-5 / Next-10 pre-cache', () => {
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
   });
+
+  it('rejects or completes truncated streams instead of saving half-downloaded tracks', async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mymusic_node_trunc_'));
+    const store = new precache.PreCacheStore(tmpDir);
+    const partial = Buffer.alloc(6144, 67);
+
+    const server = http.createServer((req, res) => {
+      if (req.url === '/always-trunc') {
+        res.writeHead(200, { 'Content-Type': 'audio/mp4', 'Content-Length': '16384' });
+        res.write(partial, () => req.socket.destroy());
+        return;
+      }
+      // First open request drops mid-stream; subsequent Range resumes complete cleanly
+      const full = Buffer.alloc(16384, 68);
+      const range = req.headers.range;
+      if (!range) {
+        res.writeHead(200, { 'Content-Type': 'audio/mp4', 'Content-Length': String(full.length) });
+        res.write(full.subarray(0, 6144), () => req.socket.destroy());
+        return;
+      }
+      const m = range.match(/bytes=(\d+)-(\d*)/);
+      const start = Number(m[1]);
+      const end = Math.min(full.length - 1, m[2] ? Number(m[2]) : full.length - 1);
+      res.writeHead(206, {
+        'Content-Type': 'audio/mp4',
+        'Content-Range': `bytes ${start}-${end}/${full.length}`,
+        'Content-Length': String(end - start + 1),
+      });
+      res.end(full.subarray(start, end + 1));
+    });
+
+    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const port = server.address().port;
+
+    try {
+      const bad = await store.downloadUrl('truncSong', 'low', `http://127.0.0.1:${port}/always-trunc`);
+      assert.equal(bad, null, 'Must never save truncated partial download as cached');
+      assert.equal(store.getCachedEntry('truncSong', 'low'), null);
+
+      const resumed = await store.downloadUrl('resumeSong', 'low', `http://127.0.0.1:${port}/resume`);
+      assert.ok(resumed && resumed.bytes === 16384, 'Must resume dropped download via Range and verify full size');
+      assert.equal(fs.readFileSync(resumed.filePath).length, 16384);
+    } finally {
+      store.clear();
+      await new Promise((resolve) => server.close(resolve));
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
 });

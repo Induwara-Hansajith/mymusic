@@ -65,8 +65,8 @@ class MediaNotificationBridge {
           androidNotificationChannelName: 'My Music Playback',
           androidNotificationChannelDescription:
               'Playback and track navigation controls for My Music',
-          androidNotificationOngoing: true,
-          androidStopForegroundOnPause: true,
+          androidNotificationOngoing: false,
+          androidStopForegroundOnPause: false,
           androidNotificationIcon: 'mipmap/ic_launcher',
           androidNotificationClickStartsActivity: true,
           androidResumeOnClick: true,

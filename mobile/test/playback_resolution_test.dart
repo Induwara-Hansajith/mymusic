@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:just_audio/just_audio.dart';
 import 'package:audio_service/audio_service.dart';
+import 'package:audio_session/audio_session.dart';
 import 'package:mymusic_mobile/models/track.dart';
 import 'package:mymusic_mobile/services/local_audio_proxy.dart';
 import 'package:mymusic_mobile/services/network_quality_service.dart';
@@ -755,5 +756,192 @@ void main() {
         await tmpDir.delete(recursive: true);
       }
     }
+  });
+
+  test('AudioPreCacheService never commits truncated files and resumes Range drops cleanly', () async {
+    final tmpDir = await Directory.systemTemp.createTemp('mymusic_trunc_test_');
+    final full = List<int>.generate(16384, (i) => i % 251);
+    final rawServer = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
+    rawServer.listen((sock) async {
+      final buf = <int>[];
+      await for (final chunk in sock) {
+        buf.addAll(chunk);
+        final reqStr = String.fromCharCodes(buf);
+        if (!reqStr.contains('\r\n\r\n')) continue;
+        final isAlwaysTrunc = reqStr.contains('/always-trunc');
+        final rangeMatch = RegExp(r'Range:\s*bytes=(\d+)-(\d*)', caseSensitive: false).firstMatch(reqStr);
+        if (isAlwaysTrunc || rangeMatch == null) {
+          sock.add(
+            'HTTP/1.1 200 OK\r\nContent-Type: audio/mp4\r\nContent-Length: ${full.length}\r\nConnection: close\r\n\r\n'
+                .codeUnits,
+          );
+          sock.add(full.sublist(0, 6144));
+          await sock.flush();
+          sock.destroy();
+          return;
+        }
+        final start = int.parse(rangeMatch.group(1)!);
+        final end = rangeMatch.group(2)!.isEmpty
+            ? full.length - 1
+            : math.min(full.length - 1, int.parse(rangeMatch.group(2)!));
+        final slice = full.sublist(start, end + 1);
+        sock.add(
+          'HTTP/1.1 206 Partial Content\r\nContent-Type: audio/mp4\r\nContent-Range: bytes $start-$end/${full.length}\r\nContent-Length: ${slice.length}\r\nConnection: close\r\n\r\n'
+              .codeUnits,
+        );
+        sock.add(slice);
+        await sock.flush();
+        await sock.close();
+        return;
+      }
+    });
+
+    try {
+      await AudioPreCacheService.instance.configureForTesting(tmpDir);
+      const badTrack = Track(id: 'trunc1', title: 'T', artist: 'A', durationSec: 180, thumb: '');
+      final bad = await AudioPreCacheService.instance.preCacheTrack(
+        track: badTrack,
+        qualityTier: 'low',
+        resolveUrls: () async => ['http://127.0.0.1:${rawServer.port}/always-trunc'],
+      );
+      expect(bad, isNull);
+      expect(await AudioPreCacheService.instance.getCachedFile('trunc1', 'low'), isNull);
+
+      const goodTrack = Track(id: 'resume1', title: 'R', artist: 'A', durationSec: 180, thumb: '');
+      final good = await AudioPreCacheService.instance.preCacheTrack(
+        track: goodTrack,
+        qualityTier: 'low',
+        resolveUrls: () async => ['http://127.0.0.1:${rawServer.port}/resume'],
+      );
+      expect(good, isNotNull);
+      expect(await good!.readAsBytes(), equals(full));
+    } finally {
+      await AudioPreCacheService.instance.clear();
+      await rawServer.close();
+      if (await tmpDir.exists()) {
+        await tmpDir.delete(recursive: true);
+      }
+    }
+  });
+
+  test('LocalAudioProxy._serveBounded retries transient 503 slice failure mid-stream without truncating song', () async {
+    final full = List<int>.generate(620 * 1024, (i) => i % 247);
+    int secondSliceCalls = 0;
+    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    server.listen((req) async {
+      final range = req.headers.value(HttpHeaders.rangeHeader) ?? 'bytes=0-';
+      final m = RegExp(r'bytes=(\d+)-(\d*)').firstMatch(range)!;
+      final start = int.parse(m.group(1)!);
+      final end = m.group(2)!.isEmpty
+          ? full.length - 1
+          : math.min(full.length - 1, int.parse(m.group(2)!));
+      if (start >= 512 * 1024) {
+        secondSliceCalls++;
+        if (secondSliceCalls == 1) {
+          req.response.statusCode = HttpStatus.serviceUnavailable;
+          await req.response.close();
+          return;
+        }
+      }
+      req.response.statusCode = HttpStatus.partialContent;
+      req.response.headers.set(HttpHeaders.contentRangeHeader, 'bytes $start-$end/${full.length}');
+      req.response.contentLength = end - start + 1;
+      req.response.add(full.sublist(start, end + 1));
+      await req.response.close();
+    });
+
+    final client = HttpClient();
+    try {
+      final pUrl = await LocalAudioProxy().registerBounded(
+        url: 'http://127.0.0.1:${server.port}/chunked',
+        totalBytes: full.length,
+        contentType: 'audio/mp4',
+      );
+      final req = await client.getUrl(Uri.parse(pUrl));
+      final res = await req.close();
+      final bytes = <int>[];
+      await for (final c in res) {
+        bytes.addAll(c);
+      }
+      expect(secondSliceCalls, greaterThanOrEqualTo(2));
+      expect(bytes.length, full.length);
+      expect(bytes, equals(full));
+    } finally {
+      client.close(force: true);
+      await server.close(force: true);
+    }
+  });
+
+  test('AudioPlayerService interruption handling ducks notifications without stopping and resumes on end', () {
+    expect(
+      AudioPlayerService.decideAudioInterruption(
+        begin: true,
+        type: AudioInterruptionType.duck,
+        isPlaying: true,
+        pausedByInterruption: false,
+      ),
+      InterruptionAction.duck,
+    );
+    expect(
+      AudioPlayerService.decideAudioInterruption(
+        begin: false,
+        type: AudioInterruptionType.duck,
+        isPlaying: true,
+        pausedByInterruption: false,
+      ),
+      InterruptionAction.restoreVolume,
+    );
+    expect(
+      AudioPlayerService.decideAudioInterruption(
+        begin: true,
+        type: AudioInterruptionType.pause,
+        isPlaying: true,
+        pausedByInterruption: false,
+      ),
+      InterruptionAction.pauseForInterruption,
+    );
+    expect(
+      AudioPlayerService.decideAudioInterruption(
+        begin: false,
+        type: AudioInterruptionType.unknown,
+        isPlaying: false,
+        pausedByInterruption: true,
+      ),
+      InterruptionAction.resumeFromInterruption,
+    );
+    expect(
+      AudioPlayerService.decideAudioInterruption(
+        begin: false,
+        type: AudioInterruptionType.pause,
+        isPlaying: false,
+        pausedByInterruption: false,
+      ),
+      InterruptionAction.restoreVolume,
+    );
+
+    expect(
+      AudioPlayerService.isPrematureCompletion(
+        position: const Duration(seconds: 65),
+        duration: const Duration(seconds: 210),
+        isMixing: false,
+      ),
+      isTrue,
+    );
+    expect(
+      AudioPlayerService.isPrematureCompletion(
+        position: const Duration(seconds: 205),
+        duration: const Duration(seconds: 210),
+        isMixing: false,
+      ),
+      isFalse,
+    );
+    expect(
+      AudioPlayerService.isPrematureCompletion(
+        position: const Duration(seconds: 65),
+        duration: const Duration(seconds: 210),
+        isMixing: true,
+      ),
+      isFalse,
+    );
   });
 }

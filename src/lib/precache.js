@@ -286,7 +286,7 @@ class PreCacheStore {
                 ...headers,
                 ...extraHeaders,
               },
-              timeout: 15000,
+              timeout: 18000,
             }, (res) => {
               if ([301, 302, 303, 307, 308].includes(res.statusCode) && res.headers.location && redirectsLeft > 0) {
                 res.resume();
@@ -299,8 +299,30 @@ class PreCacheStore {
             req.on('error', reject);
           });
 
-        let firstRes = await doRequest(targetUrl);
+        const pipeResponse = (res) =>
+          new Promise((resolve) => {
+            let chunkBytes = 0;
+            let failed = false;
+            const settle = (ok) => {
+              resolve({ ok: ok && !failed && res.complete !== false, chunkBytes });
+            };
+            res.on('data', (chunk) => {
+              downloaded += chunk.length;
+              chunkBytes += chunk.length;
+              if (!ws.write(chunk)) {
+                res.pause();
+                ws.once('drain', () => res.resume());
+              }
+            });
+            res.on('aborted', () => { failed = true; settle(false); });
+            res.on('error', () => { failed = true; settle(false); });
+            res.on('close', () => settle(res.complete === true));
+            res.on('end', () => settle(res.complete !== false));
+          });
+
+        let expectedTotal = 0;
         let usedBounded = false;
+        let firstRes = await doRequest(targetUrl);
         if (firstRes.statusCode === 403) {
           firstRes.resume();
           firstRes = await doRequest(targetUrl, { Range: `bytes=0-${CHUNK_SIZE - 1}` });
@@ -312,39 +334,65 @@ class PreCacheStore {
         }
 
         const ct = String(firstRes.headers['content-type'] || 'audio/mp4').split(';')[0];
+        const crFirst = String(firstRes.headers['content-range'] || '');
+        const crMatchFirst = crFirst.match(/bytes\s+\d+-\d+\/(\d+)/i);
+        if (crMatchFirst) {
+          expectedTotal = parseInt(crMatchFirst[1], 10) || 0;
+        } else {
+          const clFirst = parseInt(String(firstRes.headers['content-length'] || '0'), 10);
+          if (clFirst > 0) expectedTotal = clFirst;
+        }
+
         ws = fs.createWriteStream(partPath);
-        const writeResponse = (res) =>
-          new Promise((resolve, reject) => {
-            res.on('data', (chunk) => {
-              downloaded += chunk.length;
-              if (!ws.write(chunk)) {
-                res.pause();
-                ws.once('drain', () => res.resume());
-              }
-            });
-            res.on('end', resolve);
-            res.on('error', reject);
-          });
+        const firstTransfer = await pipeResponse(firstRes);
+        let fullyCompleted = firstTransfer.ok && (expectedTotal <= 0 || downloaded >= expectedTotal);
 
-        let totalBytes = 0;
-        const cr = String(firstRes.headers['content-range'] || '');
-        const crMatch = cr.match(/bytes\s+\d+-\d+\/(\d+)/i);
-        if (crMatch) totalBytes = parseInt(crMatch[1], 10) || 0;
-        await writeResponse(firstRes);
-
-        if (usedBounded && totalBytes > downloaded) {
-          let cursor = downloaded;
-          while (cursor < totalBytes) {
-            const end = Math.min(totalBytes - 1, cursor + CHUNK_SIZE - 1);
-            const sliceRes = await doRequest(targetUrl, { Range: `bytes=${cursor}-${end}` });
-            if (sliceRes.statusCode < 200 || sliceRes.statusCode >= 300) {
+        // Retry/resume via Range slices when chunked 403 or premature upstream TCP drops occur
+        let attempts = 0;
+        while (!fullyCompleted && attempts < 16) {
+          attempts++;
+          if (expectedTotal > 0 && downloaded >= expectedTotal) {
+            fullyCompleted = true;
+            break;
+          }
+          const rangeHeader = usedBounded
+            ? `bytes=${downloaded}-${expectedTotal > 0 ? Math.min(expectedTotal - 1, downloaded + CHUNK_SIZE - 1) : downloaded + CHUNK_SIZE - 1}`
+            : `bytes=${downloaded}-${expectedTotal > 0 ? expectedTotal - 1 : ''}`;
+          let sliceRes;
+          try {
+            sliceRes = await doRequest(targetUrl, { Range: rangeHeader });
+            if (sliceRes.statusCode === 403 && !usedBounded) {
               sliceRes.resume();
-              throw new Error(`HTTP ${sliceRes.statusCode}`);
+              usedBounded = true;
+              sliceRes = await doRequest(targetUrl, {
+                Range: `bytes=${downloaded}-${expectedTotal > 0 ? Math.min(expectedTotal - 1, downloaded + CHUNK_SIZE - 1) : downloaded + CHUNK_SIZE - 1}`,
+              });
             }
-            const before = downloaded;
-            await writeResponse(sliceRes);
-            if (downloaded <= before) break;
-            cursor = downloaded;
+          } catch {
+            await new Promise((r) => setTimeout(r, 200));
+            continue;
+          }
+          if (sliceRes.statusCode !== 206 && sliceRes.statusCode !== 200) {
+            sliceRes.resume();
+            throw new Error(`HTTP ${sliceRes.statusCode}`);
+          }
+          // Ignore redundant 200 full-restart if server doesn't support Range cleanly
+          if (sliceRes.statusCode === 200 && downloaded > 0) {
+            sliceRes.resume();
+            throw new Error('Server refused Range resume after partial transfer');
+          }
+          if (expectedTotal <= 0) {
+            const cr = String(sliceRes.headers['content-range'] || '');
+            const m = cr.match(/bytes\s+\d+-\d+\/(\d+)/i);
+            if (m) expectedTotal = parseInt(m[1], 10) || 0;
+          }
+          const prev = downloaded;
+          const stepRes = await pipeResponse(sliceRes);
+          if (downloaded <= prev) break;
+          if (expectedTotal > 0) {
+            fullyCompleted = downloaded >= expectedTotal;
+          } else if (!usedBounded && stepRes.ok) {
+            fullyCompleted = true;
           }
         }
 
@@ -353,6 +401,11 @@ class PreCacheStore {
           ws.on('error', reject);
           ws.end();
         });
+
+        if (!fullyCompleted || downloaded < MIN_VALID_BYTES || (expectedTotal > 0 && downloaded < expectedTotal)) {
+          try { fs.unlinkSync(partPath); } catch {}
+          return null;
+        }
         const result = { contentType: ct, bytes: downloaded };
 
         if (!result || result.bytes < MIN_VALID_BYTES) {

@@ -759,7 +759,7 @@ function serveLocalCacheFile(req, res, entry) {
   rs.pipe(res);
 }
 
-function forwardProxyRequest(req, res, targetUrl, redirectsLeft = 4, boundedAttempted = false) {
+function forwardProxyRequest(req, res, targetUrl, redirectsLeft = 4, boundedAttempted = false, overrideRange = null, resumedCount = 0) {
   let parsed;
   try {
     parsed = new URL(targetUrl);
@@ -772,7 +772,8 @@ function forwardProxyRequest(req, res, targetUrl, redirectsLeft = 4, boundedAtte
   const isYt = parsed.hostname.includes('googlevideo.com');
   const isIpv4Bound = /[?&]ip=\d+\.\d+\.\d+\.\d+/i.test(targetUrl);
   const headers = {};
-  if (req.headers.range) headers['Range'] = req.headers.range;
+  const activeRange = overrideRange || req.headers.range;
+  if (activeRange) headers['Range'] = activeRange;
   const useSafariUa = /([?&]c=(?:VISIONOS|WEB|IOS|TVHTML5))/i.test(targetUrl);
   headers['User-Agent'] = isYt
     ? (useSafariUa
@@ -788,59 +789,104 @@ function forwardProxyRequest(req, res, targetUrl, redirectsLeft = 4, boundedAtte
     method: req.method === 'HEAD' ? 'HEAD' : 'GET',
     family: isIpv4Bound ? 4 : 0,
     headers,
-    timeout: 15000,
+    timeout: 25000,
   }, (upRes) => {
     const code = upRes.statusCode || 502;
     if ([301, 302, 303, 307, 308].includes(code) && upRes.headers.location && redirectsLeft > 0) {
       responseEnded = true;
       upRes.resume();
       const nextUrl = new URL(upRes.headers.location, targetUrl).toString();
-      forwardProxyRequest(req, res, nextUrl, redirectsLeft - 1, boundedAttempted);
+      forwardProxyRequest(req, res, nextUrl, redirectsLeft - 1, boundedAttempted, overrideRange, resumedCount);
       return;
     }
     // If YouTube returns 403 on an open/unbounded GET for adaptive audio, retry with a bounded range header
-    if (isYt && code === 403 && !boundedAttempted && (!req.headers.range || /^bytes=\d+-$/.test(req.headers.range))) {
+    if (isYt && code === 403 && !boundedAttempted && (!activeRange || /^bytes=\d+-$/.test(activeRange))) {
       responseEnded = true;
       upRes.resume();
-      const m = String(req.headers.range || '').match(/^bytes=(\d+)-$/);
+      const m = String(activeRange || '').match(/^bytes=(\d+)-$/);
       const start = m ? parseInt(m[1], 10) : 0;
-      const origRange = req.headers.range;
-      req.headers.range = `bytes=${start}-${start + 1048575}`;
-      forwardProxyRequest(req, res, targetUrl, redirectsLeft, true);
-      if (origRange !== undefined) req.headers.range = origRange;
-      else delete req.headers.range;
+      forwardProxyRequest(req, res, targetUrl, redirectsLeft, true, `bytes=${start}-${start + 1048575}`, resumedCount);
       return;
     }
-    const outHeaders = {
-      'Access-Control-Allow-Origin': '*',
-      'Access-Control-Allow-Headers': '*',
-      'Access-Control-Expose-Headers': '*',
-      'Access-Control-Allow-Methods': 'GET, HEAD, OPTIONS',
-      'Accept-Ranges': upRes.headers['accept-ranges'] || 'bytes',
-      'Content-Type': upRes.headers['content-type'] || 'audio/mp4',
-      'Cache-Control': 'no-store',
-    };
-    if (upRes.headers['content-length']) outHeaders['Content-Length'] = upRes.headers['content-length'];
-    if (upRes.headers['content-range']) outHeaders['Content-Range'] = upRes.headers['content-range'];
-    res.writeHead(code, outHeaders);
+
+    let rangeStart = 0;
+    const reqRangeMatch = String(activeRange || '').match(/^bytes=(\d+)-/i);
+    if (reqRangeMatch) rangeStart = parseInt(reqRangeMatch[1], 10) || 0;
+    let expectedResponseBytes = parseInt(String(upRes.headers['content-length'] || '0'), 10) || 0;
+    const crHeader = String(upRes.headers['content-range'] || '');
+    const crMatch = crHeader.match(/bytes\s+(\d+)-(\d+)\/(\d+)/i);
+    if (crMatch) {
+      rangeStart = parseInt(crMatch[1], 10) || rangeStart;
+      if (!expectedResponseBytes) {
+        expectedResponseBytes = (parseInt(crMatch[2], 10) - rangeStart + 1) || 0;
+      }
+    }
+
+    if (!res.headersSent) {
+      const outHeaders = {
+        'Access-Control-Allow-Origin': '*',
+        'Access-Control-Allow-Headers': '*',
+        'Access-Control-Expose-Headers': '*',
+        'Access-Control-Allow-Methods': 'GET, HEAD, OPTIONS',
+        'Accept-Ranges': upRes.headers['accept-ranges'] || 'bytes',
+        'Content-Type': upRes.headers['content-type'] || 'audio/mp4',
+        'Cache-Control': 'no-store',
+      };
+      if (upRes.headers['content-length']) outHeaders['Content-Length'] = upRes.headers['content-length'];
+      if (upRes.headers['content-range']) outHeaders['Content-Range'] = upRes.headers['content-range'];
+      res.writeHead(code, outHeaders);
+    }
+
     if (req.method === 'HEAD') {
       responseEnded = true;
       upRes.resume();
       res.end();
       return;
     }
+
     const streamStartedAt = Date.now();
     let streamedBytes = 0;
-    upRes.on('data', (chunk) => { streamedBytes += chunk.length; });
-    upRes.on('end', () => {
-      responseEnded = true;
-      recordTransferSample(streamedBytes, Date.now() - streamStartedAt);
+    let finishedCleanly = false;
+    upRes.on('data', (chunk) => {
+      streamedBytes += chunk.length;
+      if (!res.writableEnded && !res.destroyed) {
+        res.write(chunk);
+      }
     });
-    upRes.on('error', () => {
+
+    const handleStreamStop = (cleanEnd) => {
+      if (finishedCleanly) return;
+      finishedCleanly = true;
+      recordTransferSample(streamedBytes, Date.now() - streamStartedAt);
+
+      const needMoreBytes = expectedResponseBytes > 0 && streamedBytes < expectedResponseBytes;
+      const truncated = !cleanEnd || upRes.complete === false || needMoreBytes;
+      if (
+        truncated &&
+        streamedBytes > 0 &&
+        resumedCount < 4 &&
+        !res.writableEnded &&
+        !res.destroyed &&
+        code >= 200 &&
+        code < 300
+      ) {
+        const nextOffset = rangeStart + streamedBytes;
+        const maxEnd = expectedResponseBytes > 0 ? (rangeStart + expectedResponseBytes - 1) : (nextOffset + 1048575);
+        const sliceEnd = boundedAttempted ? Math.min(maxEnd, nextOffset + 1048575) : maxEnd;
+        const nextRange = expectedResponseBytes > 0 || boundedAttempted
+          ? `bytes=${nextOffset}-${sliceEnd}`
+          : `bytes=${nextOffset}-`;
+        forwardProxyRequest(req, res, targetUrl, redirectsLeft, boundedAttempted, nextRange, resumedCount + 1);
+        return;
+      }
+
       responseEnded = true;
       try { if (!res.writableEnded) res.end(); } catch {}
-    });
-    upRes.pipe(res);
+    };
+
+    upRes.on('end', () => handleStreamStop(true));
+    upRes.on('aborted', () => handleStreamStop(false));
+    upRes.on('error', () => handleStreamStop(false));
   });
 
   res.on('close', () => {

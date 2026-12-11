@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.pm.PackageManager
 import android.content.Intent
 import android.database.Cursor
+import android.media.AudioManager
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.net.Uri
@@ -293,6 +294,10 @@ class MainActivity : AudioServiceActivity() {
                         result.success(readNetworkProfile())
                     }
 
+                    "getAudioEnvironment" -> {
+                        result.success(readAudioEnvironment())
+                    }
+
                     else -> result.notImplemented()
                 }
             }
@@ -337,6 +342,19 @@ class MainActivity : AudioServiceActivity() {
             "isCellular" to isCellular,
             "isWifi" to isWifi,
             "downstreamKbps" to 0
+        )
+    }
+
+    private fun readAudioEnvironment(): Map<String, Any> {
+        val am = getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+            ?: return mapOf("isMusicActive" to false, "isInCall" to false)
+        val mode = am.mode
+        val inCall = mode == AudioManager.MODE_IN_CALL ||
+            mode == AudioManager.MODE_IN_COMMUNICATION ||
+            mode == AudioManager.MODE_RINGTONE
+        return mapOf(
+            "isMusicActive" to am.isMusicActive,
+            "isInCall" to inCall
         )
     }
 }

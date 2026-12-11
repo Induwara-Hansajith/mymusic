@@ -4506,10 +4506,49 @@ function bindDeckEvents(deckEl) {
     }
   });
 
+  let stallWatchTimer = null;
+  function clearStallWatch() {
+    if (stallWatchTimer) {
+      clearTimeout(stallWatchTimer);
+      stallWatchTimer = null;
+    }
+  }
+  function recoverMidTrackStream(reasonLabel) {
+    clearStallWatch();
+    if (deckEl !== curAudio) return;
+    const token = S.playToken;
+    const t = curTrack();
+    if (!t || t.localPath || (deckEl._errRetry && deckEl._errRetry >= 3)) {
+      handleUnrecoverableError(t, token);
+      return;
+    }
+    deckEl._errRetry = (deckEl._errRetry || 0) + 1;
+    const resumeSec = Math.max(0, deckEl.currentTime || 0);
+    console.log(`[player] ${reasonLabel} at ${resumeSec.toFixed(1)}s, recovering stream for ${t.title}...`);
+    call('ytm:stream', { id: t.id, title: t.title, artist: t.artist, duration: t.duration || 0, quality: getEffectiveQuality() }).then(r => {
+      if (token === S.playToken && r && r.urls && r.urls.length) {
+        S.curUrls = r.urls;
+        S.curUrlIdx = 0;
+        curAudio.src = r.urls[0];
+        curAudio.currentTime = resumeSec;
+        curAudio.play().catch(() => {});
+        return;
+      }
+      handleUnrecoverableError(t, token);
+    }).catch(() => handleUnrecoverableError(t, token));
+  }
+
   deckEl.addEventListener('ended', () => {
+    clearStallWatch();
     if (deckEl !== curAudio) return;
     checkLyricsLoop();
     const t = curTrack();
+    const d = deckEl.duration || 0;
+    const ct = deckEl.currentTime || 0;
+    if (d > 20 && ct > 5 && ct < d - 10 && !automixS.mixing && !automixS.starting && (!deckEl._errRetry || deckEl._errRetry < 2)) {
+      recoverMidTrackStream('Premature stream end');
+      return;
+    }
     if (t) recordListening(t, deckEl.duration || deckEl.currentTime);
     syncPresence();
     syncTaskbarTray();
@@ -4532,22 +4571,8 @@ function bindDeckEvents(deckEl) {
     const t = curTrack();
 
     // Resilient Mid-Track Recovery: If playback dropped mid-song (>5s played), refresh the stream URL and resume
-    // Prevents abrupt dropouts due to transient network hiccups or expired googlevideo tokens
-    if (t && !t.localPath && deckEl.currentTime > 5 && (!deckEl._errRetry || deckEl._errRetry < 2)) {
-      deckEl._errRetry = (deckEl._errRetry || 0) + 1;
-      const resumeSec = deckEl.currentTime;
-      console.log(`[player] Stream dropped at ${resumeSec.toFixed(1)}s, refreshing stream URL for ${t.title}...`);
-      call('ytm:stream', { id: t.id, title: t.title, artist: t.artist, duration: t.duration || 0, quality: getEffectiveQuality() }).then(r => {
-        if (token === S.playToken && r && r.urls && r.urls.length) {
-          S.curUrls = r.urls;
-          S.curUrlIdx = 0;
-          curAudio.src = r.urls[0];
-          curAudio.currentTime = resumeSec;
-          curAudio.play().catch(() => {});
-          return;
-        }
-        handleUnrecoverableError(t, token);
-      }).catch(() => handleUnrecoverableError(t, token));
+    if (t && !t.localPath && deckEl.currentTime > 5 && (!deckEl._errRetry || deckEl._errRetry < 3)) {
+      recoverMidTrackStream('Stream error');
       return;
     }
 
@@ -4555,6 +4580,7 @@ function bindDeckEvents(deckEl) {
   });
 
   function handleUnrecoverableError(t, token) {
+    clearStallWatch();
     S.playing = false;
     updatePlayBtn();
     syncPresence();
@@ -4565,19 +4591,27 @@ function bindDeckEvents(deckEl) {
     }
   }
 
-  deckEl.addEventListener('waiting', () => {
-    if (deckEl === curAudio && deckEl.currentTime > 1.5 && !netState.waitingStartedAt) {
-      netState.waitingStartedAt = Date.now();
-    }
-  });
+  function armStallWatch() {
+    if (deckEl !== curAudio || !S.playing || curAudio.paused || curAudio.currentTime <= 1.5) return;
+    if (!netState.waitingStartedAt) netState.waitingStartedAt = Date.now();
+    if (stallWatchTimer) return;
+    const token = S.playToken;
+    stallWatchTimer = setTimeout(() => {
+      stallWatchTimer = null;
+      if (deckEl !== curAudio || token !== S.playToken || !S.playing || curAudio.paused) return;
+      if (netState.waitingStartedAt && (Date.now() - netState.waitingStartedAt) >= 8500) {
+        recordPlaybackStall();
+        recoverMidTrackStream('Hung buffer stall');
+      }
+    }, 9000);
+  }
 
-  deckEl.addEventListener('stalled', () => {
-    if (deckEl === curAudio && deckEl.currentTime > 1.5 && !netState.waitingStartedAt) {
-      netState.waitingStartedAt = Date.now();
-    }
-  });
+  deckEl.addEventListener('waiting', armStallWatch);
+
+  deckEl.addEventListener('stalled', armStallWatch);
 
   deckEl.addEventListener('playing', () => {
+    clearStallWatch();
     if (deckEl === curAudio) {
       if (netState.waitingStartedAt && (Date.now() - netState.waitingStartedAt) >= 2800) {
         recordPlaybackStall();
@@ -8107,10 +8141,10 @@ function renderSettings(tok) {
         <div style="display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap">
           <div>
             <div style="display:flex;align-items:center;gap:8px;margin-bottom:4px">
-              <span style="background:rgba(139, 92, 246, 0.2);color:#c4b5fd;font-weight:700;font-size:11px;padding:2px 8px;border-radius:999px;border:1px solid rgba(139, 92, 246, 0.4)">v1.3.2 UPDATE</span>
+              <span style="background:rgba(139, 92, 246, 0.2);color:#c4b5fd;font-weight:700;font-size:11px;padding:2px 8px;border-radius:999px;border:1px solid rgba(139, 92, 246, 0.4)">v1.3.3 UPDATE</span>
               <h3 style="margin:0;font-size:15px;font-weight:700">What's New in MyMusic</h3>
             </div>
-            <p class="settings-desc" style="margin:0">Adaptive low-bandwidth streaming quality (Auto/Low/Medium/High) and Next 5 or 10 song pre-caching, plus reliable playback, AutoMix transitions, and Cosmic Engine.</p>
+            <p class="settings-desc" style="margin:0">Resilient Next 5/10 pre-caching with automatic Range resume, mid-song buffer/EOF stall recovery, notification-safe Android audio continuity, and adaptive bandwidth quality.</p>
           </div>
           <button id="relaunchIntroBtn" class="primarybtn" style="background:linear-gradient(135deg,#7c3aed,#06b6d4);color:#fff;font-weight:600;padding:8px 18px;border-radius:999px;border:none;cursor:pointer;display:inline-flex;align-items:center;gap:6px">
             <svg class="ic" viewBox="0 0 24 24" fill="currentColor" style="width:16px;height:16px"><polygon points="5 3 19 12 5 21 5 3"/></svg> Watch Premiere Intro

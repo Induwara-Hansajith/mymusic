@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart';
 import 'package:path_provider/path_provider.dart';
 
 import '../models/track.dart';
+import 'local_audio_proxy.dart';
 import 'network_quality_service.dart';
 import 'youtube_service.dart';
 
@@ -334,7 +335,30 @@ class AudioPreCacheService extends ChangeNotifier {
     _activeDownloads.add(key);
 
     final client = HttpClient()
-      ..connectionTimeout = const Duration(seconds: 12);
+      ..connectionTimeout = const Duration(seconds: 12)
+      ..connectionFactory = LocalAudioProxy.connectPreferringIpv4;
+
+    const int sliceBytes = 512 * 1024;
+
+    void applyHeaders(HttpClientRequest req, String rawUrl, String? rangeHeader) {
+      if (rawUrl.contains('googlevideo.com')) {
+        YoutubeService.headersForStreamUrl(rawUrl).forEach(req.headers.set);
+      } else {
+        req.headers.set(
+          HttpHeaders.userAgentHeader,
+          'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
+        );
+      }
+      if (rangeHeader != null && rangeHeader.isNotEmpty) {
+        req.headers.set(HttpHeaders.rangeHeader, rangeHeader);
+      }
+    }
+
+    int parseTotalFromRange(String? cr) {
+      if (cr == null) return 0;
+      final m = RegExp(r'bytes\s+\d+-\d+/(\d+)', caseSensitive: false).firstMatch(cr);
+      return m != null ? (int.tryParse(m.group(1) ?? '0') ?? 0) : 0;
+    }
 
     try {
       final urls = await resolveUrls();
@@ -352,45 +376,133 @@ class AudioPreCacheService extends ChangeNotifier {
         if (uri == null || !uri.hasScheme) continue;
 
         try {
-          final req = await client.getUrl(uri);
-          if (rawUrl.contains('googlevideo.com')) {
-            YoutubeService.headersForStreamUrl(rawUrl).forEach(req.headers.set);
-          } else {
-            req.headers.set(
-              HttpHeaders.userAgentHeader,
-              'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
-            );
-          }
-          final res = await req.close().timeout(const Duration(seconds: 15));
-          if (res.statusCode < 200 || res.statusCode >= 300) {
-            await res.drain<void>();
-            continue;
-          }
-
           if (await partFile.exists()) {
             await partFile.delete();
           }
-          final sink = partFile.openWrite();
-          final sw = Stopwatch()..start();
-          int totalBytes = 0;
-          bool aborted = false;
 
-          try {
-            await for (final chunk in res) {
-              if (shouldCancel?.call() ?? false) {
-                aborted = true;
-                break;
+          int totalBytes = 0;
+          int expectedTotal = 0;
+          bool usedBounded = false;
+          bool aborted = false;
+          bool completed = false;
+          final sw = Stopwatch()..start();
+
+          Future<HttpClientResponse> openReq(String? rangeHeader) async {
+            final req = await client.getUrl(uri);
+            applyHeaders(req, rawUrl, rangeHeader);
+            return req.close().timeout(const Duration(seconds: 15));
+          }
+
+          HttpClientResponse firstRes = await openReq(null);
+          if (firstRes.statusCode == 403) {
+            await firstRes.drain<void>().catchError((_) {});
+            firstRes = await openReq('bytes=0-${sliceBytes - 1}');
+            usedBounded = firstRes.statusCode == 206;
+          }
+          if (firstRes.statusCode < 200 || firstRes.statusCode >= 300) {
+            await firstRes.drain<void>().catchError((_) {});
+            continue;
+          }
+
+          if (firstRes.statusCode == 206) {
+            expectedTotal = parseTotalFromRange(
+              firstRes.headers.value(HttpHeaders.contentRangeHeader),
+            );
+          } else if (firstRes.contentLength > 0) {
+            expectedTotal = firstRes.contentLength;
+          }
+
+          Future<bool> drainIntoPart(HttpClientResponse res, {required bool append}) async {
+            final sink = partFile.openWrite(
+              mode: append ? FileMode.writeOnlyAppend : FileMode.writeOnly,
+            );
+            bool streamHadError = false;
+            try {
+              await for (final chunk in res.timeout(const Duration(seconds: 15))) {
+                if (shouldCancel?.call() ?? false) {
+                  aborted = true;
+                  break;
+                }
+                sink.add(chunk);
+                totalBytes += chunk.length;
               }
-              sink.add(chunk);
-              totalBytes += chunk.length;
+              await sink.flush();
+            } catch (_) {
+              streamHadError = true;
+            } finally {
+              await sink.close();
             }
-            await sink.flush();
-          } finally {
-            await sink.close();
+            return !aborted && !streamHadError;
+          }
+
+          final firstOk = await drainIntoPart(firstRes, append: false);
+          if (aborted) {
+            if (await partFile.exists()) await partFile.delete();
+            return null;
+          }
+          completed = firstOk && (expectedTotal <= 0 || totalBytes >= expectedTotal);
+
+          int resumeAttempts = 0;
+          while (!completed && resumeAttempts < 16) {
+            resumeAttempts++;
+            if (expectedTotal > 0 && totalBytes >= expectedTotal) {
+              completed = true;
+              break;
+            }
+            if (shouldCancel?.call() ?? false) {
+              aborted = true;
+              break;
+            }
+            final String rangeHeader;
+            if (usedBounded) {
+              final end = expectedTotal > 0
+                  ? (totalBytes + sliceBytes - 1).clamp(totalBytes, expectedTotal - 1)
+                  : (totalBytes + sliceBytes - 1);
+              rangeHeader = 'bytes=$totalBytes-$end';
+            } else {
+              rangeHeader = expectedTotal > 0
+                  ? 'bytes=$totalBytes-${expectedTotal - 1}'
+                  : 'bytes=$totalBytes-';
+            }
+
+            var nextRes = await openReq(rangeHeader);
+            if (nextRes.statusCode == 403 && !usedBounded) {
+              await nextRes.drain<void>().catchError((_) {});
+              usedBounded = true;
+              final end = expectedTotal > 0
+                  ? (totalBytes + sliceBytes - 1).clamp(totalBytes, expectedTotal - 1)
+                  : (totalBytes + sliceBytes - 1);
+              nextRes = await openReq('bytes=$totalBytes-$end');
+            }
+            if (nextRes.statusCode != 206 && nextRes.statusCode != 200) {
+              await nextRes.drain<void>().catchError((_) {});
+              break;
+            }
+            if (nextRes.statusCode == 200 && totalBytes > 0) {
+              // Server ignored Range and restarted from 0 — do not corrupt appended file.
+              await nextRes.drain<void>().catchError((_) {});
+              break;
+            }
+            if (expectedTotal <= 0 && nextRes.statusCode == 206) {
+              expectedTotal = parseTotalFromRange(
+                nextRes.headers.value(HttpHeaders.contentRangeHeader),
+              );
+            }
+            final before = totalBytes;
+            final stepOk = await drainIntoPart(nextRes, append: true);
+            if (aborted || totalBytes <= before) break;
+            if (expectedTotal > 0) {
+              completed = totalBytes >= expectedTotal;
+            } else if (!usedBounded && stepOk) {
+              completed = true;
+            }
           }
           sw.stop();
 
-          if (aborted || totalBytes < _minValidBytes) {
+          if (aborted ||
+              !completed ||
+              totalBytes < _minValidBytes ||
+              (expectedTotal > 0 && totalBytes < expectedTotal)) {
             if (await partFile.exists()) await partFile.delete();
             if (aborted) return null;
             continue;
@@ -441,6 +553,30 @@ class AudioPreCacheService extends ChangeNotifier {
       client.close(force: true);
       _activeDownloads.remove(key);
     }
+  }
+
+  /// Removes any cached entries for [trackId] (e.g. after a playback error).
+  Future<void> evictTrack(String trackId) async {
+    await _ensureInit();
+    final keysToDrop = _entries.values
+        .where((e) => e.trackId == trackId)
+        .map((e) => e.key)
+        .toList();
+    if (keysToDrop.isEmpty) return;
+    final dir = await _getDir();
+    for (final k in keysToDrop) {
+      final removed = _entries.remove(k);
+      if (removed != null) {
+        final f = File('${dir.path}${Platform.pathSeparator}${removed.fileName}');
+        if (await f.exists()) {
+          try {
+            await f.delete();
+          } catch (_) {}
+        }
+      }
+    }
+    await _saveIndex();
+    notifyListeners();
   }
 
   Future<void> _evictToLimit({
