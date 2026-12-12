@@ -672,11 +672,83 @@ class YtmInnertubeService {
     return scored.map((e) => e.track).toList();
   }
 
-  Future<YtmSearchResult> search(String query, String filter) async {
+  String? _extractShelfContinuation(Map? shelf) {
+    if (shelf == null) return null;
+    final conts = shelf['continuations'] as List?;
+    if (conts != null) {
+      for (final c in conts) {
+        if (c is! Map) continue;
+        final tok = (c['nextContinuationData']?['continuation'] as String?) ??
+            (c['reloadContinuationData']?['continuation'] as String?);
+        if (tok != null && tok.isNotEmpty) return tok;
+      }
+    }
+    return _extractContinuationToken(shelf);
+  }
+
+  void _collectSearchItems(
+    List contents,
+    String filter,
+    List<Track> songs,
+    List<Track> videos,
+    List<YtmAlbum> albums,
+    List<YtmArtist> artists,
+    List<YtmPlaylistRef> playlists,
+  ) {
+    for (final node in contents) {
+      if (node is! Map || node['musicResponsiveListItemRenderer'] is! Map) continue;
+      final item = Map<String, dynamic>.from(node['musicResponsiveListItemRenderer'] as Map);
+      if (filter == 'albums') {
+        final a = _parseListItemAsAlbum(item);
+        if (a != null) albums.add(a);
+      } else if (filter == 'artists') {
+        final a = _parseListItemAsArtist(item);
+        if (a != null) artists.add(a);
+      } else if (filter == 'playlists') {
+        final p = _parseListItemAsPlaylist(item);
+        if (p != null) playlists.add(p);
+      } else if (filter == 'videos') {
+        final v = _parseListItemAsTrack(item, forceType: 'video');
+        if (v != null) videos.add(v);
+      } else {
+        final t = _parseListItemAsTrack(item);
+        if (t != null) songs.add(t);
+      }
+    }
+  }
+
+  Future<YtmSearchResult> search(String query, String filter, {String? continuation}) async {
     final q = query.trim();
     if (q.isEmpty) return const YtmSearchResult();
 
     final f = filter.toLowerCase();
+    final songs = <Track>[];
+    final videos = <Track>[];
+    final albums = <YtmAlbum>[];
+    final artists = <YtmArtist>[];
+    final playlists = <YtmPlaylistRef>[];
+    String? nextContinuation;
+
+    if (continuation != null && continuation.isNotEmpty) {
+      final data = await _post('search', {'continuation': continuation});
+      if (data == null) return const YtmSearchResult();
+      final contShelf = (data['continuationContents']?['musicShelfContinuation'] as Map?) ??
+          (data['continuationContents']?['sectionListContinuation'] as Map?);
+      if (contShelf != null) {
+        final contents = contShelf['contents'] as List? ?? [];
+        _collectSearchItems(contents, f, songs, videos, albums, artists, playlists);
+        nextContinuation = _extractShelfContinuation(contShelf);
+      }
+      return YtmSearchResult(
+        songs: rankSearchTracks(songs, q),
+        videos: rankSearchTracks(videos, q),
+        albums: albums,
+        artists: artists,
+        playlists: playlists,
+        continuation: nextContinuation,
+      );
+    }
+
     final params = _searchParams[f];
     final body = <String, dynamic>{'query': q};
     if (params != null) body['params'] = params;
@@ -686,15 +758,9 @@ class YtmInnertubeService {
 
     final tabs = data['contents']?['tabbedSearchResultsRenderer']?['tabs'] as List? ?? [];
     if (tabs.isEmpty) return const YtmSearchResult();
-    final sections = (tabs[0] as Map?)?['tabRenderer']?['content']
-            ?['sectionListRenderer']?['contents'] as List? ??
-        [];
-
-    final songs = <Track>[];
-    final videos = <Track>[];
-    final albums = <YtmAlbum>[];
-    final artists = <YtmArtist>[];
-    final playlists = <YtmPlaylistRef>[];
+    final sectionList = (tabs[0] as Map?)?['tabRenderer']?['content']
+            ?['sectionListRenderer'] as Map?;
+    final sections = sectionList?['contents'] as List? ?? [];
 
     for (final sec in sections) {
       if (sec is! Map) continue;
@@ -739,42 +805,61 @@ class YtmInnertubeService {
             songs.add(t);
           }
         }
-        for (final node in (cardShelf['contents'] as List? ?? [])) {
-          if (node is! Map || node['musicResponsiveListItemRenderer'] is! Map) continue;
-          final item = Map<String, dynamic>.from(node['musicResponsiveListItemRenderer'] as Map);
-          final t = _parseListItemAsTrack(item, forceType: f == 'videos' ? 'video' : '');
-          if (t != null) {
-            if (f == 'videos') {
-              videos.add(t);
-            } else {
-              songs.add(t);
-            }
-          }
-        }
+        _collectSearchItems(
+          cardShelf['contents'] as List? ?? [],
+          f,
+          songs,
+          videos,
+          albums,
+          artists,
+          playlists,
+        );
       }
 
       final shelf = sec['musicShelfRenderer'] as Map?;
       if (shelf == null) continue;
-      for (final node in (shelf['contents'] as List? ?? [])) {
-        if (node is! Map || node['musicResponsiveListItemRenderer'] is! Map) continue;
-        final item = Map<String, dynamic>.from(node['musicResponsiveListItemRenderer'] as Map);
-        if (f == 'albums') {
-          final a = _parseListItemAsAlbum(item);
-          if (a != null) albums.add(a);
-        } else if (f == 'artists') {
-          final a = _parseListItemAsArtist(item);
-          if (a != null) artists.add(a);
-        } else if (f == 'playlists') {
-          final p = _parseListItemAsPlaylist(item);
-          if (p != null) playlists.add(p);
-        } else if (f == 'videos') {
-          final v = _parseListItemAsTrack(item, forceType: 'video');
-          if (v != null) videos.add(v);
+      _collectSearchItems(
+        shelf['contents'] as List? ?? [],
+        f,
+        songs,
+        videos,
+        albums,
+        artists,
+        playlists,
+      );
+      nextContinuation ??= _extractShelfContinuation(shelf);
+    }
+    nextContinuation ??= _extractContinuationToken(sectionList);
+
+    int activeCount() => switch (f) {
+          'videos' => videos.length,
+          'albums' => albums.length,
+          'artists' => artists.length,
+          'playlists' => playlists.length,
+          _ => songs.length,
+        };
+
+    // Pull a second page automatically so initial search surpasses 30 results right away
+    if (nextContinuation != null && nextContinuation.isNotEmpty && activeCount() <= 30) {
+      try {
+        final contData = await _post('search', {'continuation': nextContinuation});
+        final contShelf = (contData?['continuationContents']?['musicShelfContinuation'] as Map?) ??
+            (contData?['continuationContents']?['sectionListContinuation'] as Map?);
+        if (contShelf != null) {
+          _collectSearchItems(
+            contShelf['contents'] as List? ?? [],
+            f,
+            songs,
+            videos,
+            albums,
+            artists,
+            playlists,
+          );
+          nextContinuation = _extractShelfContinuation(contShelf);
         } else {
-          final t = _parseListItemAsTrack(item);
-          if (t != null) songs.add(t);
+          nextContinuation = null;
         }
-      }
+      } catch (_) {}
     }
 
     return YtmSearchResult(
@@ -783,6 +868,7 @@ class YtmInnertubeService {
       albums: albums,
       artists: artists,
       playlists: playlists,
+      continuation: nextContinuation,
     );
   }
 

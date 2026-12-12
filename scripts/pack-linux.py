@@ -14,6 +14,7 @@ import time
 import gzip
 import tarfile
 import hashlib
+import json
 import shutil
 from pathlib import Path
 
@@ -21,7 +22,8 @@ ROOT_DIR = Path(r"C:\Users\induw\OneDrive\Documents\programs\personal\mymusic")
 DIST_DIR = ROOT_DIR / "dist"
 UNPACKED_DIR = DIST_DIR / "linux-unpacked"
 ICON_SRC = ROOT_DIR / "build" / "icon.png"
-VERSION = "1.1.9"
+VERSION = json.loads((ROOT_DIR / "package.json").read_text(encoding="utf-8"))["version"]
+DEB_VERSION = VERSION.replace("-", "~")
 PKG_NAME = "mymusic"
 ARCH = "amd64"
 
@@ -247,7 +249,7 @@ def create_deb_package(out_deb_path: Path):
 
     # 2. Build control.tar.gz
     control_content = f"""Package: {PKG_NAME}
-Version: {VERSION}
+Version: {DEB_VERSION}
 Section: sound
 Priority: optional
 Architecture: {ARCH}

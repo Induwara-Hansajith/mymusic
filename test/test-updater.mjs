@@ -1,9 +1,13 @@
 // test/test-updater.mjs
 // Automated Integration & Verification Suite for My Music In-App Auto-Updater IPC & UI
 import { spawn } from 'child_process';
+import fs from 'fs';
+import os from 'os';
 import path from 'path';
+import { createRequire } from 'module';
 import { fileURLToPath } from 'url';
 
+const require = createRequire(import.meta.url);
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const appRoot = path.resolve(__dirname, '..');
 const PORT = 9225;
@@ -40,6 +44,12 @@ class CdpClient {
       this.ws = new WebSocket(this.wsUrl);
       this.ws.onopen = () => resolve();
       this.ws.onerror = (err) => reject(err);
+      this.ws.onclose = () => {
+        for (const cb of this.callbacks.values()) {
+          cb.reject(new Error('CDP WebSocket closed unexpectedly'));
+        }
+        this.callbacks.clear();
+      };
       this.ws.onmessage = (event) => {
         try {
           const msg = JSON.parse(event.data);
@@ -86,15 +96,22 @@ class CdpClient {
 
 async function run() {
   console.log('[TEST] Starting Electron for Auto-Updater IPC verification...');
-  const electronBin = path.join(appRoot, 'node_modules', '.bin', process.platform === 'win32' ? 'electron.cmd' : 'electron');
-  const electronProc = spawn(electronBin, ['.', `--remote-debugging-port=${PORT}`], {
+  const electronBin = require('electron');
+  const tmpUserData = fs.mkdtempSync(path.join(os.tmpdir(), 'mymusic_updater_test_'));
+  const electronProc = spawn(electronBin, ['.', `--user-data-dir=${tmpUserData}`, `--remote-debugging-port=${PORT}`], {
     cwd: appRoot,
-    shell: true,
     stdio: 'pipe'
   });
 
   const cleanup = () => {
-    try { electronProc.kill(); } catch {}
+    try {
+      if (electronProc && electronProc.pid && process.platform === 'win32') {
+        spawn('taskkill', ['/pid', String(electronProc.pid), '/T', '/F'], { stdio: 'ignore' });
+      } else {
+        electronProc.kill();
+      }
+    } catch {}
+    setTimeout(() => { try { fs.rmSync(tmpUserData, { recursive: true, force: true }); } catch {} }, 300);
   };
   process.on('exit', cleanup);
   process.on('SIGINT', cleanup);
@@ -145,7 +162,7 @@ async function run() {
     console.log('\n--- Test 3: updates:check ---');
     const checkRes = await cdp.evaluate(`window.api.invoke('updates:check', { manual: true })`);
     console.log('Check result:', checkRes);
-    if (checkRes.ok !== false || !/Windows Setup/i.test(checkRes.error)) {
+    if (checkRes.ok !== false || !/Windows Setup|installed versions/i.test(checkRes.error)) {
       throw new Error('updates:check should enforce updaterSupported guard: ' + JSON.stringify(checkRes));
     }
     console.log('PASS: updates:check enforces updaterSupported guard with clear error message');

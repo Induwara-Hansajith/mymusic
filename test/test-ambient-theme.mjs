@@ -2,9 +2,13 @@
 // Automated verification for dynamic album artwork color theme & visualizers
 
 import { spawn } from 'child_process';
+import fs from 'fs';
+import os from 'os';
 import path from 'path';
+import { createRequire } from 'module';
 import { fileURLToPath } from 'url';
 
+const require = createRequire(import.meta.url);
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const appRoot = path.resolve(__dirname, '..');
 const PORT = 9224;
@@ -39,6 +43,12 @@ class CdpClient {
       this.ws = new WebSocket(this.wsUrl);
       this.ws.onopen = () => resolve();
       this.ws.onerror = (err) => reject(err);
+      this.ws.onclose = () => {
+        for (const cb of this.callbacks.values()) {
+          cb.reject(new Error('CDP WebSocket closed unexpectedly'));
+        }
+        this.callbacks.clear();
+      };
       this.ws.onmessage = (event) => {
         try {
           const msg = JSON.parse(event.data);
@@ -79,11 +89,11 @@ class CdpClient {
 
 async function run() {
   console.log('[TEST] Starting Electron to verify Dynamic Album Art Theme & Visualizer...');
-
-  const electronProc = spawn('npx.cmd', ['electron', '.', `--remote-debugging-port=${PORT}`], {
+  const electronBin = require('electron');
+  const tmpUserData = fs.mkdtempSync(path.join(os.tmpdir(), 'mymusic_ambient_test_'));
+  const electronProc = spawn(electronBin, ['.', `--user-data-dir=${tmpUserData}`, `--remote-debugging-port=${PORT}`], {
     cwd: appRoot,
-    stdio: 'ignore',
-    shell: true
+    stdio: 'ignore'
   });
 
   try {
@@ -199,6 +209,7 @@ async function run() {
         electronProc.kill('SIGKILL');
       }
     } catch {}
+    setTimeout(() => { try { fs.rmSync(tmpUserData, { recursive: true, force: true }); } catch {} }, 300);
   }
 }
 

@@ -336,7 +336,7 @@ const S = {
   lyrics: null, lyricsId: null,
   lyricsOpen: false,
   translatedLyrics: new Map(), showTranslated: false,
-  search: { q: '', filter: 'songs', results: {}, tok: 0 },
+  search: { q: '', filter: 'songs', results: {}, loadingMore: false, observer: null, tok: 0 },
   errStreak: 0,
   homeTok: 0,
   homePersonalTok: 0,
@@ -350,8 +350,11 @@ const S = {
   fsTab: 'stage',
   fsSeeking: false,
   _lastFsLy: -1,
+  dynamicStudioOpen: false,
+  dynamicLrcDrawerOpen: false,
   user: null,
-  syncStatus: { status: 'idle', lastSyncedAt: null, error: null }
+  syncStatus: { status: 'idle', lastSyncedAt: null, error: null },
+  presenceStatus: { state: 'off', user: null, appId: '', message: null }
 };
 
 const curTrack = () => (S.order[S.oi] != null ? S.queue[S.order[S.oi]] : null);
@@ -485,6 +488,14 @@ async function boot() {
           toast('Library synchronized with cloud');
         }
       });
+      window.api.on('presence:status-changed', (status) => {
+        if (status) {
+          S.presenceStatus = status;
+          if (S.view === 'settings' && typeof updateDiscordSettingsStatusUi === 'function') {
+            updateDiscordSettingsStatusUi(status);
+          }
+        }
+      });
     }
     if (typeof navigator !== 'undefined' && navigator.connection && typeof navigator.connection.addEventListener === 'function') {
       navigator.connection.addEventListener('change', () => {
@@ -511,6 +522,9 @@ async function boot() {
     } catch (e) {
       console.warn('[auth] user init error:', e);
     }
+    call('presence:get-status').then((st) => {
+      if (st) S.presenceStatus = st;
+    }).catch(() => {});
     updateAuthButtonUi();
 
     const lq = S.store.lastQueue;
@@ -566,6 +580,55 @@ function toggleMobileMenu(force) {
   const next = typeof force === 'boolean' ? force : !sb.classList.contains('mobile-open');
   sb.classList.toggle('mobile-open', next);
   if (bd) bd.classList.toggle('mobile-open', next);
+}
+
+function buildLyricsStyleOptionsHtml(selectedVal) {
+  const sel = selectedVal || 'random';
+  const opt = (val, label) => `<option value="${val}"${sel === val ? ' selected' : ''}>${label}</option>`;
+  return [
+    opt('random', '🔀 Auto-Randomize per Song'),
+    '<optgroup label="Dynamic Lyrics Studio v5 — Multilingual">',
+    opt('dynamic-stage', '🎬 Dynamic Stage v5 (Custom Studio)'),
+    opt('stl-spatial-roulette', '🎲 Spatial Roulette (Studio v5)'),
+    opt('stl-silk-vinyl', '🪡 Silk Thread & Vinyl (Studio v5)'),
+    opt('stl-rainbow-party', '🌈 Rainbow Flow Party (Studio v5)'),
+    opt('stl-sky-ring', '🛸 3D Sky Ring (Studio v5)'),
+    opt('stl-apple-glass', '🫧 Apple Glass Karaoke (Studio v5)'),
+    opt('stl-tiktok-stack', '🔥 TikTok Kinetic Stack (Studio v5)'),
+    opt('stl-rainbow-per-line', '✨ Rainbow Per-Line (Studio v5)'),
+    opt('stl-word-constellation', '🌌 Word Constellation (Studio v5)'),
+    opt('stl-tokyo-neon', '🏮 Tokyo Neon Bloom (Studio v5)'),
+    opt('stl-ghost-whisper', '👻 Ghost Whisper (Studio v5)'),
+    opt('stl-bass-shake', '🔊 Bass Shake Hype (Studio v5)'),
+    opt('stl-minimal-studio', '⬛ Minimalist Studio (Studio v5)'),
+    '</optgroup>',
+    '<optgroup label="Classic Studio Presets">',
+    opt('stl-minecraft-hud', '🟩 Minecraft HUD'),
+    opt('stl-kinetic-video', '🌊 Kinetic Lyric Video'),
+    opt('stl-alternate-sides', '↔️ Alternate Sides'),
+    opt('stl-typewriter-minimal', '⌨️ Typewriter Minimal'),
+    opt('stl-pvp-words', '⚔️ PvP Words'),
+    opt('stl-scatter-ring', '🌀 3D Scatter Ring'),
+    opt('stl-kangetsu-beat', '⚡ Kangetsu Beat Edit'),
+    opt('stl-cyber-terminal', '💻 Cyber Terminal'),
+    '</optgroup>',
+    '<optgroup label="Classic & Cosmic Styles">',
+    opt('cinematic', '✨ Cinematic Story (My Music Cosmic Engine)'),
+    opt('apple-music', '🎵 Apple Music Kinetic Blur'),
+    opt('verci-visual', '✨ Verci Visual (Animated Emojis)'),
+    opt('verci-chat', '💬 Verci iMessage Chat'),
+    opt('verci-notifications', '📱 Verci iOS Notifications'),
+    opt('verci-fisheye', '👁️ Verci 3D Fisheye Lens'),
+    opt('verci-code', '💻 Verci Code Terminal'),
+    opt('verci-constellation', '🌌 Verci Constellation Nodes'),
+    opt('neon-pulse', '⚡ Neon Synthwave Pulse'),
+    opt('vinyl-sleeve', '💿 Editorial Vinyl Liner'),
+    opt('waveform-beat', '📊 Rhythmic Beat Bars'),
+    opt('glass-focus', '🫧 Liquid Glass Spotlight'),
+    opt('karaoke', '🎤 Classic Karaoke'),
+    opt('minimal', '📄 Minimalist Clean'),
+    '</optgroup>'
+  ].join('');
 }
 
 function buildShell() {
@@ -737,21 +800,7 @@ function buildShell() {
                   <div class="fs-lyrics-style-picker" title="Select lyrics presentation style">
                     <span class="fs-lyrics-style-label">${icon('lyrics')}</span>
                     <select id="fs-lyrics-style-select" class="fs-select" title="Lyrics Style">
-                      <option value="random">🔀 Auto-Randomize per Song</option>
-                      <option value="cinematic">✨ Cinematic Story (My Music Cosmic Engine)</option>
-                      <option value="apple-music">🎵 Apple Music Kinetic</option>
-                      <option value="verci-visual">✨ Verci Visual (with Emojis)</option>
-                      <option value="verci-chat">💬 Verci iMessage Chat</option>
-                      <option value="verci-notifications">📱 Verci iOS Notifications</option>
-                      <option value="verci-fisheye">👁️ Verci 3D Fisheye Lens</option>
-                      <option value="verci-code">💻 Verci Code Terminal</option>
-                      <option value="verci-constellation">🌌 Verci Constellation Nodes</option>
-                      <option value="neon-pulse">⚡ Neon Synthwave Pulse</option>
-                      <option value="vinyl-sleeve">💿 Editorial Vinyl Liner</option>
-                      <option value="waveform-beat">📊 Rhythmic Beat Bars</option>
-                      <option value="glass-focus">🫧 Liquid Glass Spotlight</option>
-                      <option value="karaoke">🎤 Classic Karaoke</option>
-                      <option value="minimal">📄 Minimalist Clean</option>
+                      ${buildLyricsStyleOptionsHtml(settings().lyricsStyle || 'random')}
                     </select>
                   </div>
                   <div id="fs-lyrics-quick-pills" class="fs-lyrics-quick-pills"></div>
@@ -771,22 +820,438 @@ function buildShell() {
                   <button id="fs-lyrics-trans-btn" class="ghostbtn ly-trans-btn" title="Translate lyrics to English">
                     ${icon('translate')} <span>Translate</span>
                   </button>
+                  <button id="fs-lyrics-studio-btn" class="ghostbtn fs-studio-toggle-btn" title="Customize Dynamic Lyrics Studio v5 (Multilingual)">
+                    ${icon('sparkles')} <span>Studio v5</span>
+                  </button>
                 </div>
               </div>
 
-              <!-- My Music Cosmic Engine Cinematic Lyric Animation Canvas Stage -->
-              <div id="fs-cinematic-stage" class="fs-cinematic-stage">
-                <canvas id="fs-cinematic-canvas"></canvas>
-                <div id="fs-cinematic-subtitles" class="fs-cinematic-subtitles">
-                  <div id="fs-cine-prev" class="cine-sub-line cine-prev" title="Previous line"></div>
-                  <div id="fs-cine-cur" class="cine-sub-line cine-cur" title="Current line">Listening to music…</div>
-                  <div id="fs-cine-next" class="cine-sub-line cine-next" title="Next line"></div>
+              <div class="fs-lyrics-workspace">
+                <!-- My Music Cosmic Engine Cinematic Lyric Animation Canvas Stage -->
+                <div id="fs-cinematic-stage" class="fs-cinematic-stage">
+                  <canvas id="fs-cinematic-canvas"></canvas>
+                  <div id="fs-cinematic-subtitles" class="fs-cinematic-subtitles">
+                    <div id="fs-cine-prev" class="cine-sub-line cine-prev" title="Previous line"></div>
+                    <div id="fs-cine-cur" class="cine-sub-line cine-cur" title="Current line">Listening to music…</div>
+                    <div id="fs-cine-next" class="cine-sub-line cine-next" title="Next line"></div>
+                  </div>
                 </div>
-              </div>
 
-              <!-- Scrollable Lyrics Container for Apple Music, Karaoke, and Minimal -->
-              <div id="fs-lyrics-body" class="fs-lyrics-scroll-body hidden">
-                <div class="fs-lyrics-empty">No lyrics loaded</div>
+                <!-- Scrollable Lyrics Container for Apple Music, Verci, Karaoke, and Minimal -->
+                <div id="fs-lyrics-body" class="fs-lyrics-scroll-body hidden">
+                  <div class="fs-lyrics-empty">No lyrics loaded</div>
+                </div>
+
+                <!-- Dynamic Lyrics Studio v5 Multilingual Stage -->
+                <div id="fs-dynamic-stage" class="fs-dynamic-stage hidden" data-view="app" data-env="ambient">
+                  <div id="fs-stl-ambient-orbs" class="stl-ambient-layer" aria-hidden="true">
+                    <div class="stl-ambient-orb stl-orb-1"></div>
+                    <div class="stl-ambient-orb stl-orb-2"></div>
+                  </div>
+                  <div class="stl-hud-horizon" aria-hidden="true">
+                    <div class="stl-hud-stars"></div>
+                    <svg class="stl-hud-hills" viewBox="0 0 1200 160" preserveAspectRatio="none">
+                      <path fill="#15241d" d="M0,150 L0,82 L90,82 L90,62 L210,62 L210,95 L340,95 L340,50 L470,50 L470,80 L620,80 L620,104 L760,104 L760,60 L900,60 L900,88 L1040,88 L1040,55 L1140,55 L1140,82 L1200,82 L1200,150 Z"/>
+                      <path fill="#0c1511" d="M0,150 L0,108 L140,108 L140,88 L290,88 L290,118 L470,118 L470,84 L640,84 L640,114 L820,114 L820,94 L980,94 L980,122 L1130,122 L1130,98 L1200,98 L1200,150 Z"/>
+                    </svg>
+                    <div class="stl-hud-crosshair"></div>
+                    <div class="stl-hud-hotbar"><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
+                  </div>
+                  <canvas id="fs-dynamic-fx-canvas"></canvas>
+
+                  <div class="stl-stage-topbar">
+                    <div class="stl-telemetry-group">
+                      <div class="stl-telemetry-pill stl-script-pill" title="Live Detected Script &amp; Ligature-Safe Cluster Tokenizer">
+                        <span id="fs-stl-script-badge">Latin (English)</span>
+                      </div>
+                      <div class="stl-telemetry-pill">
+                        <span class="stl-telemetry-dot"></span>
+                        <span id="fs-stl-telemetry-preset">Spatial Roulette</span>
+                        <span class="stl-telemetry-sep">•</span>
+                        <span id="fs-stl-telemetry-zone">Center</span>
+                        <span class="stl-telemetry-sep">|</span>
+                        <span id="fs-stl-telemetry-progress">0%</span>
+                      </div>
+                    </div>
+                    <div class="stl-stage-quick-actions">
+                      <button id="fs-stl-reroll-btn" type="button" class="stl-pill-btn" title="Reroll Spatial Zone &amp; Animation">🎲 Reroll</button>
+                      <button id="fs-stl-timeline-btn" type="button" class="stl-pill-btn" title="Synced .LRC Timestamp Seeker">Timeline</button>
+                      <button id="fs-stl-copy-quick-btn" type="button" class="stl-pill-btn" title="Copy STL5 Look Code">Copy STL5</button>
+                    </div>
+                  </div>
+
+                  <div id="fs-stl-stage" class="stl-stage"
+                       data-layout="random-spawn"
+                       data-backdrop="none"
+                       data-glow="soft"
+                       data-outline="false"
+                       data-font="sans"
+                       data-colormode="accent">
+                    <div id="fs-stl-prev-ghost" class="stl-prev-ghost" title="Click to jump to previous line"></div>
+                    <div id="fs-stl-countdown" class="stl-countdown hidden">
+                      <div class="stl-countdown-dots">
+                        <span class="stl-countdown-dot"></span>
+                        <span class="stl-countdown-dot"></span>
+                        <span class="stl-countdown-dot"></span>
+                      </div>
+                      <span id="fs-stl-countdown-label" class="stl-countdown-label">Instrumental · 3.0s</span>
+                    </div>
+                    <div id="fs-stl-empty" class="stl-empty hidden">Loading lyrics…</div>
+                    <div id="fs-stl-plain" class="stl-plain-scroll hidden"></div>
+                  </div>
+
+                  <div id="fs-stl-next-preview" class="stl-next-preview" title="Click to jump to next line"></div>
+
+                  <div id="fs-stl-lrc-drawer" class="stl-lrc-drawer hidden">
+                    <div class="stl-lrc-drawer-head">
+                      <span>Synced Timestamp Timeline (Click any line to seek)</span>
+                      <div class="stl-lrc-drawer-btns">
+                        <button id="fs-stl-copy-lrc-btn" type="button" class="stl-mini-btn">Copy .LRC</button>
+                        <button id="fs-stl-close-lrc-btn" type="button" class="stl-mini-btn">Close</button>
+                      </div>
+                    </div>
+                    <div id="fs-stl-lrc-list" class="stl-lrc-list"></div>
+                  </div>
+                </div>
+
+                <!-- Dynamic Lyrics Studio v5 4-Tab Customizer Drawer -->
+                <aside id="fs-studio-drawer" class="fs-studio-drawer hidden" aria-label="Dynamic Lyrics Studio v5 Customizer">
+                  <div class="stl-drawer-header">
+                    <div class="stl-drawer-title">
+                      <span class="stl-drawer-badge">v5 Multilingual</span>
+                      <span>Dynamic Lyrics Studio</span>
+                    </div>
+                    <button id="fs-studio-close-btn" type="button" class="iconbtn" title="Close Studio">${icon('close')}</button>
+                  </div>
+
+                  <div class="stl-tabs-bar">
+                    <button type="button" class="stl-tab-btn active" data-stl-tab="presets">Community</button>
+                    <button type="button" class="stl-tab-btn" data-stl-tab="layout">Spatial</button>
+                    <button type="button" class="stl-tab-btn" data-stl-tab="animation">Animation</button>
+                    <button type="button" class="stl-tab-btn" data-stl-tab="style">Style &amp; FX</button>
+                  </div>
+
+                  <div class="stl-drawer-body">
+                    <!-- TAB 1: COMMUNITY & PRESETS -->
+                    <div id="stl-panel-presets" class="stl-tab-panel">
+                      <div class="stl-card">
+                        <div class="stl-card-head">
+                          <span class="stl-label-caps">Shareable Look Code</span>
+                          <span class="stl-mono-tag">STL5 / STL2</span>
+                        </div>
+                        <div class="stl-code-row">
+                          <input id="stl-look-code-input" type="text" readonly class="stl-code-input" />
+                          <button id="stl-btn-copy-code" type="button" class="stl-mini-btn">Copy</button>
+                          <button id="stl-btn-toggle-import" type="button" class="stl-mini-btn">Import</button>
+                        </div>
+                        <div id="stl-import-box" class="stl-import-box hidden">
+                          <textarea id="stl-import-textarea" rows="3" placeholder="Paste STL5:... or STL2:... code here"></textarea>
+                          <div class="stl-import-actions">
+                            <button id="stl-btn-cancel-import" type="button" class="stl-mini-btn">Cancel</button>
+                            <button id="stl-btn-apply-import" type="button" class="stl-mini-btn stl-accent-btn">Apply Look</button>
+                          </div>
+                        </div>
+                        <div class="stl-export-row">
+                          <button id="stl-btn-export-ts" type="button" class="stl-mini-btn">Export TS + Indic</button>
+                          <button id="stl-btn-reset-default" type="button" class="stl-mini-btn">Reset Default</button>
+                        </div>
+                      </div>
+
+                      <div class="stl-section-block">
+                        <div class="stl-card-head">
+                          <span class="stl-label-caps">Featured v5 Presets</span>
+                          <span class="stl-pill-tag">Indic-Safe</span>
+                        </div>
+                        <div id="stl-official-presets-grid" class="stl-preset-grid"></div>
+                      </div>
+
+                      <div class="stl-section-block">
+                        <div class="stl-card-head">
+                          <span class="stl-label-caps">Community Looks</span>
+                          <span class="stl-pill-tag">8 Curated</span>
+                        </div>
+                        <div id="stl-community-presets-list" class="stl-community-list"></div>
+                      </div>
+
+                      <div class="stl-section-block">
+                        <div class="stl-card-head">
+                          <span class="stl-label-caps">Classic Studio Looks</span>
+                          <span class="stl-pill-tag">v2 Legacy</span>
+                        </div>
+                        <div id="stl-legacy-presets-list" class="stl-preset-grid"></div>
+                      </div>
+                    </div>
+
+                    <!-- TAB 2: SPATIAL ROULETTE & LAYOUT -->
+                    <div id="stl-panel-layout" class="stl-tab-panel hidden">
+                      <div class="stl-card">
+                        <div class="stl-card-head">
+                          <span class="stl-label-caps">Spatial Roulette &amp; Clusters</span>
+                          <button id="stl-btn-reroll-now" type="button" class="stl-mini-btn stl-accent-btn" style="padding:3px 8px;font-size:10.5px;">🎲 Reroll</button>
+                        </div>
+                        <div class="stl-slider-wrap">
+                          <div class="stl-slider-head"><span>Spawn Spread</span><span id="stl-val-spawn-spread" class="stl-mono-tag">62%</span></div>
+                          <input id="stl-slider-spawn-spread" type="range" min="25" max="82" step="5" value="62" />
+                        </div>
+                        <div class="stl-section-block" style="gap:5px;">
+                          <span class="stl-label-caps">Spawn Cluster Mode</span>
+                          <div class="stl-seg-switch">
+                            <button id="stl-btn-cluster-line" type="button" class="active">Whole Line</button>
+                            <button id="stl-btn-cluster-word" type="button">Word Constellation</button>
+                          </div>
+                        </div>
+                        <div class="stl-section-block" style="gap:5px;">
+                          <span class="stl-label-caps">Entrance Roulette Pool (Ligature-Safe)</span>
+                          <div id="stl-pool-entrances" class="stl-chip-pool"></div>
+                        </div>
+                        <div class="stl-section-block" style="gap:5px;">
+                          <span class="stl-label-caps">Motion Roulette Pool</span>
+                          <div id="stl-pool-motions" class="stl-chip-pool"></div>
+                        </div>
+                      </div>
+
+                      <div class="stl-section-block">
+                        <div class="stl-label-caps">Stage Layout (9 Modes)</div>
+                        <div id="stl-layout-grid" class="stl-preset-grid"></div>
+                      </div>
+
+                      <div class="stl-section-block">
+                        <div class="stl-label-caps">Stage View</div>
+                        <div class="stl-backdrop-pills">
+                          <button type="button" class="stl-backdrop-btn" data-stl-backdrop="app">App Glow</button>
+                          <button type="button" class="stl-backdrop-btn" data-stl-backdrop="hud">Game HUD</button>
+                          <button type="button" class="stl-backdrop-btn" data-stl-backdrop="clean">Clean</button>
+                        </div>
+                      </div>
+
+                      <div class="stl-select-grid-2">
+                        <label class="stl-field">
+                          <span>Lighting Studio</span>
+                          <select id="stl-ctrl-env">
+                            <option value="ambient">Album Ambient</option>
+                            <option value="aurora">Aurora Borealis</option>
+                            <option value="sunset">Sunset Haze</option>
+                            <option value="cyber">Midnight Cyber</option>
+                            <option value="vinyl">Vinyl Lounge</option>
+                            <option value="oled">Pure OLED Dark</option>
+                          </select>
+                        </label>
+                        <label class="stl-field">
+                          <span>Lyric Backdrop Pill</span>
+                          <select id="stl-ctrl-lyric-backdrop">
+                            <option value="none">None (Clean)</option>
+                            <option value="glass">Frosted Glass</option>
+                            <option value="dark-pill">Dark Pill</option>
+                            <option value="neon-frame">Neon Frame</option>
+                          </select>
+                        </label>
+                      </div>
+
+                      <div class="stl-section-block">
+                        <div class="stl-label-caps">Line Context &amp; Timing</div>
+                        <button id="stl-toggle-prev-ghost" type="button" class="stl-toggle-row">
+                          <span>Previous Line Ghost</span>
+                          <span class="stl-status-pill">ON</span>
+                        </button>
+                        <button id="stl-toggle-next-preview" type="button" class="stl-toggle-row">
+                          <span>Next Line Preview</span>
+                          <span class="stl-status-pill">ON</span>
+                        </button>
+                        <button id="stl-toggle-countdown" type="button" class="stl-toggle-row">
+                          <span>Countdown Dots (&gt;2.3s)</span>
+                          <span class="stl-status-pill">ON</span>
+                        </button>
+                        <button id="stl-toggle-karaoke" type="button" class="stl-toggle-row">
+                          <span>60fps Karaoke Fill</span>
+                          <span class="stl-status-pill">ON</span>
+                        </button>
+                      </div>
+
+                      <div class="stl-section-block">
+                        <div class="stl-slider-wrap">
+                          <div class="stl-slider-head"><span>Font Scale</span><span id="stl-val-font-scale" class="stl-mono-tag">1.00x</span></div>
+                          <input id="stl-slider-font-scale" type="range" min="0.7" max="1.4" step="0.05" value="1" />
+                        </div>
+                        <div class="stl-slider-wrap">
+                          <div class="stl-slider-head"><span>Fine Sync Trim</span><span id="stl-val-sync-offset" class="stl-mono-tag">0 ms</span></div>
+                          <input id="stl-slider-sync-offset" type="range" min="-500" max="500" step="25" value="0" />
+                        </div>
+                      </div>
+                    </div>
+
+                    <!-- TAB 3: ANIMATION & CUBIC BEZIER -->
+                    <div id="stl-panel-animation" class="stl-tab-panel hidden">
+                      <div class="stl-select-grid-3">
+                        <label class="stl-field">
+                          <span>Entrance</span>
+                          <select id="stl-ctrl-entrance">
+                            <option value="roulette">Roulette (Random)</option>
+                            <option value="pop">Pop</option>
+                            <option value="rise">Rise</option>
+                            <option value="wave">Wave (Cluster)</option>
+                            <option value="typewriter">Typewriter</option>
+                            <option value="zoom-blur">Zoom Blur</option>
+                            <option value="silk-glide">Silk Glide</option>
+                            <option value="wave-down">Wave Down</option>
+                            <option value="drop">Drop</option>
+                            <option value="zoom-flash">Zoom Flash</option>
+                            <option value="fade">Fade</option>
+                          </select>
+                        </label>
+                        <label class="stl-field">
+                          <span>Motion</span>
+                          <select id="stl-ctrl-motion">
+                            <option value="roulette">Roulette (Random)</option>
+                            <option value="none">None</option>
+                            <option value="float">Float</option>
+                            <option value="sway">Sway</option>
+                            <option value="pulse">Pulse</option>
+                            <option value="orbit">Orbit</option>
+                            <option value="bass-shake">Bass Shake</option>
+                            <option value="chromatic">Chromatic Split</option>
+                          </select>
+                        </label>
+                        <label class="stl-field">
+                          <span>Exit</span>
+                          <select id="stl-ctrl-exit">
+                            <option value="drift-up">Drift Up</option>
+                            <option value="dissolve">Dissolve</option>
+                            <option value="drop-out">Drop Out</option>
+                            <option value="shrink">Shrink</option>
+                          </select>
+                        </label>
+                      </div>
+
+                      <div class="stl-card">
+                        <div class="stl-card-head">
+                          <span class="stl-field-label">Entrance Timing Curve</span>
+                          <span id="stl-bezier-readout" class="stl-mono-tag">cubic-bezier(0.34, 1.56, 0.64, 1.00)</span>
+                        </div>
+                        <div class="stl-curve-presets">
+                          <button type="button" data-curve="0,0,1,1" class="stl-curve-btn">Linear</button>
+                          <button type="button" data-curve="0.22,1,0.36,1" class="stl-curve-btn">Smooth</button>
+                          <button type="button" data-curve="0.55,0,1,0.45" class="stl-curve-btn">Speed Up</button>
+                          <button type="button" data-curve="0.65,0,0.35,1" class="stl-curve-btn">Smooth Both</button>
+                          <button type="button" data-curve="0.34,1.56,0.64,1" class="stl-curve-btn">Bounce</button>
+                        </div>
+                        <div class="stl-bezier-wrap">
+                          <svg id="stl-bezier-svg" viewBox="-20 -55 240 280" class="stl-bezier-svg">
+                            <g stroke="rgba(255,255,255,0.07)" stroke-width="1">
+                              <line x1="0" y1="0" x2="200" y2="0" />
+                              <line x1="0" y1="50" x2="200" y2="50" />
+                              <line x1="0" y1="100" x2="200" y2="100" />
+                              <line x1="0" y1="150" x2="200" y2="150" />
+                              <line x1="0" y1="200" x2="200" y2="200" />
+                              <line x1="0" y1="0" x2="0" y2="200" />
+                              <line x1="50" y1="0" x2="50" y2="200" />
+                              <line x1="100" y1="0" x2="100" y2="200" />
+                              <line x1="150" y1="0" x2="150" y2="200" />
+                              <line x1="200" y1="0" x2="200" y2="200" />
+                            </g>
+                            <rect x="0" y="0" width="200" height="200" fill="none" stroke="rgba(255,255,255,0.2)" stroke-dasharray="4 4" />
+                            <line x1="0" y1="200" x2="200" y2="0" stroke="rgba(255,255,255,0.12)" stroke-width="1.5" />
+                            <line id="stl-bezier-line-p1" x1="0" y1="200" x2="68" y2="-112" stroke="#38bdf8" stroke-width="1.75" />
+                            <line id="stl-bezier-line-p2" x1="200" y1="0" x2="128" y2="0" stroke="#f472b6" stroke-width="1.75" />
+                            <path id="stl-bezier-path" d="M 0 200 C 68 -112, 128 0, 200 0" fill="none" stroke="var(--stl-accent, #38bdf8)" stroke-width="3.5" stroke-linecap="round" />
+                            <circle cx="0" cy="200" r="4.5" fill="#94a3b8" />
+                            <circle cx="200" cy="0" r="4.5" fill="#94a3b8" />
+                            <circle id="stl-bezier-handle-p1" cx="68" cy="-112" r="8.5" fill="#38bdf8" stroke="#0f172a" stroke-width="2.5" class="stl-bezier-handle" />
+                            <circle id="stl-bezier-handle-p2" cx="128" cy="0" r="8.5" fill="#f472b6" stroke="#0f172a" stroke-width="2.5" class="stl-bezier-handle" />
+                          </svg>
+                        </div>
+                        <div class="stl-slider-wrap">
+                          <div class="stl-slider-head"><span>Entrance Duration</span><span id="stl-val-entrance-dur" class="stl-mono-tag">400 ms</span></div>
+                          <input id="stl-slider-entrance-dur" type="range" min="150" max="800" step="10" value="400" />
+                        </div>
+                      </div>
+                    </div>
+
+                    <!-- TAB 4: STYLE & FX -->
+                    <div id="stl-panel-style" class="stl-tab-panel hidden">
+                      <div class="stl-select-grid-2">
+                        <label class="stl-field">
+                          <span>Colour Mode</span>
+                          <select id="stl-ctrl-color-mode">
+                            <option value="accent">Album Accent</option>
+                            <option value="rainbow-flow">Rainbow Flow</option>
+                            <option value="rainbow-line">Rainbow Per-Line</option>
+                            <option value="two-tone">Two-Tone Gradient</option>
+                            <option value="rgb-cycle">Dynamic RGB Cycle</option>
+                          </select>
+                        </label>
+                        <label class="stl-field">
+                          <span>Font Family</span>
+                          <select id="stl-ctrl-font-family">
+                            <option value="sans">Modern Sans (Indic-Safe)</option>
+                            <option value="pixel">Retro Pixel</option>
+                            <option value="serif">Editorial Serif</option>
+                            <option value="mono">Monospace Code</option>
+                            <option value="script">Handwritten Script</option>
+                          </select>
+                        </label>
+                      </div>
+
+                      <div class="stl-card">
+                        <div class="stl-card-head">
+                          <span class="stl-field-label">Accent Color</span>
+                          <span id="stl-accent-hex-label" class="stl-mono-tag">AUTO</span>
+                        </div>
+                        <div class="stl-swatch-row">
+                          <button type="button" data-stl-color="auto" class="stl-swatch-btn stl-swatch-auto" title="Match Album Art">Auto</button>
+                          <button type="button" data-stl-color="#38bdf8" class="stl-swatch-btn" style="background:#38bdf8;" title="#38BDF8"></button>
+                          <button type="button" data-stl-color="#c084fc" class="stl-swatch-btn" style="background:#c084fc;" title="#C084FC"></button>
+                          <button type="button" data-stl-color="#fb7185" class="stl-swatch-btn" style="background:#fb7185;" title="#FB7185"></button>
+                          <button type="button" data-stl-color="#34d399" class="stl-swatch-btn" style="background:#34d399;" title="#34D399"></button>
+                          <button type="button" data-stl-color="#fbbf24" class="stl-swatch-btn" style="background:#fbbf24;" title="#FBBF24"></button>
+                          <button type="button" data-stl-color="#ffffff" class="stl-swatch-btn" style="background:#ffffff;" title="#FFFFFF"></button>
+                          <label class="stl-custom-picker">
+                            <span>Custom</span>
+                            <input id="stl-custom-color-picker" type="color" value="#38bdf8" />
+                          </label>
+                        </div>
+                      </div>
+
+                      <div class="stl-select-grid-2">
+                        <button id="stl-toggle-outline" type="button" class="stl-toggle-row" title="Contrast Outline (auto-disabled for Indic ligatures)">
+                          <span>Latin Outline</span>
+                          <span class="stl-status-pill">OFF</span>
+                        </button>
+                        <label class="stl-field stl-inline-select">
+                          <span>Glow</span>
+                          <select id="stl-ctrl-glow">
+                            <option value="none">None</option>
+                            <option value="soft" selected>Soft</option>
+                            <option value="strong">Strong</option>
+                          </select>
+                        </label>
+                      </div>
+
+                      <div class="stl-section-block">
+                        <div class="stl-label-caps">Reactive Canvas FX</div>
+                        <button id="stl-toggle-notes-sparkles" type="button" class="stl-toggle-row">
+                          <span>Notes &amp; Sparkles</span>
+                          <span class="stl-status-pill">ON</span>
+                        </button>
+                        <button id="stl-toggle-beat-shockwave" type="button" class="stl-toggle-row">
+                          <span>Beat Shockwave Rings</span>
+                          <span class="stl-status-pill">ON</span>
+                        </button>
+                        <button id="stl-toggle-spectrum-bars" type="button" class="stl-toggle-row">
+                          <span>Bottom Spectrum Bars</span>
+                          <span class="stl-status-pill">ON</span>
+                        </button>
+                        <button id="stl-toggle-party-mode" type="button" class="stl-toggle-row">
+                          <span>Party Mode (Dense Notes ♪ ♫)</span>
+                          <span class="stl-status-pill">OFF</span>
+                        </button>
+                        <div class="stl-slider-wrap">
+                          <div class="stl-slider-head"><span>Sparkle Density</span><span id="stl-val-sparkle-amount" class="stl-mono-tag">35%</span></div>
+                          <input id="stl-slider-sparkle-amount" type="range" min="0" max="100" step="5" value="35" />
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                </aside>
               </div>
             </div>
           </section>
@@ -1448,13 +1913,122 @@ function setupHomeInfiniteScroll() {
   }
 }
 
+function searchMoreFooterHtml(r, count) {
+  if (!r) return '';
+  const loading = !!S.search.loadingMore;
+  if (loading) {
+    return `<div class="home-infinite-loader"><span class="home-spinner"></span><span>Loading more results…</span></div>`;
+  }
+  if (r.hasMore) {
+    return `<button type="button" class="secbtn search-load-more-btn" data-action="search-load-more">Load More Results (${count} loaded)</button>`;
+  }
+  if (count > 0) {
+    return `<div class="search-end-note">Showing all ${count} results</div>`;
+  }
+  return '';
+}
+
+function updateSearchMoreFooter() {
+  const r = S.search.results[S.search.filter];
+  const bucket = S.search.filter === 'playlists' ? 'playlists' : S.search.filter;
+  const count = (r && Array.isArray(r[bucket])) ? r[bucket].length : 0;
+  const footer = $('#searchMoreFooter');
+  if (footer) footer.innerHTML = searchMoreFooterHtml(r, count);
+  const countEl = $('#searchCountTag');
+  if (countEl) {
+    countEl.textContent = count ? `${count}${r && r.hasMore ? '+' : ''} results` : '';
+  }
+}
+
+function setupSearchInfiniteScroll() {
+  if (S.search.observer) {
+    try { S.search.observer.disconnect(); } catch {}
+    S.search.observer = null;
+  }
+  const sentinel = $('#searchMoreSentinel');
+  if (!sentinel) return;
+  if ('IntersectionObserver' in window) {
+    const obs = new IntersectionObserver((entries) => {
+      if (entries.some(e => e.isIntersecting) && S.view === 'search') {
+        loadMoreSearch();
+      }
+    }, { root: content, rootMargin: '480px 0px' });
+    obs.observe(sentinel);
+    S.search.observer = obs;
+  }
+  if (!content._searchScrollBound) {
+    content._searchScrollBound = true;
+    content.addEventListener('scroll', () => {
+      if (S.view !== 'search' || S.search.loadingMore) return;
+      if (content.scrollTop + content.clientHeight >= content.scrollHeight - 520) {
+        loadMoreSearch();
+      }
+    }, { passive: true });
+  }
+}
+
+async function loadMoreSearch() {
+  if (S.view !== 'search' || S.search.loadingMore) return;
+  const q = S.search.q;
+  const filter = S.search.filter || 'songs';
+  const r = S.search.results[filter];
+  if (!q || !r || !r.hasMore) return;
+
+  const tok = S.search.tok;
+  S.search.loadingMore = true;
+  updateSearchMoreFooter();
+
+  try {
+    let addedAny = false;
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const more = await call('ytm:search-more', { query: q, filter });
+      if (tok !== S.search.tok || S.search.q !== q || S.search.filter !== filter || S.view !== 'search') return;
+
+      const bucket = filter === 'playlists' ? 'playlists' : filter;
+      const existing = r[bucket] || [];
+      const seen = new Set(existing.map(x => x && x.id).filter(Boolean));
+      const newItems = ((more && more[bucket]) || []).filter(x => x && x.id && !seen.has(x.id));
+      r.hasMore = !!(more && more.hasMore);
+
+      if (newItems.length) {
+        const startIdx = existing.length;
+        r[bucket] = [...existing, ...newItems];
+        const key = 'search-' + filter;
+        if (filter === 'songs' || filter === 'videos') {
+          S.lists[key] = r[bucket];
+        }
+        const grid = $('#searchGrid');
+        if (grid) {
+          if (filter === 'songs' || filter === 'videos') {
+            grid.insertAdjacentHTML('beforeend', newItems.map((t, i) => trackCard(t, key, startIdx + i)).join(''));
+          } else {
+            const action = filter === 'albums' ? 'album' : (filter === 'artists' ? 'artist' : 'ytplaylist');
+            const round = filter === 'artists';
+            grid.insertAdjacentHTML('beforeend', newItems.map(it => card(it, action, round)).join(''));
+          }
+        }
+        addedAny = true;
+        break;
+      }
+      if (!r.hasMore || addedAny) break;
+    }
+  } catch (err) {
+    console.warn('loadMoreSearch failed:', (err && err.message) || err);
+  } finally {
+    if (tok === S.search.tok) {
+      S.search.loadingMore = false;
+      updateSearchMoreFooter();
+    }
+  }
+}
+
 function renderSearch() {
   const q = S.params.q != null ? S.params.q : S.search.q;
   S.search.q = q;
   const input = $('#searchInput');
   if (input && q && input.value !== q && document.activeElement !== input) input.value = q;
   const tabs = [['songs', 'Songs'], ['videos', 'Videos'], ['albums', 'Albums'], ['artists', 'Artists'], ['playlists', 'Playlists']];
-  set(`<h1 class="page-title">${q ? `Results for “${esc(q)}”` : 'Search'}</h1>
+  set(`<div class="search-head-row"><h1 class="page-title">${q ? `Results for “${esc(q)}”` : 'Search'}</h1><span id="searchCountTag" class="search-count-tag"></span></div>
     <div class="tabs">${tabs.map(([k, l]) => `<button class="tab ${k === S.search.filter ? 'on' : ''}" data-action="tab" data-tab="${k}">${l}</button>`).join('')}</div>
     <div id="searchBody"><div class="loading">${q ? 'Searching…' : 'Type in the search bar above.'}</div></div>`);
   if (q) {
@@ -1469,6 +2043,7 @@ function setTabActive(filter) {
 
 async function loadSearch(filter) {
   S.search.filter = filter;
+  S.search.loadingMore = false;
   setTabActive(filter);
   const q = S.search.q;
   if (!q) return;
@@ -1498,22 +2073,49 @@ async function loadSearch(filter) {
 function renderSearchBody() {
   const body = $('#searchBody');
   if (!body) return;
-  const r = S.search.results[S.search.filter];
+  const filter = S.search.filter;
+  const r = S.search.results[filter];
   if (!r) { body.innerHTML = '<div class="loading">Searching…</div>'; return; }
-  const key = 'search-' + S.search.filter;
+  const key = 'search-' + filter;
 
-  if (S.search.filter === 'songs' || S.search.filter === 'videos') {
-    const list = r[S.search.filter] || [];
+  let gridHtml = '';
+  let count = 0;
+
+  if (filter === 'songs' || filter === 'videos') {
+    const list = r[filter] || [];
+    count = list.length;
     S.lists[key] = list;
-    body.innerHTML = list.length ? rowsBlock(list, key) : '<div class="empty-note">Nothing found.</div>';
-  } else if (S.search.filter === 'albums') {
+    gridHtml = count
+      ? `<div id="searchGrid" class="track-grid">${list.map((t, i) => trackCard(t, key, i)).join('')}</div>`
+      : '<div class="empty-note">Nothing found.</div>';
+  } else if (filter === 'albums') {
     S.lists[key] = [];
-    body.innerHTML = (r.albums || []).length ? cardsBlock(r.albums, 'album') : '<div class="empty-note">No albums found.</div>';
-  } else if (S.search.filter === 'artists') {
-    body.innerHTML = (r.artists || []).length ? cardsBlock(r.artists, 'artist', true) : '<div class="empty-note">No artists found.</div>';
+    const list = r.albums || [];
+    count = list.length;
+    gridHtml = count
+      ? `<div id="searchGrid" class="grid">${list.map(it => card(it, 'album', false)).join('')}</div>`
+      : '<div class="empty-note">No albums found.</div>';
+  } else if (filter === 'artists') {
+    const list = r.artists || [];
+    count = list.length;
+    gridHtml = count
+      ? `<div id="searchGrid" class="grid">${list.map(it => card(it, 'artist', true)).join('')}</div>`
+      : '<div class="empty-note">No artists found.</div>';
   } else {
-    body.innerHTML = (r.playlists || []).length ? cardsBlock(r.playlists, 'ytplaylist') : '<div class="empty-note">No playlists found.</div>';
+    const list = r.playlists || [];
+    count = list.length;
+    gridHtml = count
+      ? `<div id="searchGrid" class="grid">${list.map(it => card(it, 'ytplaylist', false)).join('')}</div>`
+      : '<div class="empty-note">No playlists found.</div>';
   }
+
+  const countEl = $('#searchCountTag');
+  if (countEl) countEl.textContent = count ? `${count}${r.hasMore ? '+' : ''} results` : '';
+
+  body.innerHTML = gridHtml + (count
+    ? `<div id="searchMoreSentinel" class="home-infinite-sentinel"><div id="searchMoreFooter">${searchMoreFooterHtml(r, count)}</div></div>`
+    : '');
+  if (count) setupSearchInfiniteScroll();
 }
 
 async function renderAlbum() {
@@ -2678,6 +3280,10 @@ function setNowPlaying(t, restoreOnly = false) {
       CosmicEngine.clear();
       CosmicEngine.statusText = 'Loading lyrics…';
     }
+    if (typeof dynLyricsRenderer !== 'undefined' && dynLyricsRenderer) {
+      dynLyricsRenderer.clear('Loading lyrics…');
+      renderDynamicLrcList([]);
+    }
 
     const cineCur = $('#fs-cine-cur');
     if (cineCur) { cineCur.textContent = 'Loading lyrics…'; cineCur.dataset.t = ''; }
@@ -2825,6 +3431,7 @@ function applyLowResourceMode(enable) {
     if (typeof CosmicEngine !== 'undefined' && CosmicEngine.running) {
       CosmicEngine.stop();
     }
+    if (dynFxCanvas) dynFxCanvas.clear();
   } else {
     if (S.playing && vizS.mode !== 'off') vizStart();
   }
@@ -3823,6 +4430,17 @@ function formatLyricWords(text) {
 }
 
 const LYRIC_STYLE_POOL = [
+  'dynamic-stage',
+  'stl-spatial-roulette',
+  'stl-silk-vinyl',
+  'stl-rainbow-party',
+  'stl-sky-ring',
+  'stl-apple-glass',
+  'stl-tiktok-stack',
+  'stl-rainbow-per-line',
+  'stl-word-constellation',
+  'stl-tokyo-neon',
+  'stl-bass-shake',
   'cinematic',
   'apple-music',
   'neon-pulse',
@@ -3839,6 +4457,27 @@ const LYRIC_STYLE_POOL = [
 
 const LYRIC_STYLE_LABELS = {
   'random': 'Auto-Randomize per Song',
+  'dynamic-stage': 'Dynamic Stage v5 (Custom Studio)',
+  'stl-spatial-roulette': 'Spatial Roulette (Studio v5)',
+  'stl-silk-vinyl': 'Silk Thread & Vinyl (Studio v5)',
+  'stl-rainbow-party': 'Rainbow Flow Party (Studio v5)',
+  'stl-sky-ring': '3D Sky Ring (Studio v5)',
+  'stl-apple-glass': 'Apple Glass Karaoke (Studio v5)',
+  'stl-tiktok-stack': 'TikTok Kinetic Stack (Studio v5)',
+  'stl-rainbow-per-line': 'Rainbow Per-Line (Studio v5)',
+  'stl-word-constellation': 'Word Constellation (Studio v5)',
+  'stl-tokyo-neon': 'Tokyo Neon Bloom (Studio v5)',
+  'stl-ghost-whisper': 'Ghost Whisper (Studio v5)',
+  'stl-bass-shake': 'Bass Shake Hype (Studio v5)',
+  'stl-minimal-studio': 'Minimalist Studio (Studio v5)',
+  'stl-minecraft-hud': 'Minecraft HUD (Classic)',
+  'stl-kinetic-video': 'Kinetic Lyric Video (Classic)',
+  'stl-alternate-sides': 'Alternate Sides (Classic)',
+  'stl-typewriter-minimal': 'Typewriter Minimal (Classic)',
+  'stl-pvp-words': 'PvP Words (Classic)',
+  'stl-scatter-ring': '3D Scatter Ring (Classic)',
+  'stl-kangetsu-beat': 'Kangetsu Beat Edit (Classic)',
+  'stl-cyber-terminal': 'Cyber Terminal (Classic)',
   'cinematic': 'Cinematic Story (My Music Cosmic Engine)',
   'apple-music': 'Apple Music Kinetic Blur',
   'neon-pulse': 'Neon Synthwave Pulse',
@@ -3856,14 +4495,11 @@ const LYRIC_STYLE_LABELS = {
 };
 
 const QUICK_LYRIC_CHIPS = [
+  { id: 'dynamic-stage', label: '🎬 Studio v5' },
+  { id: 'stl-spatial-roulette', label: '🎲 Spatial' },
+  { id: 'stl-silk-vinyl', label: '🪡 Silk Vinyl' },
   { id: 'cinematic', label: '✨ Cinematic' },
-  { id: 'apple-music', label: '🎵 Apple Blur' },
-  { id: 'neon-pulse', label: '⚡ Neon' },
-  { id: 'vinyl-sleeve', label: '💿 Vinyl' },
-  { id: 'waveform-beat', label: '📊 Beats' },
-  { id: 'glass-focus', label: '🫧 Glass' },
-  { id: 'verci-fisheye', label: '👁️ 3D Lens' },
-  { id: 'karaoke', label: '🎤 Karaoke' }
+  { id: 'apple-music', label: '🎵 Apple Blur' }
 ];
 
 function getEffectiveLyricsStyle(t) {
@@ -3884,6 +4520,568 @@ function getEffectiveLyricsStyle(t) {
     return S.trackLyricStyles.get(trackId);
   }
   return pref;
+}
+
+
+// ---------- Dynamic Lyrics Studio v5 Multilingual Controller ----------
+let dynFxCanvas = null;
+let dynLyricsRenderer = null;
+let dynBezierEditor = null;
+let dynActiveAccent = '#38bdf8';
+let dynLastFxTs = 0;
+let dynLastTimelineIdx = -1;
+
+function isDynamicStyle(styleId) {
+  return typeof DynamicLyricsEngine !== 'undefined' && DynamicLyricsEngine.isDynamicStudioStyle(styleId);
+}
+
+function hslToHexColor(h, s, l) {
+  const hue = ((Number(h) || 0) % 360 + 360) % 360;
+  const sat = Math.max(0, Math.min(100, Number(s) || 0)) / 100;
+  const lig = Math.max(0, Math.min(100, Number(l) || 0)) / 100;
+  const a = sat * Math.min(lig, 1 - lig);
+  const f = (n) => {
+    const k = (n + hue / 30) % 12;
+    const col = lig - a * Math.max(Math.min(k - 3, 9 - k, 1), -1);
+    return Math.round(255 * col).toString(16).padStart(2, '0');
+  };
+  return '#' + f(0) + f(8) + f(4);
+}
+
+function resolveCurrentAlbumHex() {
+  return hslToHexColor(vizS.hue || 258, 84, 66);
+}
+
+function getDynamicConfigForStyle(styleId) {
+  if (typeof DynamicLyricsEngine === 'undefined') return {};
+  const saved = DynamicLyricsEngine.normalizeConfig(settings().dynamicLyricsConfig || DynamicLyricsEngine.DEFAULT_CONFIG);
+  const preset = DynamicLyricsEngine.getPresetByStyleId(styleId);
+  if (preset) {
+    return DynamicLyricsEngine.normalizeConfig({
+      ...preset.config,
+      backdropMode: preset.styleId === 'stl-minecraft-hud' ? 'hud' : (saved.backdropMode || preset.config.backdropMode || 'app'),
+      presetName: preset.name
+    });
+  }
+  return saved;
+}
+
+function copyDynamicText(text, okMsg) {
+  const val = String(text || '');
+  if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+    navigator.clipboard.writeText(val).then(() => toast(okMsg)).catch(() => fallbackCopy(val, okMsg));
+  } else {
+    fallbackCopy(val, okMsg);
+  }
+}
+
+function fallbackCopy(val, okMsg) {
+  const temp = document.createElement('textarea');
+  temp.value = val;
+  temp.style.position = 'fixed';
+  temp.style.opacity = '0';
+  document.body.appendChild(temp);
+  temp.select();
+  try {
+    document.execCommand('copy');
+    toast(okMsg);
+  } catch {
+    toast('Could not copy automatically');
+  }
+  document.body.removeChild(temp);
+}
+
+function buildLrcTextFromLyrics(syncedArr) {
+  if (!Array.isArray(syncedArr) || !syncedArr.length) return '';
+  return syncedArr.map(l => {
+    const sec = Math.max(0, Number(l.t) || 0);
+    const m = Math.floor(sec / 60);
+    const s = (sec % 60).toFixed(2).padStart(5, '0');
+    return `[${String(m).padStart(2, '0')}:${s}] ${l.text || ''}`;
+  }).join('\n');
+}
+
+function renderDynamicLrcList(lines) {
+  const listEl = $('#fs-stl-lrc-list');
+  if (!listEl) return;
+  dynLastTimelineIdx = -1;
+  if (!Array.isArray(lines) || !lines.length) {
+    listEl.innerHTML = '<div class="stl-lrc-empty">No synced timestamps available for this track.</div>';
+    return;
+  }
+  listEl.innerHTML = lines.map((line, idx) =>
+    `<button type="button" class="stl-lrc-row" data-t="${line.startTime}" data-idx="${idx}"><span class="stl-lrc-time">${fmtDur(line.startTime)}</span><span class="stl-lrc-text">${esc(line.text)}</span></button>`
+  ).join('');
+}
+
+function highlightDynamicLrcRow(activeIdx) {
+  if (activeIdx === dynLastTimelineIdx) return;
+  dynLastTimelineIdx = activeIdx;
+  const rows = $$('#fs-stl-lrc-list .stl-lrc-row');
+  rows.forEach((row, idx) => row.classList.toggle('active', idx === activeIdx));
+  if (activeIdx >= 0 && rows[activeIdx] && S.dynamicLrcDrawerOpen) {
+    rows[activeIdx].scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+  }
+}
+
+function setStlTogglePill(id, isOn) {
+  const btn = $('#' + id);
+  if (!btn) return;
+  btn.setAttribute('aria-pressed', String(!!isOn));
+  const pill = btn.querySelector('.stl-status-pill');
+  if (!pill) return;
+  pill.textContent = isOn ? 'ON' : 'OFF';
+  pill.classList.toggle('on', !!isOn);
+}
+
+function syncDynamicStudioUI() {
+  if (!dynLyricsRenderer || typeof DynamicLyricsEngine === 'undefined') return;
+  const c = dynLyricsRenderer.config;
+  const presetLabel = $('#fs-stl-telemetry-preset');
+  if (presetLabel) presetLabel.textContent = c.presetName || 'Custom Mix';
+
+  setStlTogglePill('stl-toggle-prev-ghost', c.prevGhost);
+  setStlTogglePill('stl-toggle-next-preview', c.nextPreview);
+  setStlTogglePill('stl-toggle-countdown', c.countdown);
+  setStlTogglePill('stl-toggle-karaoke', c.karaokeFill);
+  setStlTogglePill('stl-toggle-outline', c.outline);
+  setStlTogglePill('stl-toggle-notes-sparkles', c.notesAndSparkles);
+  setStlTogglePill('stl-toggle-beat-shockwave', c.beatShockwave);
+  setStlTogglePill('stl-toggle-spectrum-bars', c.spectrumBars);
+  setStlTogglePill('stl-toggle-party-mode', c.partyMode);
+
+  const spreadEl = $('#stl-slider-spawn-spread');
+  if (spreadEl) spreadEl.value = String(c.spawnSpread);
+  const spreadVal = $('#stl-val-spawn-spread');
+  if (spreadVal) spreadVal.textContent = c.spawnSpread + '%';
+
+  $('#stl-btn-cluster-line')?.classList.toggle('active', c.clusterMode !== 'word');
+  $('#stl-btn-cluster-word')?.classList.toggle('active', c.clusterMode === 'word');
+
+  $$('#stl-pool-entrances .stl-pool-chip').forEach(ch => {
+    ch.classList.toggle('active', (c.entrancePool || []).includes(ch.dataset.id));
+  });
+  $$('#stl-pool-motions .stl-chip-pool .stl-pool-chip, #stl-pool-motions .stl-pool-chip').forEach(ch => {
+    ch.classList.toggle('active', (c.motionPool || []).includes(ch.dataset.id));
+  });
+
+  const fontScaleEl = $('#stl-slider-font-scale');
+  if (fontScaleEl) fontScaleEl.value = String(c.fontScale);
+  const fontScaleVal = $('#stl-val-font-scale');
+  if (fontScaleVal) fontScaleVal.textContent = c.fontScale.toFixed(2) + 'x';
+
+  const syncOffEl = $('#stl-slider-sync-offset');
+  if (syncOffEl) syncOffEl.value = String(c.syncOffsetMs);
+  const syncOffVal = $('#stl-val-sync-offset');
+  if (syncOffVal) syncOffVal.textContent = (c.syncOffsetMs > 0 ? '+' : '') + c.syncOffsetMs + ' ms';
+
+  const envSel = $('#stl-ctrl-env'); if (envSel) envSel.value = c.stageEnv || 'ambient';
+  const lbSel = $('#stl-ctrl-lyric-backdrop'); if (lbSel) lbSel.value = c.lyricBackdrop || 'none';
+  const entSel = $('#stl-ctrl-entrance'); if (entSel) entSel.value = c.entranceOverride || c.entrance;
+  const motSel = $('#stl-ctrl-motion'); if (motSel) motSel.value = c.motionOverride || c.motion;
+  const exitSel = $('#stl-ctrl-exit'); if (exitSel) exitSel.value = c.exit;
+  const durEl = $('#stl-slider-entrance-dur'); if (durEl) durEl.value = String(c.entranceDurMs);
+  const durVal = $('#stl-val-entrance-dur'); if (durVal) durVal.textContent = c.entranceDurMs + ' ms';
+
+  const colMode = $('#stl-ctrl-color-mode'); if (colMode) colMode.value = c.colorMode;
+  const fontFam = $('#stl-ctrl-font-family'); if (fontFam) fontFam.value = c.fontFamily;
+  const glowSel = $('#stl-ctrl-glow'); if (glowSel) glowSel.value = c.glowStrength;
+
+  const sparkEl = $('#stl-slider-sparkle-amount'); if (sparkEl) sparkEl.value = String(c.sparkleAmount);
+  const sparkVal = $('#stl-val-sparkle-amount'); if (sparkVal) sparkVal.textContent = c.sparkleAmount + '%';
+
+  const resolvedHex = dynLyricsRenderer.getResolvedAccent();
+  const hexLabel = $('#stl-accent-hex-label');
+  if (hexLabel) hexLabel.textContent = c.accentColor === 'auto' ? `AUTO (${resolvedHex.toUpperCase()})` : c.accentColor.toUpperCase();
+  const picker = $('#stl-custom-color-picker');
+  if (picker) picker.value = resolvedHex;
+
+  $$('.stl-swatch-btn').forEach(sw => {
+    const match = sw.dataset.stlColor && sw.dataset.stlColor.toLowerCase() === String(c.accentColor).toLowerCase();
+    sw.classList.toggle('active', !!match);
+  });
+
+  $$('.stl-layout-card').forEach(btn => {
+    btn.classList.toggle('active', btn.dataset.stlLayout === c.layout);
+  });
+
+  $$('.stl-backdrop-btn').forEach(btn => {
+    btn.classList.toggle('active', btn.dataset.stlBackdrop === (c.backdropMode || 'app'));
+  });
+
+  $$('.stl-curve-btn').forEach(btn => {
+    const vals = (btn.dataset.curve || '').split(',').map(Number);
+    const same = vals.length === 4 && c.bezier.every((v, i) => Math.abs(v - vals[i]) < 0.02);
+    btn.classList.toggle('active', same);
+  });
+
+  if (dynBezierEditor) dynBezierEditor.setValues(c.bezier, false);
+
+  const codeInp = $('#stl-look-code-input');
+  if (codeInp) codeInp.value = DynamicLyricsEngine.generateLookCode(c, resolveCurrentAlbumHex());
+}
+
+function applyDynamicStudioPatch(partial, retriggerEntrance = false, presetName = null, targetStyleId = 'dynamic-stage') {
+  if (typeof DynamicLyricsEngine === 'undefined') return;
+  const base = dynLyricsRenderer ? dynLyricsRenderer.config : getDynamicConfigForStyle(getEffectiveLyricsStyle(curTrack()));
+  const nextCfg = DynamicLyricsEngine.normalizeConfig({
+    ...base,
+    ...partial,
+    ...(presetName ? { presetName } : {})
+  });
+
+  settings().dynamicLyricsConfig = nextCfg;
+  if (targetStyleId) {
+    settings().lyricsStyle = targetStyleId;
+  }
+
+  mutate({
+    type: 'settings.set',
+    patch: {
+      ...(targetStyleId ? { lyricsStyle: targetStyleId } : {}),
+      dynamicLyricsConfig: nextCfg
+    }
+  });
+
+  const styleSel = $('#fs-lyrics-style-select');
+  if (styleSel && targetStyleId) styleSel.value = targetStyleId;
+  const setSel = $('#settingLyricsStyle');
+  if (setSel && targetStyleId) setSel.value = targetStyleId;
+  renderQuickLyricPills(targetStyleId || getEffectiveLyricsStyle(curTrack()));
+
+  if (dynLyricsRenderer) {
+    dynLyricsRenderer.applyConfig(nextCfg, retriggerEntrance);
+    dynActiveAccent = dynLyricsRenderer.getResolvedAccent();
+  }
+  syncDynamicStudioUI();
+
+  if (S.fsOpen && S.fsTab === 'lyrics') {
+    const dynStage = $('#fs-dynamic-stage');
+    if (dynStage && dynStage.classList.contains('hidden')) {
+      renderFsLyrics(curTrack());
+    } else {
+      if (nextCfg.backdropMode === 'hud') {
+        fsVizStop();
+      } else if (fsVizS.mode !== 'off') {
+        fsVizStart();
+      }
+      highlightLyric(curAudio ? curAudio.currentTime : 0);
+    }
+  }
+}
+
+function setDynamicStudioOpen(open) {
+  S.dynamicStudioOpen = !!open;
+  const drawer = $('#fs-studio-drawer');
+  const btn = $('#fs-lyrics-studio-btn');
+  if (drawer) drawer.classList.toggle('hidden', !S.dynamicStudioOpen);
+  if (btn) btn.classList.toggle('active', S.dynamicStudioOpen);
+  if (dynFxCanvas) setTimeout(() => dynFxCanvas.resize(), 40);
+}
+
+function initDynamicLyricsStage() {
+  if (typeof DynamicLyricsEngine === 'undefined') return;
+  const dynRoot = $('#fs-dynamic-stage');
+  const stageEl = $('#fs-stl-stage');
+  const fxCanvasEl = $('#fs-dynamic-fx-canvas');
+  if (!dynRoot || !stageEl || !fxCanvasEl || dynLyricsRenderer) return;
+
+  dynFxCanvas = new DynamicLyricsEngine.StageFxCanvas(fxCanvasEl);
+  dynLyricsRenderer = new DynamicLyricsEngine.DynamicLyricsEngineV5({
+    rootEl: dynRoot,
+    stageEl,
+    prevGhostEl: $('#fs-stl-prev-ghost'),
+    countdownEl: $('#fs-stl-countdown'),
+    countdownLabelEl: $('#fs-stl-countdown-label'),
+    nextPreviewEl: $('#fs-stl-next-preview'),
+    emptyEl: $('#fs-stl-empty'),
+    plainEl: $('#fs-stl-plain'),
+    resolveAutoAccent: resolveCurrentAlbumHex,
+    onSpawnBurst: (anchor, color, cfg) => {
+      if (!dynFxCanvas) return;
+      const reduced = !!settings().lowResourceMode || (typeof window !== 'undefined' && window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+      if (reduced) return;
+      dynFxCanvas.triggerSpawnBurst(anchor, color, cfg.beatShockwave !== false, cfg.notesAndSparkles !== false);
+    },
+    onTelemetry: (telemetry) => {
+      const progEl = $('#fs-stl-telemetry-progress');
+      if (progEl) progEl.textContent = Math.round(telemetry.pct || 0) + '%';
+      const zoneEl = $('#fs-stl-telemetry-zone');
+      if (zoneEl) zoneEl.textContent = telemetry.zoneText || 'Center';
+      const scriptEl = $('#fs-stl-script-badge');
+      if (scriptEl) scriptEl.textContent = telemetry.scriptText || 'Latin (English)';
+      dynActiveAccent = telemetry.liveColor || dynLyricsRenderer.getResolvedAccent();
+      highlightDynamicLrcRow(telemetry.activeIdx);
+    }
+  });
+
+  // Populate Featured v5, Community v5, Legacy v2 & 9 Layout grids
+  const officialGrid = $('#stl-official-presets-grid');
+  if (officialGrid) {
+    officialGrid.innerHTML = DynamicLyricsEngine.OFFICIAL_PRESETS.map(p =>
+      `<button type="button" class="stl-preset-card" data-stl-preset="${p.styleId}"><div class="stl-preset-name">${esc(p.name)}</div><div class="stl-preset-desc">${esc(p.desc)}</div></button>`
+    ).join('');
+    officialGrid.addEventListener('click', (e) => {
+      const card = e.target.closest('[data-stl-preset]');
+      if (!card) return;
+      const preset = DynamicLyricsEngine.getPresetByStyleId(card.dataset.stlPreset);
+      if (!preset) return;
+      applyDynamicStudioPatch(preset.config, true, preset.name, 'dynamic-stage');
+      toast('Applied "' + preset.name + '"');
+    });
+  }
+
+  const communityList = $('#stl-community-presets-list');
+  if (communityList) {
+    communityList.innerHTML = DynamicLyricsEngine.COMMUNITY_PRESETS.map(p =>
+      `<button type="button" class="stl-community-card" data-stl-preset="${p.styleId}">
+        <div class="stl-community-top"><span class="stl-preset-name">${esc(p.name)}</span><span class="stl-creator-tag">${esc(p.creator)}</span></div>
+        <div class="stl-preset-desc">${esc(p.desc)}</div>
+      </button>`
+    ).join('');
+    communityList.addEventListener('click', (e) => {
+      const card = e.target.closest('[data-stl-preset]');
+      if (!card) return;
+      const preset = DynamicLyricsEngine.getPresetByStyleId(card.dataset.stlPreset);
+      if (!preset) return;
+      applyDynamicStudioPatch(preset.config, true, preset.name, 'dynamic-stage');
+      toast('Loaded "' + preset.name + '"');
+    });
+  }
+
+  const legacyList = $('#stl-legacy-presets-list');
+  if (legacyList && Array.isArray(DynamicLyricsEngine.LEGACY_PRESETS)) {
+    legacyList.innerHTML = DynamicLyricsEngine.LEGACY_PRESETS.map(p =>
+      `<button type="button" class="stl-preset-card" data-stl-preset="${p.styleId}"><div class="stl-preset-name">${esc(p.name)}</div><div class="stl-preset-desc">${esc(p.desc)}</div></button>`
+    ).join('');
+    legacyList.addEventListener('click', (e) => {
+      const card = e.target.closest('[data-stl-preset]');
+      if (!card) return;
+      const preset = DynamicLyricsEngine.getPresetByStyleId(card.dataset.stlPreset);
+      if (!preset) return;
+      applyDynamicStudioPatch(preset.config, true, preset.name, 'dynamic-stage');
+      toast('Applied "' + preset.name + '"');
+    });
+  }
+
+  const layoutGrid = $('#stl-layout-grid');
+  if (layoutGrid) {
+    layoutGrid.innerHTML = DynamicLyricsEngine.ALL_LAYOUTS.map(l =>
+      `<button type="button" class="stl-layout-card" data-stl-layout="${l.id}"><div class="stl-preset-name">${esc(l.label)}</div><div class="stl-preset-desc">${esc(l.desc)}</div></button>`
+    ).join('');
+    layoutGrid.addEventListener('click', (e) => {
+      const card = e.target.closest('[data-stl-layout]');
+      if (!card) return;
+      applyDynamicStudioPatch({ layout: card.dataset.stlLayout }, true, 'Custom Mix', 'dynamic-stage');
+    });
+  }
+
+  // Populate Spatial Roulette Entrance & Motion Multi-Select Chip Pools
+  const entPoolEl = $('#stl-pool-entrances');
+  if (entPoolEl && Array.isArray(DynamicLyricsEngine.ENTRANCE_OPTIONS)) {
+    entPoolEl.innerHTML = DynamicLyricsEngine.ENTRANCE_OPTIONS.map(opt =>
+      `<button type="button" class="stl-pool-chip" data-id="${opt.id}">${esc(opt.label)}</button>`
+    ).join('');
+    entPoolEl.addEventListener('click', (e) => {
+      const chip = e.target.closest('.stl-pool-chip');
+      if (!chip || !dynLyricsRenderer) return;
+      const cur = [...(dynLyricsRenderer.config.entrancePool || [])];
+      const id = chip.dataset.id;
+      const idx = cur.indexOf(id);
+      if (idx >= 0 && cur.length > 1) cur.splice(idx, 1);
+      else if (idx === -1) cur.push(id);
+      applyDynamicStudioPatch({ entrancePool: cur, entranceOverride: 'roulette' }, true, 'Custom Mix', 'dynamic-stage');
+    });
+  }
+
+  const motPoolEl = $('#stl-pool-motions');
+  if (motPoolEl && Array.isArray(DynamicLyricsEngine.MOTION_OPTIONS)) {
+    motPoolEl.innerHTML = DynamicLyricsEngine.MOTION_OPTIONS.map(opt =>
+      `<button type="button" class="stl-pool-chip" data-id="${opt.id}">${esc(opt.label)}</button>`
+    ).join('');
+    motPoolEl.addEventListener('click', (e) => {
+      const chip = e.target.closest('.stl-pool-chip');
+      if (!chip || !dynLyricsRenderer) return;
+      const cur = [...(dynLyricsRenderer.config.motionPool || [])];
+      const id = chip.dataset.id;
+      const idx = cur.indexOf(id);
+      if (idx >= 0 && cur.length > 1) cur.splice(idx, 1);
+      else if (idx === -1) cur.push(id);
+      applyDynamicStudioPatch({ motionPool: cur, motionOverride: 'roulette' }, true, 'Custom Mix', 'dynamic-stage');
+    });
+  }
+
+  // Interactive SVG Cubic-Bezier Editor
+  const bezSvg = $('#stl-bezier-svg');
+  if (bezSvg) {
+    dynBezierEditor = new DynamicLyricsEngine.CubicBezierEditor({
+      svgEl: bezSvg,
+      pathEl: $('#stl-bezier-path'),
+      lineP1: $('#stl-bezier-line-p1'),
+      lineP2: $('#stl-bezier-line-p2'),
+      handleP1: $('#stl-bezier-handle-p1'),
+      handleP2: $('#stl-bezier-handle-p2'),
+      readoutEl: $('#stl-bezier-readout'),
+      onChange: (newBezier) => applyDynamicStudioPatch({ bezier: newBezier }, true, 'Custom Mix', 'dynamic-stage')
+    });
+  }
+
+  // Studio Drawer Tabs & Close
+  $('#fs-studio-close-btn')?.addEventListener('click', () => setDynamicStudioOpen(false));
+  $$('.stl-tab-btn').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const target = btn.dataset.stlTab;
+      $$('.stl-tab-btn').forEach(b => b.classList.toggle('active', b.dataset.stlTab === target));
+      $$('.stl-tab-panel').forEach(p => p.classList.toggle('hidden', p.id !== 'stl-panel-' + target));
+    });
+  });
+
+  // Shareable STL5 Code, Import (STL5/STL2), Export TS + Indic, Reset
+  const copyLook = () => {
+    const code = $('#stl-look-code-input')?.value || DynamicLyricsEngine.generateLookCode(dynLyricsRenderer.config, resolveCurrentAlbumHex());
+    copyDynamicText(code, 'Copied STL5 look code to clipboard');
+  };
+  $('#stl-btn-copy-code')?.addEventListener('click', copyLook);
+  $('#fs-stl-copy-quick-btn')?.addEventListener('click', copyLook);
+
+  const importBox = $('#stl-import-box');
+  const importTa = $('#stl-import-textarea');
+  $('#stl-btn-toggle-import')?.addEventListener('click', () => {
+    if (!importBox) return;
+    const isHidden = importBox.classList.toggle('hidden');
+    if (!isHidden && importTa) {
+      importTa.value = '';
+      importTa.focus();
+    }
+  });
+  $('#stl-btn-cancel-import')?.addEventListener('click', () => importBox?.classList.add('hidden'));
+  $('#stl-btn-apply-import')?.addEventListener('click', () => {
+    const parsed = DynamicLyricsEngine.parseLookCode(importTa ? importTa.value : '');
+    if (!parsed) {
+      toast('Invalid STL5 or STL2 look code format');
+      return;
+    }
+    applyDynamicStudioPatch(parsed, true, 'Imported Look', 'dynamic-stage');
+    importBox?.classList.add('hidden');
+    toast('Imported look configuration successfully');
+  });
+  $('#stl-btn-export-ts')?.addEventListener('click', () => {
+    const ts = DynamicLyricsEngine.exportTypeScriptPreset(dynLyricsRenderer.config, resolveCurrentAlbumHex());
+    copyDynamicText(ts, 'Copied TypeScript v5 preset + Indic cluster tokenizer');
+  });
+  $('#stl-btn-reset-default')?.addEventListener('click', () => {
+    applyDynamicStudioPatch({ ...DynamicLyricsEngine.DEFAULT_CONFIG }, true, 'Spatial Roulette', 'dynamic-stage');
+    toast('Reset Studio v5 to Spatial Roulette');
+  });
+
+  // Spatial Roulette Controls
+  const triggerReroll = () => {
+    if (!dynLyricsRenderer) return;
+    if (dynLyricsRenderer.config.layout !== 'random-spawn') {
+      applyDynamicStudioPatch({ layout: 'random-spawn' }, true, 'Spatial Roulette', 'dynamic-stage');
+    } else {
+      dynLyricsRenderer.rerollCurrent();
+    }
+    toast('Rerolled spatial zone & animation');
+  };
+  $('#stl-btn-reroll-now')?.addEventListener('click', triggerReroll);
+  $('#fs-stl-reroll-btn')?.addEventListener('click', triggerReroll);
+
+  $('#stl-slider-spawn-spread')?.addEventListener('input', (e) => applyDynamicStudioPatch({ spawnSpread: parseInt(e.target.value, 10) }, true, 'Custom Mix', 'dynamic-stage'));
+  $('#stl-btn-cluster-line')?.addEventListener('click', () => applyDynamicStudioPatch({ layout: 'random-spawn', clusterMode: 'line' }, true, 'Custom Mix', 'dynamic-stage'));
+  $('#stl-btn-cluster-word')?.addEventListener('click', () => applyDynamicStudioPatch({ layout: 'random-spawn', clusterMode: 'word' }, true, 'Custom Mix', 'dynamic-stage'));
+
+  // Backdrop, Environment & Lyric Backdrop Pills
+  $$('.stl-backdrop-btn').forEach(btn => {
+    btn.addEventListener('click', () => {
+      applyDynamicStudioPatch({ backdropMode: btn.dataset.stlBackdrop }, false, null, 'dynamic-stage');
+    });
+  });
+  $('#stl-ctrl-env')?.addEventListener('change', (e) => applyDynamicStudioPatch({ stageEnv: e.target.value }, false, 'Custom Mix', 'dynamic-stage'));
+  $('#stl-ctrl-lyric-backdrop')?.addEventListener('change', (e) => applyDynamicStudioPatch({ lyricBackdrop: e.target.value }, false, 'Custom Mix', 'dynamic-stage'));
+
+  // Layout & Context Toggles & Sliders
+  $('#stl-toggle-prev-ghost')?.addEventListener('click', () => applyDynamicStudioPatch({ prevGhost: !dynLyricsRenderer.config.prevGhost }, false, 'Custom Mix', 'dynamic-stage'));
+  $('#stl-toggle-next-preview')?.addEventListener('click', () => applyDynamicStudioPatch({ nextPreview: !dynLyricsRenderer.config.nextPreview }, false, 'Custom Mix', 'dynamic-stage'));
+  $('#stl-toggle-countdown')?.addEventListener('click', () => applyDynamicStudioPatch({ countdown: !dynLyricsRenderer.config.countdown }, false, 'Custom Mix', 'dynamic-stage'));
+  $('#stl-toggle-karaoke')?.addEventListener('click', () => applyDynamicStudioPatch({ karaokeFill: !dynLyricsRenderer.config.karaokeFill }, false, 'Custom Mix', 'dynamic-stage'));
+
+  $('#stl-slider-font-scale')?.addEventListener('input', (e) => applyDynamicStudioPatch({ fontScale: parseFloat(e.target.value) }, false, 'Custom Mix', 'dynamic-stage'));
+  $('#stl-slider-sync-offset')?.addEventListener('input', (e) => applyDynamicStudioPatch({ syncOffsetMs: parseInt(e.target.value, 10) }, false, 'Custom Mix', 'dynamic-stage'));
+
+  // Animation Controls
+  $('#stl-ctrl-entrance')?.addEventListener('change', (e) => {
+    const val = e.target.value;
+    applyDynamicStudioPatch({ entranceOverride: val, ...(val !== 'roulette' ? { entrance: val } : {}) }, true, 'Custom Mix', 'dynamic-stage');
+  });
+  $('#stl-ctrl-motion')?.addEventListener('change', (e) => {
+    const val = e.target.value;
+    applyDynamicStudioPatch({ motionOverride: val, ...(val !== 'roulette' ? { motion: val } : {}) }, false, 'Custom Mix', 'dynamic-stage');
+  });
+  $('#stl-ctrl-exit')?.addEventListener('change', (e) => applyDynamicStudioPatch({ exit: e.target.value }, false, 'Custom Mix', 'dynamic-stage'));
+  $('#stl-slider-entrance-dur')?.addEventListener('input', (e) => applyDynamicStudioPatch({ entranceDurMs: parseInt(e.target.value, 10) }, true, 'Custom Mix', 'dynamic-stage'));
+  $$('.stl-curve-btn').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const vals = (btn.dataset.curve || '').split(',').map(Number);
+      if (vals.length === 4) applyDynamicStudioPatch({ bezier: vals }, true, 'Custom Mix', 'dynamic-stage');
+    });
+  });
+
+  // Style & FX Controls
+  $('#stl-ctrl-color-mode')?.addEventListener('change', (e) => applyDynamicStudioPatch({ colorMode: e.target.value }, false, 'Custom Mix', 'dynamic-stage'));
+  $('#stl-ctrl-font-family')?.addEventListener('change', (e) => applyDynamicStudioPatch({ fontFamily: e.target.value }, false, 'Custom Mix', 'dynamic-stage'));
+  $$('.stl-swatch-btn').forEach(sw => {
+    sw.addEventListener('click', () => applyDynamicStudioPatch({ accentColor: sw.dataset.stlColor }, false, 'Custom Mix', 'dynamic-stage'));
+  });
+  $('#stl-custom-color-picker')?.addEventListener('input', (e) => applyDynamicStudioPatch({ accentColor: e.target.value }, false, 'Custom Mix', 'dynamic-stage'));
+  $('#stl-toggle-outline')?.addEventListener('click', () => applyDynamicStudioPatch({ outline: !dynLyricsRenderer.config.outline }, false, 'Custom Mix', 'dynamic-stage'));
+  $('#stl-ctrl-glow')?.addEventListener('change', (e) => applyDynamicStudioPatch({ glowStrength: e.target.value }, false, 'Custom Mix', 'dynamic-stage'));
+  $('#stl-toggle-notes-sparkles')?.addEventListener('click', () => applyDynamicStudioPatch({ notesAndSparkles: !dynLyricsRenderer.config.notesAndSparkles }, false, 'Custom Mix', 'dynamic-stage'));
+  $('#stl-toggle-beat-shockwave')?.addEventListener('click', () => applyDynamicStudioPatch({ beatShockwave: !dynLyricsRenderer.config.beatShockwave }, false, 'Custom Mix', 'dynamic-stage'));
+  $('#stl-toggle-spectrum-bars')?.addEventListener('click', () => applyDynamicStudioPatch({ spectrumBars: !dynLyricsRenderer.config.spectrumBars }, false, 'Custom Mix', 'dynamic-stage'));
+  $('#stl-slider-sparkle-amount')?.addEventListener('input', (e) => applyDynamicStudioPatch({ sparkleAmount: parseInt(e.target.value, 10) }, false, 'Custom Mix', 'dynamic-stage'));
+  $('#stl-toggle-party-mode')?.addEventListener('click', () => applyDynamicStudioPatch({ partyMode: !dynLyricsRenderer.config.partyMode }, false, 'Custom Mix', 'dynamic-stage'));
+
+  // Seek by clicking Previous Ghost or Next Preview on stage
+  const seekByStageTs = (el) => {
+    if (!el || !el.dataset.t) return;
+    const ts = parseFloat(el.dataset.t);
+    if (isNaN(ts)) return;
+    const tTrack = curTrack();
+    const curOff = (tTrack && S.store && S.store.lyricsOffsets && S.store.lyricsOffsets[tTrack.id]) || 0;
+    const fineOff = dynLyricsRenderer ? (dynLyricsRenderer.config.syncOffsetMs || 0) : 0;
+    curAudio.currentTime = Math.max(0, ts - ((curOff + fineOff) / 1000));
+    syncPresence();
+    highlightLyric(curAudio.currentTime);
+  };
+  $('#fs-stl-prev-ghost')?.addEventListener('click', (e) => seekByStageTs(e.currentTarget));
+  $('#fs-stl-next-preview')?.addEventListener('click', (e) => seekByStageTs(e.currentTarget));
+
+  // .LRC Timeline Seeker Drawer
+  const lrcDrawer = $('#fs-stl-lrc-drawer');
+  const setLrcDrawerOpen = (open) => {
+    S.dynamicLrcDrawerOpen = !!open;
+    if (lrcDrawer) lrcDrawer.classList.toggle('hidden', !S.dynamicLrcDrawerOpen);
+    $('#fs-stl-timeline-btn')?.classList.toggle('active', S.dynamicLrcDrawerOpen);
+    if (dynFxCanvas) setTimeout(() => dynFxCanvas.resize(), 40);
+  };
+  $('#fs-stl-timeline-btn')?.addEventListener('click', () => setLrcDrawerOpen(!S.dynamicLrcDrawerOpen));
+  $('#fs-stl-close-lrc-btn')?.addEventListener('click', () => setLrcDrawerOpen(false));
+  $('#fs-stl-copy-lrc-btn')?.addEventListener('click', () => {
+    const t = curTrack();
+    const r = (S.showTranslated && t && S.translatedLyrics.get(t.id)) ? S.translatedLyrics.get(t.id) : S.lyrics;
+    if (!r || !r.synced || !r.synced.length) {
+      toast('No synced .LRC lines available');
+      return;
+    }
+    copyDynamicText(buildLrcTextFromLyrics(r.synced), 'Copied synced .LRC lyrics');
+  });
+  $('#fs-stl-lrc-list')?.addEventListener('click', (e) => {
+    const row = e.target.closest('.stl-lrc-row');
+    if (row) seekByStageTs(row);
+  });
+
+  syncDynamicStudioUI();
 }
 
 function renderFsLyrics(t) {
@@ -3974,7 +5172,41 @@ function renderFsLyrics(t) {
   });
 
   const cineStage = $('#fs-cinematic-stage');
-  if (curStyle === 'cinematic') {
+  const dynStage = $('#fs-dynamic-stage');
+  const studioBtn = $('#fs-lyrics-studio-btn');
+  const isDyn = isDynamicStyle(curStyle);
+  if (studioBtn) {
+    studioBtn.classList.toggle('active', S.dynamicStudioOpen && isDyn);
+  }
+
+  if (isDyn) {
+    initDynamicLyricsStage();
+    cineStage?.classList.add('hidden');
+    body.classList.add('hidden');
+    dynStage?.classList.remove('hidden');
+    if (typeof CosmicEngine !== 'undefined') CosmicEngine.stop();
+
+    const activeCfg = getDynamicConfigForStyle(curStyle);
+    if (dynLyricsRenderer) {
+      const dur = (curAudio && Number.isFinite(curAudio.duration) && curAudio.duration > 0) ? curAudio.duration : (t && t.duration) || 0;
+      dynLyricsRenderer.applyConfig(activeCfg, false);
+      dynLyricsRenderer.setLyricsData(r, dur, r === null ? 'Loading lyrics…' : 'No lyrics found for this track');
+      dynActiveAccent = dynLyricsRenderer.getResolvedAccent();
+      renderDynamicLrcList(dynLyricsRenderer.lines);
+      syncDynamicStudioUI();
+    }
+    setDynamicStudioOpen(S.dynamicStudioOpen);
+    if (dynFxCanvas) setTimeout(() => dynFxCanvas.resize(), 40);
+
+    if (activeCfg.backdropMode === 'hud') {
+      fsVizStop();
+    } else if (S.fsOpen && fsVizS.mode !== 'off') {
+      fsVizStart();
+    }
+  } else if (curStyle === 'cinematic') {
+    dynStage?.classList.add('hidden');
+    $('#fs-studio-drawer')?.classList.add('hidden');
+    if (dynFxCanvas) dynFxCanvas.clear();
     cineStage?.classList.remove('hidden');
     body.classList.add('hidden');
     fsVizStop();
@@ -3989,6 +5221,9 @@ function renderFsLyrics(t) {
       CosmicEngine.start();
     }
   } else {
+    dynStage?.classList.add('hidden');
+    $('#fs-studio-drawer')?.classList.add('hidden');
+    if (dynFxCanvas) dynFxCanvas.clear();
     cineStage?.classList.add('hidden');
     body.classList.remove('hidden');
     if (typeof CosmicEngine !== 'undefined') CosmicEngine.stop();
@@ -3998,7 +5233,7 @@ function renderFsLyrics(t) {
     }
   }
 
-  highlightLyric(audio.currentTime);
+  highlightLyric(curAudio ? curAudio.currentTime : audio.currentTime);
 }
 
 function renderFsQueue() {
@@ -4079,6 +5314,7 @@ function openNowPlayingOverlay() {
       S.lyrics = null;
       S.lyricsId = t.id;
       if (typeof CosmicEngine !== 'undefined') CosmicEngine.clear();
+      if (dynLyricsRenderer) dynLyricsRenderer.clear('Loading lyrics…');
     }
     updateFsNowPlaying(t);
     if (!S.lyrics || S.lyricsId !== t.id) {
@@ -4087,7 +5323,9 @@ function openNowPlayingOverlay() {
   }
 
   fsVizResize();
-  fsVizStart();
+  const curStyleNow = getEffectiveLyricsStyle(t);
+  const skipBgViz = S.fsTab === 'lyrics' && (curStyleNow === 'cinematic' || (isDynamicStyle(curStyleNow) && getDynamicConfigForStyle(curStyleNow).backdropMode === 'hud'));
+  if (!skipBgViz) fsVizStart();
   checkLyricsLoop();
 }
 
@@ -4102,6 +5340,7 @@ function closeNowPlayingOverlay() {
     overlay.classList.add('hidden');
     fsVizStop();
     if (typeof CosmicEngine !== 'undefined') CosmicEngine.stop();
+    if (dynFxCanvas) dynFxCanvas.clear();
   }, 280);
 }
 
@@ -4114,6 +5353,7 @@ function switchFsTab(tabName) {
     renderFsLyrics(t);
   } else {
     if (typeof CosmicEngine !== 'undefined') CosmicEngine.stop();
+    if (dynFxCanvas) dynFxCanvas.clear();
     if (fsVizS.mode !== 'off') {
       fsVizStart();
     }
@@ -4140,6 +5380,22 @@ function bindNowPlayingOverlayEvents() {
   // Lyrics style selector
   $('#fs-lyrics-style-select')?.addEventListener('change', (e) => {
     setLyricsStyle(e.target.value);
+  });
+
+  // Studio v2 drawer toggle button
+  $('#fs-lyrics-studio-btn')?.addEventListener('click', () => {
+    initDynamicLyricsStage();
+    const t = curTrack();
+    const curStyle = getEffectiveLyricsStyle(t);
+    if (!isDynamicStyle(curStyle)) {
+      const nextOpen = !S.dynamicStudioOpen;
+      S.dynamicStudioOpen = nextOpen;
+      if (nextOpen) {
+        setLyricsStyle('dynamic-stage');
+        return;
+      }
+    }
+    setDynamicStudioOpen(!S.dynamicStudioOpen);
   });
 
   // Subtitle seeking in cinematic mode
@@ -4436,6 +5692,11 @@ function setHue(input, secHue) {
   s.setProperty('--accent-glow', `hsla(${h}, 90%, 62%, 0.52)`);
   s.setProperty('--glass-brd', `hsla(${h}, 50%, 80%, 0.12)`);
   s.setProperty('--glass-brd-hover', `hsla(${h}, 60%, 85%, 0.24)`);
+  if (dynLyricsRenderer && dynLyricsRenderer.config && dynLyricsRenderer.config.accentColor === 'auto') {
+    dynLyricsRenderer.applyConfig({}, false);
+    dynActiveAccent = dynLyricsRenderer.getResolvedAccent();
+    syncDynamicStudioUI();
+  }
 
   if (isAmbient) {
     // Dynamic background and surface theming derived from song cover art
@@ -4471,14 +5732,16 @@ const syncPresence = debounce(() => {
     call('presence:update', null);
     return;
   }
+  const deck = curAudio || audio;
   call('presence:update', {
+    id: t.id,
     title: t.title,
     artist: t.artist,
     album: t.album,
     thumb: t.thumb,
-    duration: audio.duration || t.duration || 0,
-    progress: audio.currentTime || 0,
-    playing: S.playing && !audio.paused
+    duration: (deck && deck.duration) || t.duration || 0,
+    progress: (deck && deck.currentTime) || 0,
+    playing: S.playing && deck && !deck.paused
   });
 }, 400);
 
@@ -4716,6 +5979,7 @@ document.addEventListener('visibilitychange', () => {
       CosmicEngine.stop();
       CosmicEngine._wasRunning = true;
     }
+    if (dynFxCanvas) dynFxCanvas.clear();
   } else {
     if (vizS._wasRunning) { vizS._wasRunning = false; vizStart(); }
     if (fsVizS._wasRunning && S.fsOpen && fsVizS.mode !== 'off') {
@@ -4998,6 +6262,7 @@ function syncLyricsKeepAwake() {
 function checkLyricsLoop() {
   syncLyricsKeepAwake();
   const shouldRun = (S.lyricsOpen || S.fsOpen) && S.playing && curAudio && !curAudio.paused;
+  if (!shouldRun && dynFxCanvas) dynFxCanvas.clear();
   if (shouldRun && !lyricsRafId) {
     function tick() {
       if ((S.lyricsOpen || S.fsOpen) && S.playing && curAudio && !curAudio.paused) {
@@ -5124,6 +6389,47 @@ function highlightLyric(time) {
     }
   }
 
+  // Dynamic Lyrics Studio v5 60fps Sync & Reactive Canvas FX
+  if (S.fsOpen && S.fsTab === 'lyrics' && dynLyricsRenderer && isDynamicStyle(getEffectiveLyricsStyle(tTrack))) {
+    const nowTs = performance.now();
+    const dt = dynLastFxTs ? Math.min(0.1, (nowTs - dynLastFxTs) / 1000) : 0.016;
+    dynLastFxTs = nowTs;
+    dynLyricsRenderer.update(adjustedTime);
+    if (dynFxCanvas) {
+      const reduced = !!settings().lowResourceMode || (typeof window !== 'undefined' && window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+      const isLivePlaying = S.playing && curAudio && !curAudio.paused;
+      let freqData = null;
+      if (!reduced && isLivePlaying) {
+        const analyserNode = vizS.analyser || (typeof autoMixEngine !== 'undefined' && autoMixEngine && typeof autoMixEngine.getAnalyser === 'function' ? autoMixEngine.getAnalyser() : null);
+        if (analyserNode) {
+          if (!vizS.freq || vizS.freq.length !== analyserNode.frequencyBinCount) {
+            vizS.freq = new Uint8Array(analyserNode.frequencyBinCount);
+          }
+          try {
+            analyserNode.getByteFrequencyData(vizS.freq);
+            freqData = vizS.freq;
+          } catch {}
+        }
+      }
+      dynFxCanvas.step(dt, dynLyricsRenderer.config, dynActiveAccent, dynLyricsRenderer.activeIndex >= 0, reduced, {
+        currentTime: adjustedTime,
+        isPlaying: isLivePlaying,
+        freqData
+      });
+    }
+  } else {
+    dynLastFxTs = 0;
+  }
+
+  // Keep preview card updated even on Stage tab or Dynamic mode
+  if (S.fsOpen && S.lyrics && Array.isArray(S.lyrics.synced) && S.lyrics.synced.length) {
+    const pText = $('#fs-ly-preview-text');
+    if (pText && (!S._fsLines || !S._fsLines.length)) {
+      const pIdx = findActiveLyricIndex(S.lyrics.synced, adjustedTime);
+      if (pIdx >= 0 && S.lyrics.synced[pIdx]) pText.textContent = S.lyrics.synced[pIdx].text;
+    }
+  }
+
   // Full-screen overlay lyrics (high-performance cached loop)
   let fsActive = -1;
   if (S.fsOpen && S._fsLines && S._fsLines.length) {
@@ -5177,7 +6483,13 @@ function renderQuickLyricPills(activeStyle) {
 
 function setLyricsStyle(style) {
   const validStyles = [
-    'random', 'cinematic', 'apple-music', 'neon-pulse', 'vinyl-sleeve', 'waveform-beat', 'glass-focus',
+    'random', 'dynamic-stage',
+    'stl-spatial-roulette', 'stl-silk-vinyl', 'stl-rainbow-party', 'stl-sky-ring',
+    'stl-apple-glass', 'stl-tiktok-stack', 'stl-rainbow-per-line', 'stl-word-constellation',
+    'stl-tokyo-neon', 'stl-ghost-whisper', 'stl-bass-shake', 'stl-minimal-studio',
+    'stl-minecraft-hud', 'stl-kinetic-video', 'stl-alternate-sides', 'stl-typewriter-minimal',
+    'stl-pvp-words', 'stl-scatter-ring', 'stl-kangetsu-beat', 'stl-cyber-terminal',
+    'cinematic', 'apple-music', 'neon-pulse', 'vinyl-sleeve', 'waveform-beat', 'glass-focus',
     'verci-visual', 'verci-chat', 'verci-notifications',
     'verci-fisheye', 'verci-code', 'verci-constellation', 'karaoke', 'minimal'
   ];
@@ -5737,7 +7049,10 @@ function doSearch(q, opts = {}) {
 
   const queryChanged = S.search.q !== q;
   if (queryChanged) {
-    S.search = { q, filter: S.search.filter || 'songs', results: {}, tok: S.search.tok };
+    if (S.search.observer) {
+      try { S.search.observer.disconnect(); } catch {}
+    }
+    S.search = { q, filter: S.search.filter || 'songs', results: {}, loadingMore: false, observer: null, tok: S.search.tok };
   }
 
   // Live in-place search update when already on search view
@@ -5917,6 +7232,7 @@ function onClick(e) {
     case 'history-fwd': navFwd(); break;
     case 'open-auth-modal': openAuthModal(); break;
     case 'tab': loadSearch(el.dataset.tab); break;
+    case 'search-load-more': loadMoreSearch(); break;
      case 'home-artist-search': doSearch(el.dataset.query); break;
      case 'retry-home-feed': {
        const elFeed = $('#homeFeed');
@@ -8091,24 +9407,10 @@ function renderSettings(tok) {
         <div class="settings-row">
           <div class="settings-label">
             <span class="settings-title">Lyrics Animation Style</span>
-            <span class="settings-desc">Choose between the AI-powered cinematic canvas, Apple Music kinetic blur, classic karaoke, or minimalist</span>
+            <span class="settings-desc">Choose Dynamic Lyrics Studio v5 (Multilingual Indic-safe), AI cinematic canvas, Apple Music blur, Verci styles, or classic karaoke</span>
           </div>
           <select id="settingLyricsStyle" class="fs-select" style="padding:7px 14px;border-radius:8px;background:var(--bg3);border:1px solid var(--line);color:var(--text);font-weight:600">
-            <option value="random" ${(!s.lyricsStyle || s.lyricsStyle === 'random') ? 'selected' : ''}>🔀 Auto-Randomize per Song</option>
-            <option value="cinematic" ${s.lyricsStyle === 'cinematic' ? 'selected' : ''}>✨ Cinematic Story (My Music Cosmic Engine)</option>
-            <option value="apple-music" ${s.lyricsStyle === 'apple-music' ? 'selected' : ''}>🎵 Apple Music Kinetic Blur</option>
-            <option value="verci-visual" ${s.lyricsStyle === 'verci-visual' ? 'selected' : ''}>✨ Verci Visual (with Animated Emojis)</option>
-            <option value="verci-chat" ${s.lyricsStyle === 'verci-chat' ? 'selected' : ''}>💬 Verci iMessage Chat (iOS Bubbles)</option>
-            <option value="verci-notifications" ${s.lyricsStyle === 'verci-notifications' ? 'selected' : ''}>📱 Verci iOS Lock-Screen Notifications</option>
-            <option value="verci-fisheye" ${s.lyricsStyle === 'verci-fisheye' ? 'selected' : ''}>👁️ Verci 3D Fisheye Lens Stack</option>
-            <option value="verci-code" ${s.lyricsStyle === 'verci-code' ? 'selected' : ''}>💻 Verci Code Terminal & Cursor</option>
-            <option value="verci-constellation" ${s.lyricsStyle === 'verci-constellation' ? 'selected' : ''}>🌌 Verci Constellation Star Nodes</option>
-            <option value="neon-pulse" ${s.lyricsStyle === 'neon-pulse' ? 'selected' : ''}>⚡ Neon Synthwave Pulse</option>
-            <option value="vinyl-sleeve" ${s.lyricsStyle === 'vinyl-sleeve' ? 'selected' : ''}>💿 Editorial Vinyl Liner</option>
-            <option value="waveform-beat" ${s.lyricsStyle === 'waveform-beat' ? 'selected' : ''}>📊 Rhythmic Beat Bars</option>
-            <option value="glass-focus" ${s.lyricsStyle === 'glass-focus' ? 'selected' : ''}>🫧 Liquid Glass Spotlight</option>
-            <option value="karaoke" ${s.lyricsStyle === 'karaoke' ? 'selected' : ''}>🎤 Classic Karaoke</option>
-            <option value="minimal" ${s.lyricsStyle === 'minimal' ? 'selected' : ''}>📄 Minimalist Clean</option>
+            ${buildLyricsStyleOptionsHtml(s.lyricsStyle || 'random')}
           </select>
         </div>
       </div>
@@ -8132,6 +9434,51 @@ function renderSettings(tok) {
             <span class="settings-desc">Previous, Play/Pause, and Next buttons active in Windows taskbar preview</span>
           </div>
           <span style="font-size:12px;color:#34d399;font-weight:700">Active</span>
+        </div>
+      </div>
+
+      <div class="settings-card" id="cardDiscordPresence">
+        <div class="discord-card-header">
+          <h3 style="margin:0">${icon('radio')} Discord Rich Presence</h3>
+          <span id="discordStatusBadge" class="discord-status-badge" data-state="${esc((S.presenceStatus && S.presenceStatus.state) || 'off')}">Checking…</span>
+        </div>
+        <div class="settings-row">
+          <div class="settings-label">
+            <span class="settings-title">Share Listening Activity on Discord</span>
+            <span class="settings-desc" id="discordStatusText">Show your currently playing song, artist, album artwork, and progress timer on your Discord profile</span>
+          </div>
+          <label class="toggle-wrap" title="Discord Rich Presence">
+            <input type="checkbox" id="settingDiscordPresence" ${s.discordPresence !== false ? 'checked' : ''}>
+            <span class="toggle-track"><span class="toggle-thumb"></span></span>
+          </label>
+        </div>
+        <div style="height:1px;background:var(--line);margin:4px 0"></div>
+        <div class="settings-row">
+          <div class="settings-label" style="flex:1">
+            <span class="settings-title">Discord Application ID</span>
+            <span class="settings-desc">Create an app named <strong>My Music</strong> in the Discord Developer Portal (no bot or OAuth needed) and paste its 17–22 digit Application ID.</span>
+          </div>
+          <div class="discord-appid-controls">
+            <input type="text" id="settingDiscordAppId" class="discord-appid-input" value="${esc(s.discordAppId || '')}" placeholder="1234567890123456789" spellcheck="false" inputmode="numeric">
+            <button type="button" id="saveDiscordAppIdBtn" class="ghostbtn" style="padding:7px 12px;border-radius:8px;font-weight:700">Save ID</button>
+            <button type="button" id="refreshDiscordBtn" class="ghostbtn" style="padding:7px 12px;border-radius:8px">Reconnect</button>
+            <button type="button" id="openDiscordPortalBtn" class="ghostbtn" style="padding:7px 12px;border-radius:8px">Developer Portal</button>
+          </div>
+        </div>
+        <div style="height:1px;background:var(--line);margin:4px 0"></div>
+        <div class="discord-subtoggles">
+          <label class="eq-checkbox-label">
+            <input type="checkbox" id="settingDiscordTimestamps" ${s.discordShowTimestamps !== false ? 'checked' : ''}>
+            <span>Show Track Progress Timer</span>
+          </label>
+          <label class="eq-checkbox-label">
+            <input type="checkbox" id="settingDiscordPaused" ${s.discordShowWhenPaused ? 'checked' : ''}>
+            <span>Show Presence When Paused</span>
+          </label>
+          <label class="eq-checkbox-label">
+            <input type="checkbox" id="settingDiscordButtons" ${s.discordShowButtons !== false ? 'checked' : ''}>
+            <span>Show Listen / Download Buttons</span>
+          </label>
         </div>
       </div>
 
@@ -8424,6 +9771,125 @@ function renderSettings(tok) {
       mutate({ type: 'settings.set', patch: { automixDuration: secs, crossfadeDuration: secs } });
       updateShuffleRepeatBtns();
     });
+  }
+
+  // Discord Rich Presence settings wiring
+  if (typeof updateDiscordSettingsStatusUi === 'function') {
+    updateDiscordSettingsStatusUi(S.presenceStatus);
+    call('presence:get-status').then((st) => {
+      if (st) {
+        S.presenceStatus = st;
+        updateDiscordSettingsStatusUi(st);
+      }
+    }).catch(() => {});
+  }
+
+  const discordToggle = $('#settingDiscordPresence');
+  if (discordToggle) {
+    discordToggle.addEventListener('change', async (e) => {
+      const enabled = !!e.target.checked;
+      settings().discordPresence = enabled;
+      await mutate({ type: 'settings.set', patch: { discordPresence: enabled } });
+      syncPresence();
+      toast('Discord Rich Presence ' + (enabled ? 'enabled' : 'disabled'));
+    });
+  }
+
+  const discordAppInput = $('#settingDiscordAppId');
+  const saveDiscordAppBtn = $('#saveDiscordAppIdBtn');
+  if (discordAppInput && saveDiscordAppBtn) {
+    const saveAppId = async () => {
+      const cleaned = String(discordAppInput.value || '').replace(/\s+/g, '');
+      if (cleaned !== '' && !/^\d{17,22}$/.test(cleaned)) {
+        toast('Discord Application ID must be 17–22 digits');
+        return;
+      }
+      discordAppInput.value = cleaned;
+      settings().discordAppId = cleaned;
+      await mutate({ type: 'settings.set', patch: { discordAppId: cleaned } });
+      const st = await call('presence:refresh').catch(() => null);
+      if (st) {
+        S.presenceStatus = st;
+        updateDiscordSettingsStatusUi(st);
+      }
+      syncPresence();
+      toast(cleaned ? 'Saved Discord Application ID' : 'Cleared Discord Application ID');
+    };
+    saveDiscordAppBtn.addEventListener('click', saveAppId);
+    discordAppInput.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') saveAppId();
+    });
+  }
+
+  const refreshDiscordBtn = $('#refreshDiscordBtn');
+  if (refreshDiscordBtn) {
+    refreshDiscordBtn.addEventListener('click', async () => {
+      refreshDiscordBtn.disabled = true;
+      refreshDiscordBtn.textContent = 'Connecting…';
+      try {
+        const st = await call('presence:refresh');
+        if (st) {
+          S.presenceStatus = st;
+          updateDiscordSettingsStatusUi(st);
+        }
+        syncPresence();
+      } catch (err) {
+        toast('Discord refresh failed: ' + (err.message || err));
+      } finally {
+        refreshDiscordBtn.disabled = false;
+        refreshDiscordBtn.textContent = 'Reconnect';
+      }
+    });
+  }
+
+  const openDiscordPortalBtn = $('#openDiscordPortalBtn');
+  if (openDiscordPortalBtn) {
+    openDiscordPortalBtn.addEventListener('click', () => {
+      call('app:open-external', { url: 'https://discord.com/developers/applications' }).catch((err) => {
+        toast('Could not open browser: ' + (err.message || err));
+      });
+    });
+  }
+
+  const bindDiscordBool = (id, key, label) => {
+    const el = $('#' + id);
+    if (!el) return;
+    el.addEventListener('change', async (e) => {
+      settings()[key] = !!e.target.checked;
+      await mutate({ type: 'settings.set', patch: { [key]: settings()[key] } });
+      syncPresence();
+      toast(label + (settings()[key] ? ' enabled' : ' disabled'));
+    });
+  };
+  bindDiscordBool('settingDiscordTimestamps', 'discordShowTimestamps', 'Discord progress timer');
+  bindDiscordBool('settingDiscordPaused', 'discordShowWhenPaused', 'Discord paused status');
+  bindDiscordBool('settingDiscordButtons', 'discordShowButtons', 'Discord action buttons');
+}
+
+function updateDiscordSettingsStatusUi(status) {
+  const badge = $('#discordStatusBadge');
+  const textEl = $('#discordStatusText');
+  if (!badge && !textEl) return;
+  const st = status || { state: 'off', user: null, message: null };
+  const state = st.state || 'off';
+  const labels = {
+    'connected': st.user ? `Connected as ${st.user}` : 'Connected to Discord',
+    'connecting': 'Connecting to Discord…',
+    'needs-id': 'Setup Needed',
+    'no-discord': 'Discord Not Running',
+    'rejected': 'Invalid App ID',
+    'off': 'Disabled'
+  };
+  if (badge) {
+    badge.dataset.state = state;
+    badge.textContent = labels[state] || 'Disconnected';
+  }
+  if (textEl) {
+    textEl.textContent = st.message || (
+      state === 'connected'
+        ? 'Sharing your active song, album art, and playback progress on Discord'
+        : 'Show your currently playing song, artist, album artwork, and progress timer on your Discord profile'
+    );
   }
 }
 

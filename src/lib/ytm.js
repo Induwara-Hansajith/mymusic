@@ -46,6 +46,7 @@ let initPromise = null;
 const streamCache = new Map(); // videoId -> { urls, expires }
 const lyricsCache = new Map(); // key -> lyrics result
 const searchCache = new Map(); // key -> { result, expires }
+const searchSessions = new Map(); // key -> { session, seenIds, filter, query, expires }
 const suggestionsCache = new Map(); // query -> { result, expires }
 const albumCache = new Map();       // album id -> { result, expires }
 const artistCache = new Map();      // artist id -> { result, expires }
@@ -378,8 +379,26 @@ function finalize(out, query = '') {
     if (Array.isArray(out.songs) && out.songs.length) out.songs = rankSearchTracks(dedupe(out.songs), query);
     if (Array.isArray(out.videos) && out.videos.length) out.videos = rankSearchTracks(dedupe(out.videos), query);
   }
-  for (const k of Object.keys(out)) out[k] = dedupe(out[k]).slice(0, 40);
+  for (const k of ['songs', 'videos', 'albums', 'artists', 'playlists']) {
+    out[k] = dedupe(out[k] || []);
+  }
   return out;
+}
+
+function mergeSearchBuckets(target, parsed, filter) {
+  if (!parsed) return;
+  if (!filter) {
+    for (const k of ['songs', 'videos', 'albums', 'artists', 'playlists']) {
+      if (Array.isArray(parsed[k]) && parsed[k].length) target[k].push(...parsed[k]);
+    }
+    return;
+  }
+  if (filter === 'songs') {
+    if (Array.isArray(parsed.songs) && parsed.songs.length) target.songs.push(...parsed.songs);
+    if (Array.isArray(parsed.videos) && parsed.videos.length) target.songs.push(...parsed.videos);
+  } else if (Array.isArray(parsed[filter]) && parsed[filter].length) {
+    target[filter].push(...parsed[filter]);
+  }
 }
 
 // Map frontend filter tabs to direct YouTube Music InnerTube search types
@@ -420,10 +439,10 @@ async function retryWithBackoff(fn, retries = 2, delayMs = 600) {
 
 // ---------- public API ----------
 
-async function search(query, filter) {
+async function search(query, filter, opts = {}) {
   await ensureInit();
   const q = (query || '').trim();
-  if (!q) return finalize(emptyResult());
+  if (!q) return { ...finalize(emptyResult()), hasMore: false };
 
   const cacheKey = `${filter || 'all'}:${q.toLowerCase()}`;
   const cached = searchCache.get(cacheKey);
@@ -431,19 +450,18 @@ async function search(query, filter) {
     return cached.result;
   }
 
+  const initialPages = Math.max(1, Number(opts.initialPages) || 2);
   const directType = FILTER_TYPE_MAP[filter];
-  let out = emptyResult();
+  const out = emptyResult();
+  let contSource = null;
 
-  // Fast direct 1-step search using InnerTube protobuf filter
+  // Direct InnerTube protobuf-filtered search
   if (directType) {
     try {
       const res = await retryWithBackoff(() => ytm.search(q, { type: directType }), 1, 500);
       const parsed = parseSearchResponse(res);
-      if (filter === 'songs') {
-        out.songs = [...parsed.songs, ...(parsed.videos || [])];
-      } else {
-        out[filter] = parsed[filter] || [];
-      }
+      mergeSearchBuckets(out, parsed, filter);
+      contSource = res;
     } catch {
       // Direct filter error, fallback to base
     }
@@ -454,24 +472,89 @@ async function search(query, filter) {
     try {
       const base = await retryWithBackoff(() => ytm.search(q), 1, 500);
       const parsed = parseSearchResponse(base);
-      if (!filter) {
-        out = parsed;
-      } else {
-        out[filter] = parsed[filter] || [];
-        if (filter === 'songs' && parsed.videos && parsed.videos.length) {
-          out.songs.push(...parsed.videos);
-        }
-      }
+      mergeSearchBuckets(out, parsed, filter);
+      contSource = base;
     } catch (err) {
       const msg = (err && err.message) || String(err);
       if (/rate-limit|too many requests/i.test(msg)) throw err;
     }
   }
 
+  // Pull a second page immediately when available so initial search surpasses 30 results
+  let pages = 1;
+  while (pages < initialPages && contSource && contSource.has_continuation && typeof contSource.getContinuation === 'function') {
+    try {
+      const nextRes = await retryWithBackoff(() => contSource.getContinuation(), 1, 400);
+      const parsed = parseSearchResponse(nextRes);
+      mergeSearchBuckets(out, parsed, filter);
+      contSource = nextRes;
+      pages++;
+    } catch {
+      break;
+    }
+  }
+
   const result = finalize(out, q);
+  const seenIds = new Set();
+  for (const k of ['songs', 'videos', 'albums', 'artists', 'playlists']) {
+    for (const item of result[k]) {
+      if (item && item.id) seenIds.add(item.id);
+    }
+  }
+  const hasMore = !!(contSource && contSource.has_continuation && typeof contSource.getContinuation === 'function');
+  result.hasMore = hasMore;
+
+  pruneCache(searchSessions, SEARCH_CACHE_MAX);
+  searchSessions.set(cacheKey, {
+    session: contSource,
+    seenIds,
+    filter: filter || 'all',
+    query: q,
+    expires: Date.now() + SEARCH_CACHE_TTL
+  });
+
   pruneCache(searchCache, SEARCH_CACHE_MAX);
   searchCache.set(cacheKey, { result, expires: Date.now() + SEARCH_CACHE_TTL });
   return result;
+}
+
+async function searchMore(query, filter) {
+  await ensureInit();
+  const q = (query || '').trim();
+  if (!q) return { ...emptyResult(), hasMore: false };
+
+  const cacheKey = `${filter || 'all'}:${q.toLowerCase()}`;
+  const entry = searchSessions.get(cacheKey);
+  if (!entry || !entry.session || !entry.session.has_continuation || typeof entry.session.getContinuation !== 'function') {
+    return { ...emptyResult(), hasMore: false };
+  }
+
+  const nextRes = await retryWithBackoff(() => entry.session.getContinuation(), 1, 400);
+  const parsed = parseSearchResponse(nextRes);
+  const delta = emptyResult();
+  mergeSearchBuckets(delta, parsed, filter);
+
+  for (const k of ['songs', 'videos', 'albums', 'artists', 'playlists']) {
+    delta[k] = dedupe(delta[k]).filter(item => item && item.id && !entry.seenIds.has(item.id));
+    for (const item of delta[k]) entry.seenIds.add(item.id);
+  }
+  if (delta.songs.length) delta.songs = rankSearchTracks(delta.songs, q);
+  if (delta.videos.length) delta.videos = rankSearchTracks(delta.videos, q);
+
+  entry.session = nextRes;
+  entry.expires = Date.now() + SEARCH_CACHE_TTL;
+  const hasMore = !!(nextRes && nextRes.has_continuation && typeof nextRes.getContinuation === 'function');
+
+  const cached = searchCache.get(cacheKey);
+  if (cached && cached.result) {
+    for (const k of ['songs', 'videos', 'albums', 'artists', 'playlists']) {
+      if (delta[k].length) cached.result[k] = [...(cached.result[k] || []), ...delta[k]];
+    }
+    cached.result.hasMore = hasMore;
+    cached.expires = Date.now() + SEARCH_CACHE_TTL;
+  }
+
+  return { ...delta, hasMore };
 }
 
 function parseSearchResponse(res) {
@@ -497,7 +580,12 @@ function parseSearchResponse(res) {
     }
   }
 
-  parseNodes(res && res.contents);
+  if (res && res.contents) {
+    if (Array.isArray(res.contents)) parseNodes(res.contents);
+    else if (Array.isArray(res.contents.contents)) parseNodes(res.contents.contents);
+    else if (Array.isArray(res.contents.items)) parseNodes(res.contents.items);
+    else parseNodes([res.contents]);
+  }
   return out;
 }
 
@@ -1088,7 +1176,7 @@ async function artistThumb(name, artistId) {
   // 2. Search by exact artist name
   if (!thumb && name) {
     try {
-      const s = await search(name, 'artists');
+      const s = await search(name, 'artists', { initialPages: 1 });
       const first = s.artists && s.artists[0];
       if (first && first.thumb) {
         thumb = first.thumb;
@@ -1102,7 +1190,7 @@ async function artistThumb(name, artistId) {
     const primary = name.split(/[,&]|feat\.|ft\./i)[0].trim();
     if (primary && primary !== name) {
       try {
-        const s = await search(primary, 'artists');
+        const s = await search(primary, 'artists', { initialPages: 1 });
         const first = s.artists && s.artists[0];
         if (first && first.thumb) {
           thumb = first.thumb;
@@ -1123,4 +1211,4 @@ async function artistThumb(name, artistId) {
   return null;
 }
 
-module.exports = { search, suggestions, home, homeMore, homeSuggestions, album, artist, playlist, stream, lyrics, translate, radio, artistThumb, getYtDlpPath, getYtdlpStrategies, getStreamHeaders };
+module.exports = { search, searchMore, parseSearchResponse, finalize, suggestions, home, homeMore, homeSuggestions, album, artist, playlist, stream, lyrics, translate, radio, artistThumb, getYtDlpPath, getYtdlpStrategies, getStreamHeaders };

@@ -3,8 +3,11 @@
 # My Music - Universal Linux Installer & Updater
 # Compatible with Arch, Debian, Ubuntu, Fedora, openSUSE, RHEL, Void, Manjaro
 #
-# Install / Update online:
+# Install / Update online (stable):
 #   curl -fsSL https://raw.githubusercontent.com/Induwara-Hansajith/mymusic/main/scripts/install.sh | bash
+#
+# Install / Update beta pre-releases:
+#   curl -fsSL https://raw.githubusercontent.com/Induwara-Hansajith/mymusic/main/scripts/install.sh | bash -s -- --beta
 #
 # Check for updates only:
 #   mymusic --update-check
@@ -13,7 +16,7 @@
 #   mymusic --update
 #
 # Install from local archive:
-#   ./install.sh /path/to/My.Music.1.3.4.tar.gz
+#   ./install.sh /path/to/My.Music.1.4.0-beta.1.tar.gz
 #
 # Uninstall:
 #   ./install.sh --uninstall
@@ -24,7 +27,7 @@ set -e
 REPO="Induwara-Hansajith/mymusic"
 APP_NAME="mymusic"
 APP_DISPLAY_NAME="My Music"
-FALLBACK_VERSION="1.3.4"
+FALLBACK_VERSION="1.4.0-beta.1"
 
 # Terminal formatting
 if [ -t 1 ]; then
@@ -107,11 +110,18 @@ if [ -f "${INSTALL_DIR}/version.txt" ]; then
 fi
 
 # ------------------------------------------------------------------------------
-# Parse arguments (local tarball, --force, --check)
+# Parse arguments (local tarball, --force, --check, --beta)
 # ------------------------------------------------------------------------------
 LOCAL_TAR=""
 FORCE_INSTALL="false"
 CHECK_ONLY="false"
+ALLOW_BETA="false"
+
+case "${INSTALLED_VERSION}" in
+  *-*)
+    ALLOW_BETA="true"
+    ;;
+esac
 
 for arg in "$@"; do
   case "$arg" in
@@ -120,6 +130,9 @@ for arg in "$@"; do
       ;;
     --check|-c)
       CHECK_ONLY="true"
+      ;;
+    --beta|-b)
+      ALLOW_BETA="true"
       ;;
     *.tar.gz)
       if [ -f "$arg" ]; then
@@ -148,7 +161,7 @@ trap cleanup EXIT INT TERM
 # ------------------------------------------------------------------------------
 if [ -n "${LOCAL_TAR}" ]; then
   log_info "Installing from local package archive: ${LOCAL_TAR}"
-  TARGET_VERSION="$(echo "${LOCAL_TAR}" | sed -n 's/.*My\.Music\.\([0-9][0-9.]*\)\.tar\.gz/\1/p')"
+  TARGET_VERSION="$(echo "${LOCAL_TAR}" | sed -n 's/.*My\.Music\.\([0-9][0-9A-Za-z.-]*\)\.tar\.gz/\1/p')"
   TARGET_VERSION="${TARGET_VERSION:-$FALLBACK_VERSION}"
 
   TMP_DIR="$(mktemp -d -t mymusic-install-XXXXXX)"
@@ -161,9 +174,15 @@ elif [ -n "${LOCAL_SOURCE}" ]; then
   SRC_APP_DIR="${LOCAL_SOURCE}"
 
 else
-  log_info "Checking latest release of ${APP_DISPLAY_NAME} on GitHub..."
+  RELEASE_ENDPOINT="https://api.github.com/repos/${REPO}/releases/latest"
+  if [ "${ALLOW_BETA}" = "true" ]; then
+    log_info "Checking latest release (including beta pre-releases) of ${APP_DISPLAY_NAME} on GitHub..."
+    RELEASE_ENDPOINT="https://api.github.com/repos/${REPO}/releases"
+  else
+    log_info "Checking latest stable release of ${APP_DISPLAY_NAME} on GitHub..."
+  fi
 
-  RELEASE_JSON="$(curl -fsSL -H "User-Agent: MyMusic-Installer" "https://api.github.com/repos/${REPO}/releases" 2>/dev/null || echo "")"
+  RELEASE_JSON="$(curl -fsSL -H "User-Agent: MyMusic-Installer" "${RELEASE_ENDPOINT}" 2>/dev/null || echo "")"
   
   DOWNLOAD_URL=""
   TARGET_VERSION=""
@@ -171,7 +190,7 @@ else
   if [ -n "${RELEASE_JSON}" ]; then
     DOWNLOAD_URL="$(echo "${RELEASE_JSON}" | grep -o 'https://github.com/[^"]*My\.Music\.[^"]*\.tar\.gz' | head -n 1 || true)"
     if [ -n "${DOWNLOAD_URL}" ]; then
-      TARGET_VERSION="$(echo "${DOWNLOAD_URL}" | sed -n 's/.*My\.Music\.\([0-9][0-9.]*\)\.tar\.gz/\1/p')"
+      TARGET_VERSION="$(echo "${DOWNLOAD_URL}" | sed -n 's/.*My\.Music\.\([0-9][0-9A-Za-z.-]*\)\.tar\.gz/\1/p')"
     fi
   fi
 

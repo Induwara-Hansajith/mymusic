@@ -4,17 +4,20 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 import 'package:just_audio/just_audio.dart';
+import '../../models/lyrics.dart';
 import '../../models/track.dart';
 import '../../providers/player_provider.dart';
 import '../../providers/library_provider.dart';
 import '../../providers/theme_provider.dart';
 import '../../services/download_service.dart';
+import '../../services/dynamic_lyrics_config.dart';
 import '../../services/lyrics_service.dart';
 import '../../services/storage_service.dart';
 import '../theme.dart';
 import '../screens/equalizer_screen.dart';
 import '../screens/settings_screen.dart';
 import 'desktop_widgets.dart';
+import 'dynamic_lyrics_studio_v5.dart';
 import 'thumb_image.dart';
 
 /// Complete Desktop `#nowPlayingOverlay` Stage with 3 tabs (`Now Playing`, `Lyrics`, `Up Next`),
@@ -48,25 +51,14 @@ class _NowPlayingSheetState extends State<NowPlayingSheet>
   static const MethodChannel _nativeChannel = MethodChannel('com.induw.mymusic/native');
   bool _keepAwakeActive = false;
 
-  static const Set<String> _validLyricsStyles = {
-    'random',
-    'cinematic',
-    'apple-music',
-    'verci-visual',
-    'verci-chat',
-    'verci-notifications',
-    'verci-fisheye',
-    'verci-code',
-    'verci-constellation',
-    'neon-pulse',
-    'vinyl-sleeve',
-    'waveform-beat',
-    'glass-focus',
-    'karaoke',
-    'minimal',
-  };
+  static Set<String> get _validLyricsStyles => DynamicLyricsConfig.allValidLyricStyles;
 
   static const List<String> _randomStylePool = [
+    'dynamic-stage',
+    'stl-spatial-roulette',
+    'stl-silk-vinyl',
+    'stl-sky-ring',
+    'stl-rainbow-party',
     'cinematic',
     'apple-music',
     'neon-pulse',
@@ -82,7 +74,12 @@ class _NowPlayingSheetState extends State<NowPlayingSheet>
   ];
 
   static const List<(String, String)> _quickStyleChips = [
-    ('cinematic', '✨ Cinematic'),
+    ('dynamic-stage', '✨ Studio v5'),
+    ('stl-spatial-roulette', '🎲 Roulette'),
+    ('stl-silk-vinyl', '💿 Silk Vinyl'),
+    ('stl-sky-ring', '🪐 Sky Ring'),
+    ('stl-rainbow-party', '🌈 Party'),
+    ('cinematic', '✨ Cosmic'),
     ('apple-music', '🎵 Blur'),
     ('neon-pulse', '⚡ Neon'),
     ('vinyl-sleeve', '💿 Vinyl'),
@@ -233,11 +230,17 @@ class _NowPlayingSheetState extends State<NowPlayingSheet>
     if (lowRes && _animCtrl.isAnimating) _animCtrl.stop();
     if (!lowRes && !_animCtrl.isAnimating) _animCtrl.repeat();
 
+    final isDynamicLyricsTab = _tab == 1 &&
+        DynamicLyricsConfig.isDynamicStudioStyle(theme.lyricsStyle);
+
     return Container(
-      height: MediaQuery.of(context).size.height * (_tab == 1 ? 0.985 : 0.96),
-      decoration: const BoxDecoration(
+      height: MediaQuery.of(context).size.height *
+          (isDynamicLyricsTab ? 1.0 : (_tab == 1 ? 0.985 : 0.96)),
+      decoration: BoxDecoration(
         color: AppTheme.bg,
-        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+        borderRadius: isDynamicLyricsTab
+            ? BorderRadius.zero
+            : const BorderRadius.vertical(top: Radius.circular(24)),
       ),
       clipBehavior: Clip.antiAlias,
       child: Stack(
@@ -798,29 +801,60 @@ class _NowPlayingSheetState extends State<NowPlayingSheet>
         ? _randomStylePool[track.id.hashCode.abs() % _randomStylePool.length]
         : safePrefStyle;
 
-    _syncLyricKeys(track.id, synced.length);
-    final justOpenedLyrics = _lastLyricsTab != 1;
-    _lastLyricsTab = 1;
-    if (synced.isNotEmpty) {
-      if (justOpenedLyrics) {
-        _userScrollingLyrics = false;
-        _resumeCenterTimer?.cancel();
-        final targetIdx = activeIdx >= 0 ? activeIdx : 0;
-        _lastCenteredLyricIdx = activeIdx;
-        _scheduleCenterActiveLyric(targetIdx, instant: true);
-      } else if (activeIdx >= 0 &&
-          activeIdx != _lastCenteredLyricIdx &&
-          !_userScrollingLyrics) {
-        _lastCenteredLyricIdx = activeIdx;
-        _scheduleCenterActiveLyric(activeIdx);
+    final isDynamicStyle = DynamicLyricsConfig.isDynamicStudioStyle(style);
+    final DynamicLyricsConfig activeDynConfig = () {
+      final preset = DynamicLyricsConfig.getPresetByStyleId(style);
+      if (preset != null) {
+        return preset.config.copyWith(
+          backdropMode: preset.styleId == 'stl-minecraft-hud'
+              ? 'hud'
+              : theme.dynamicLyricsConfig.backdropMode,
+          presetName: preset.name,
+        );
       }
+      return theme.dynamicLyricsConfig;
+    }();
+
+    if (!isDynamicStyle) {
+      _syncLyricKeys(track.id, synced.length);
+      final justOpenedLyrics = _lastLyricsTab != 1;
+      _lastLyricsTab = 1;
+      if (synced.isNotEmpty) {
+        if (justOpenedLyrics) {
+          _userScrollingLyrics = false;
+          _resumeCenterTimer?.cancel();
+          final targetIdx = activeIdx >= 0 ? activeIdx : 0;
+          _lastCenteredLyricIdx = activeIdx;
+          _scheduleCenterActiveLyric(targetIdx, instant: true);
+        } else if (activeIdx >= 0 &&
+            activeIdx != _lastCenteredLyricIdx &&
+            !_userScrollingLyrics) {
+          _lastCenteredLyricIdx = activeIdx;
+          _scheduleCenterActiveLyric(activeIdx);
+        }
+      }
+    } else {
+      _lastLyricsTab = 1;
     }
+
+    final displayLyrics = _translated
+        ? LyricsData(
+            synced: List.generate(
+              synced.length,
+              (i) => LyricLine(
+                timeSec: synced[i].timeSec,
+                text: _translatedLines[i] ?? synced[i].text,
+              ),
+            ),
+            plain: _translatedLines[0] ?? player.lyrics.plain,
+          )
+        : player.lyrics;
 
     return Padding(
       padding: const EdgeInsets.fromLTRB(12, 4, 12, 10),
       child: Column(
         children: [
-          // Style Picker + Translate + Timing Offset Controls
+          // Style Picker + Translate + Studio v5 Controls
           Row(
             children: [
               Expanded(
@@ -840,40 +874,77 @@ class _NowPlayingSheetState extends State<NowPlayingSheet>
                       borderSide: const BorderSide(color: AppTheme.glassBorder),
                     ),
                   ),
-                  items: const [
-                    DropdownMenuItem(value: 'random', child: Text('🔀 Auto-Randomize')),
-                    DropdownMenuItem(value: 'cinematic', child: Text('✨ My Music Cosmic Engine')),
-                    DropdownMenuItem(value: 'apple-music', child: Text('🎵 Apple Music Blur')),
-                    DropdownMenuItem(value: 'verci-visual', child: Text('✨ Verci Visual')),
-                    DropdownMenuItem(value: 'verci-chat', child: Text('💬 Verci iMessage')),
-                    DropdownMenuItem(value: 'verci-notifications', child: Text('📱 Lock-Screen')),
-                    DropdownMenuItem(value: 'verci-fisheye', child: Text('👁️ 3D Fisheye')),
-                    DropdownMenuItem(value: 'verci-code', child: Text('💻 Code Terminal')),
-                    DropdownMenuItem(value: 'verci-constellation', child: Text('🌌 Constellation')),
-                    DropdownMenuItem(value: 'neon-pulse', child: Text('⚡ Neon Synthwave')),
-                    DropdownMenuItem(value: 'vinyl-sleeve', child: Text('💿 Vinyl Liner')),
-                    DropdownMenuItem(value: 'waveform-beat', child: Text('📊 Beat Bars')),
-                    DropdownMenuItem(value: 'glass-focus', child: Text('🫧 Glass Spotlight')),
-                    DropdownMenuItem(value: 'karaoke', child: Text('🎤 Classic Karaoke')),
-                    DropdownMenuItem(value: 'minimal', child: Text('📄 Minimalist')),
+                  items: [
+                    const DropdownMenuItem(value: 'random', child: Text('🔀 Auto-Randomize')),
+                    const DropdownMenuItem(
+                        value: 'dynamic-stage', child: Text('✨ Dynamic Studio v5 (Custom)')),
+                    ...DynamicLyricsConfig.v5Presets.map(
+                      (p) => DropdownMenuItem(
+                        value: p.styleId,
+                        child: Text('✨ ${p.name}'),
+                      ),
+                    ),
+                    ...DynamicLyricsConfig.legacyPresets.map(
+                      (p) => DropdownMenuItem(
+                        value: p.styleId,
+                        child: Text('🎨 ${p.name}'),
+                      ),
+                    ),
+                    const DropdownMenuItem(
+                        value: 'cinematic', child: Text('✨ My Music Cosmic Engine')),
+                    const DropdownMenuItem(value: 'apple-music', child: Text('🎵 Apple Music Blur')),
+                    const DropdownMenuItem(value: 'verci-visual', child: Text('✨ Verci Visual')),
+                    const DropdownMenuItem(value: 'verci-chat', child: Text('💬 Verci iMessage')),
+                    const DropdownMenuItem(
+                        value: 'verci-notifications', child: Text('📱 Lock-Screen')),
+                    const DropdownMenuItem(value: 'verci-fisheye', child: Text('👁️ 3D Fisheye')),
+                    const DropdownMenuItem(value: 'verci-code', child: Text('💻 Code Terminal')),
+                    const DropdownMenuItem(
+                        value: 'verci-constellation', child: Text('🌌 Constellation')),
+                    const DropdownMenuItem(value: 'neon-pulse', child: Text('⚡ Neon Synthwave')),
+                    const DropdownMenuItem(value: 'vinyl-sleeve', child: Text('💿 Vinyl Liner')),
+                    const DropdownMenuItem(value: 'waveform-beat', child: Text('📊 Beat Bars')),
+                    const DropdownMenuItem(value: 'glass-focus', child: Text('🫧 Glass Spotlight')),
+                    const DropdownMenuItem(value: 'karaoke', child: Text('🎤 Classic Karaoke')),
+                    const DropdownMenuItem(value: 'minimal', child: Text('📄 Minimalist')),
                   ],
                   onChanged: (v) {
                     if (v != null) theme.setLyricsStyle(v);
                   },
                 ),
               ),
-              const SizedBox(width: 8),
+              const SizedBox(width: 6),
               OutlinedButton.icon(
                 style: OutlinedButton.styleFrom(
                   backgroundColor: _translated ? accent.withValues(alpha: 0.22) : AppTheme.bg3,
                   side: BorderSide(color: _translated ? accent : AppTheme.glassBorder),
-                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
+                  padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 9),
                 ),
                 icon: _translating
-                    ? const SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2))
-                    : Icon(Icons.translate_rounded, size: 15, color: _translated ? Colors.white : AppTheme.text),
-                label: Text(_translated ? 'Original' : 'Translate', style: const TextStyle(color: AppTheme.text, fontSize: 12)),
+                    ? const SizedBox(
+                        width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2))
+                    : Icon(Icons.translate_rounded,
+                        size: 15, color: _translated ? Colors.white : AppTheme.text),
+                label: Text(_translated ? 'Orig' : 'Trans',
+                    style: const TextStyle(color: AppTheme.text, fontSize: 11.5)),
                 onPressed: _translating ? null : () => _toggleTranslate(player, track),
+              ),
+              const SizedBox(width: 6),
+              OutlinedButton(
+                style: OutlinedButton.styleFrom(
+                  backgroundColor: isDynamicStyle ? accent.withValues(alpha: 0.22) : AppTheme.bg3,
+                  side: BorderSide(color: isDynamicStyle ? accent : AppTheme.glassBorder),
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
+                ),
+                onPressed: () => showDynamicStudioCustomizerSheet(
+                  context,
+                  initialConfig: activeDynConfig,
+                  albumAccent: accent,
+                  onApply: (next, {styleId}) =>
+                      theme.setDynamicLyricsConfig(next, styleId: styleId ?? 'dynamic-stage'),
+                ),
+                child: const Text('Studio v5',
+                    style: TextStyle(color: AppTheme.text, fontSize: 11.5, fontWeight: FontWeight.w700)),
               ),
             ],
           ),
@@ -951,9 +1022,35 @@ class _NowPlayingSheetState extends State<NowPlayingSheet>
 
           const SizedBox(height: 12),
 
-          // Lyrics Display: smooth GPU-animated transitions + active line centered always
+          // Lyrics Display: Studio v5 Multilingual Stage or Scrollable Preset View
           Expanded(
-            child: synced.isNotEmpty
+            child: isDynamicStyle
+                ? ClipRRect(
+                    borderRadius: BorderRadius.circular(16),
+                    child: DynamicLyricsStageV5(
+                      track: track,
+                      lyrics: displayLyrics,
+                      position: player.position,
+                      isPlaying: player.isPlaying,
+                      lyricOffsetMs: player.lyricOffsetMs,
+                      accentColor: accent,
+                      lowResourceMode: context.read<LibraryProvider>().lowResourceMode,
+                      config: activeDynConfig,
+                      onSeek: (d) => player.seek(d),
+                      onConfigChanged: (next, {styleId}) =>
+                          theme.setDynamicLyricsConfig(next, styleId: styleId),
+                      onOpenStudio: () => showDynamicStudioCustomizerSheet(
+                        context,
+                        initialConfig: activeDynConfig,
+                        albumAccent: accent,
+                        onApply: (next, {styleId}) => theme.setDynamicLyricsConfig(
+                          next,
+                          styleId: styleId ?? 'dynamic-stage',
+                        ),
+                      ),
+                    ),
+                  )
+                : synced.isNotEmpty
                 ? LayoutBuilder(
                     builder: (_, constraints) {
                       final padY = math.max(120.0, constraints.maxHeight * 0.42);

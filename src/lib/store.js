@@ -58,6 +58,45 @@ const DEFAULTS = () => ({
     crossfadeDuration: 6,
     fsViz: 'bokeh',
     lyricsStyle: 'random',
+    dynamicLyricsConfig: {
+      layout: 'random-spawn',
+      spawnSpread: 62,
+      clusterMode: 'line',
+      entrancePool: ['wave', 'pop', 'rise', 'silk-glide'],
+      motionPool: ['float', 'sway', 'pulse'],
+      entranceOverride: 'roulette',
+      motionOverride: 'roulette',
+      entrance: 'wave',
+      motion: 'float',
+      exit: 'drift-up',
+      bezier: [0.34, 1.56, 0.64, 1],
+      entranceDurMs: 400,
+      stageEnv: 'ambient',
+      backdropMode: 'app',
+      lyricBackdrop: 'none',
+      colorMode: 'accent',
+      accentColor: 'auto',
+      fontFamily: 'sans',
+      outline: false,
+      glowStrength: 'soft',
+      karaokeFill: true,
+      prevGhost: true,
+      nextPreview: true,
+      countdown: true,
+      notesAndSparkles: true,
+      beatShockwave: true,
+      spectrumBars: true,
+      sparkleAmount: 35,
+      partyMode: false,
+      fontScale: 1.0,
+      syncOffsetMs: 0,
+      presetName: 'Spatial Roulette'
+    },
+    discordPresence: true,
+    discordAppId: '',
+    discordShowTimestamps: true,
+    discordShowWhenPaused: false,
+    discordShowButtons: true,
     autoUpdate: true,
     outputDeviceId: 'default',
     lowResourceMode: false,
@@ -85,6 +124,108 @@ const DEFAULTS = () => ({
   }
 });
 
+
+const VALID_LYRICS_STYLES = [
+  'random', 'cinematic', 'apple-music', 'verci-visual', 'verci-chat', 'verci-notifications',
+  'verci-fisheye', 'verci-code', 'verci-constellation', 'karaoke', 'minimal',
+  'neon-pulse', 'vinyl-sleeve', 'waveform-beat', 'glass-focus',
+  'dynamic-stage',
+  'stl-spatial-roulette', 'stl-silk-vinyl', 'stl-sky-ring', 'stl-rainbow-per-line',
+  'stl-word-constellation', 'stl-tokyo-neon', 'stl-ghost-whisper', 'stl-bass-shake', 'stl-minimal-studio',
+  'stl-minecraft-hud', 'stl-kinetic-video', 'stl-alternate-sides', 'stl-typewriter-minimal',
+  'stl-pvp-words', 'stl-tiktok-stack', 'stl-scatter-ring', 'stl-kangetsu-beat',
+  'stl-rainbow-party', 'stl-cyber-terminal', 'stl-apple-glass'
+];
+
+function sanitizeDynamicLyricsConfig(raw, base) {
+  const src = (raw && typeof raw === 'object' && !Array.isArray(raw)) ? raw : {};
+  const out = { ...(base || DEFAULTS().settings.dynamicLyricsConfig) };
+  const validLayouts = ['random-spawn', 'center', 'tilted', 'random-tilt', 'alternate-sides', 'stack', 'words-plus', 'scatter', 'sky-ring'];
+  const validEntrances = ['pop', 'rise', 'wave', 'wave-down', 'typewriter', 'drop', 'zoom-blur', 'silk-glide', 'zoom-flash', 'fade'];
+  const validMotions = ['float', 'sway', 'pulse', 'orbit', 'bass-shake', 'chromatic'];
+  const validColorModes = ['accent', 'rainbow-flow', 'rainbow-line', 'solid', 'two-tone', 'rgb-cycle'];
+  const validStageEnvs = ['ambient', 'aurora', 'sunset', 'cyber', 'vinyl', 'oled'];
+  const validLyricBackdrops = ['none', 'glass', 'dark-pill', 'neon-frame'];
+
+  if ('layout' in src && validLayouts.includes(src.layout)) out.layout = src.layout;
+  if ('spawnSpread' in src) {
+    const n = Number(src.spawnSpread);
+    if (Number.isFinite(n)) out.spawnSpread = Math.round(Math.max(25, Math.min(82, n)));
+  }
+  if ('clusterMode' in src && ['line', 'word'].includes(src.clusterMode)) out.clusterMode = src.clusterMode;
+  if ('entrancePool' in src && Array.isArray(src.entrancePool)) {
+    const pool = [...new Set(src.entrancePool.filter(x => validEntrances.includes(x)))];
+    if (pool.length) out.entrancePool = pool;
+  }
+  if ('motionPool' in src && Array.isArray(src.motionPool)) {
+    const pool = [...new Set(src.motionPool.filter(x => validMotions.includes(x)))];
+    if (pool.length) out.motionPool = pool;
+  }
+  if ('entranceOverride' in src && (src.entranceOverride === 'roulette' || validEntrances.includes(src.entranceOverride))) {
+    out.entranceOverride = src.entranceOverride;
+  }
+  if ('motionOverride' in src && (src.motionOverride === 'roulette' || src.motionOverride === 'none' || validMotions.includes(src.motionOverride))) {
+    out.motionOverride = src.motionOverride;
+  }
+  if ('entrance' in src && validEntrances.includes(src.entrance)) {
+    out.entrance = src.entrance;
+    if (!('entranceOverride' in src)) out.entranceOverride = src.entrance;
+  }
+  if ('motion' in src && (src.motion === 'none' || validMotions.includes(src.motion))) {
+    out.motion = src.motion;
+    if (!('motionOverride' in src)) out.motionOverride = src.motion;
+  }
+  if ('prevGhost' in src) out.prevGhost = !!src.prevGhost;
+  if ('nextPreview' in src) out.nextPreview = !!src.nextPreview;
+  if ('countdown' in src) out.countdown = !!src.countdown;
+  if ('karaokeFill' in src) out.karaokeFill = !!src.karaokeFill;
+  if ('notesAndSparkles' in src) out.notesAndSparkles = !!src.notesAndSparkles;
+  if ('beatShockwave' in src) out.beatShockwave = !!src.beatShockwave;
+  if ('spectrumBars' in src) out.spectrumBars = !!src.spectrumBars;
+  if ('fontScale' in src) {
+    const n = Number(src.fontScale);
+    if (Number.isFinite(n)) out.fontScale = Math.round(Math.max(0.7, Math.min(1.4, n)) * 100) / 100;
+  }
+  if ('syncOffsetMs' in src) {
+    const n = Number(src.syncOffsetMs);
+    if (Number.isFinite(n)) out.syncOffsetMs = Math.round(Math.max(-500, Math.min(500, n)));
+  }
+  if ('exit' in src && ['drift-up', 'dissolve', 'drop-out', 'shrink'].includes(src.exit)) out.exit = src.exit;
+  if ('bezier' in src && Array.isArray(src.bezier) && src.bezier.length === 4) {
+    const nums = src.bezier.map(Number);
+    if (nums.every(Number.isFinite)) {
+      out.bezier = [
+        Math.round(Math.max(0, Math.min(1, nums[0])) * 100) / 100,
+        Math.round(Math.max(-0.6, Math.min(1.8, nums[1])) * 100) / 100,
+        Math.round(Math.max(0, Math.min(1, nums[2])) * 100) / 100,
+        Math.round(Math.max(-0.6, Math.min(1.8, nums[3])) * 100) / 100
+      ];
+    }
+  }
+  if ('entranceDurMs' in src) {
+    const n = Number(src.entranceDurMs);
+    if (Number.isFinite(n)) out.entranceDurMs = Math.round(Math.max(150, Math.min(800, n)));
+  }
+  if ('stageEnv' in src && validStageEnvs.includes(src.stageEnv)) out.stageEnv = src.stageEnv;
+  if ('backdropMode' in src && ['app', 'hud', 'clean'].includes(src.backdropMode)) out.backdropMode = src.backdropMode;
+  if ('lyricBackdrop' in src && validLyricBackdrops.includes(src.lyricBackdrop)) out.lyricBackdrop = src.lyricBackdrop;
+  if ('colorMode' in src && validColorModes.includes(src.colorMode)) out.colorMode = src.colorMode;
+  if ('accentColor' in src && typeof src.accentColor === 'string') {
+    const col = src.accentColor.trim().toLowerCase();
+    if (col === 'auto' || /^#[0-9a-f]{6}$/.test(col)) out.accentColor = col;
+  }
+  if ('fontFamily' in src && ['sans', 'pixel', 'serif', 'mono', 'script'].includes(src.fontFamily)) out.fontFamily = src.fontFamily;
+  if ('outline' in src) out.outline = !!src.outline;
+  if ('glowStrength' in src && ['none', 'soft', 'strong'].includes(src.glowStrength)) out.glowStrength = src.glowStrength;
+  if ('sparkleAmount' in src) {
+    const n = Number(src.sparkleAmount);
+    if (Number.isFinite(n)) out.sparkleAmount = Math.round(Math.max(0, Math.min(100, n)));
+  }
+  if ('partyMode' in src) out.partyMode = !!src.partyMode;
+  if ('presetName' in src && typeof src.presetName === 'string') out.presetName = src.presetName.trim().slice(0, 48) || 'Custom Mix';
+  return out;
+}
+
 function load() {
   if (data) return data;
   try {
@@ -99,6 +240,7 @@ function load() {
     data.settings = DEFAULTS().settings;
   } else {
     data.settings = { ...DEFAULTS().settings, ...data.settings };
+    data.settings.dynamicLyricsConfig = sanitizeDynamicLyricsConfig(data.settings.dynamicLyricsConfig, DEFAULTS().settings.dynamicLyricsConfig);
   }
   if (typeof data.settings.radio !== 'boolean') {
     data.settings.radio = true;
@@ -218,11 +360,10 @@ function mutate(p) {
         d.settings.crossfadeDuration = isNaN(num) ? 6 : Math.max(1, Math.min(15, Math.round(num)));
       }
       if ('fsViz' in patch && ['bokeh', 'stardust', 'bubbles', 'waves', 'off'].includes(patch.fsViz)) d.settings.fsViz = patch.fsViz;
-      if ('lyricsStyle' in patch && [
-        'random', 'cinematic', 'apple-music', 'verci-visual', 'verci-chat', 'verci-notifications',
-        'verci-fisheye', 'verci-code', 'verci-constellation', 'karaoke', 'minimal',
-        'neon-pulse', 'vinyl-sleeve', 'waveform-beat', 'glass-focus'
-      ].includes(patch.lyricsStyle)) d.settings.lyricsStyle = patch.lyricsStyle;
+      if ('lyricsStyle' in patch && VALID_LYRICS_STYLES.includes(patch.lyricsStyle)) d.settings.lyricsStyle = patch.lyricsStyle;
+      if ('dynamicLyricsConfig' in patch && patch.dynamicLyricsConfig && typeof patch.dynamicLyricsConfig === 'object') {
+        d.settings.dynamicLyricsConfig = sanitizeDynamicLyricsConfig(patch.dynamicLyricsConfig, d.settings.dynamicLyricsConfig);
+      }
       if ('autoUpdate' in patch) d.settings.autoUpdate = !!patch.autoUpdate;
       if ('outputDeviceId' in patch) d.settings.outputDeviceId = patch.outputDeviceId ? String(patch.outputDeviceId).slice(0, 200) : 'default';
       if ('lowResourceMode' in patch) d.settings.lowResourceMode = !!patch.lowResourceMode;
@@ -237,6 +378,14 @@ function mutate(p) {
       if ('djReverbLevel' in patch) d.settings.djReverbLevel = Math.max(0, Math.min(0.6, Number(patch.djReverbLevel) ?? 0.25));
       if ('eqModalTab' in patch && ['dj', 'eq', 'automix'].includes(patch.eqModalTab)) d.settings.eqModalTab = patch.eqModalTab;
       if ('sidebarCollapsed' in patch) d.settings.sidebarCollapsed = !!patch.sidebarCollapsed;
+      if ('discordPresence' in patch) d.settings.discordPresence = !!patch.discordPresence;
+      if ('discordAppId' in patch) {
+        const cleanedId = String(patch.discordAppId == null ? '' : patch.discordAppId).replace(/\s+/g, '');
+        if (cleanedId === '' || /^\d{17,22}$/.test(cleanedId)) d.settings.discordAppId = cleanedId;
+      }
+      if ('discordShowTimestamps' in patch) d.settings.discordShowTimestamps = !!patch.discordShowTimestamps;
+      if ('discordShowWhenPaused' in patch) d.settings.discordShowWhenPaused = !!patch.discordShowWhenPaused;
+      if ('discordShowButtons' in patch) d.settings.discordShowButtons = !!patch.discordShowButtons;
       break;
     }
     case 'stats.record': {

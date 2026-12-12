@@ -4,6 +4,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../models/track.dart';
 import '../models/playlist.dart';
 import '../models/ytm_models.dart';
+import 'dynamic_lyrics_config.dart';
 
 class PlaybackSession {
   final Track track;
@@ -415,7 +416,10 @@ class StorageService {
       'automixMode': map['automixMode'] as String? ?? 'smart',
       'automixDuration': map['automixDuration'] ?? 'auto',
       'crossfadeDuration': (map['crossfadeDuration'] as num?)?.toInt() ?? 6,
-      'lyricsStyle': map['lyricsStyle'] as String? ?? 'random',
+      'lyricsStyle': DynamicLyricsConfig.allValidLyricStyles.contains(map['lyricsStyle'])
+          ? map['lyricsStyle'] as String
+          : 'random',
+      'dynamicLyricsConfig': DynamicLyricsConfig.fromJson(map['dynamicLyricsConfig']).toJson(),
       'notifLyrics': map['notifLyrics'] as bool? ?? true,
       'notifViz': map['notifViz'] as String? ?? 'random',
       'dj8DMode': map['dj8DMode'] as String? ?? 'off',
@@ -428,6 +432,10 @@ class StorageService {
       'lowResourceMode': map['lowResourceMode'] as bool? ??
           (prefs.getBool('setting_low_resource') ?? false),
       'discordPresence': map['discordPresence'] as bool? ?? true,
+      'discordAppId': DynamicLyricsConfig.sanitizeDiscordAppId(map['discordAppId']),
+      'discordShowTimestamps': map['discordShowTimestamps'] as bool? ?? true,
+      'discordShowWhenPaused': map['discordShowWhenPaused'] as bool? ?? false,
+      'discordShowButtons': map['discordShowButtons'] as bool? ?? true,
       'autoUpdate': map['autoUpdate'] as bool? ?? true,
       'updateDeferredVersion': map['updateDeferredVersion'] as String? ?? '',
       'outputDeviceName':
@@ -437,18 +445,42 @@ class StorageService {
 
   Future<void> patchSettings(Map<String, dynamic> patch) async {
     final cur = getSettingsMap();
-    cur.addAll(patch);
+    final safePatch = Map<String, dynamic>.from(patch);
+    if (safePatch.containsKey('lyricsStyle')) {
+      final st = safePatch['lyricsStyle']?.toString() ?? '';
+      if (!DynamicLyricsConfig.allValidLyricStyles.contains(st)) {
+        safePatch.remove('lyricsStyle');
+      }
+    }
+    if (safePatch.containsKey('dynamicLyricsConfig')) {
+      safePatch['dynamicLyricsConfig'] =
+          DynamicLyricsConfig.fromJson(safePatch['dynamicLyricsConfig']).toJson();
+    }
+    if (safePatch.containsKey('discordAppId')) {
+      final rawId = (safePatch['discordAppId'] ?? '').toString().replaceAll(RegExp(r'\s+'), '');
+      if (rawId.isEmpty) {
+        safePatch['discordAppId'] = '';
+      } else {
+        final clean = DynamicLyricsConfig.sanitizeDiscordAppId(rawId);
+        if (clean.isEmpty) {
+          safePatch.remove('discordAppId');
+        } else {
+          safePatch['discordAppId'] = clean;
+        }
+      }
+    }
+    cur.addAll(safePatch);
     await prefs.setString('mymusic_settings_map', jsonEncode(cur));
-    if (patch.containsKey('lowResourceMode')) {
+    if (safePatch.containsKey('lowResourceMode')) {
       await prefs.setBool(
         'setting_low_resource',
-        patch['lowResourceMode'] == true,
+        safePatch['lowResourceMode'] == true,
       );
     }
-    if (patch.containsKey('speed')) {
+    if (safePatch.containsKey('speed')) {
       await prefs.setDouble(
         'setting_speed',
-        (patch['speed'] as num?)?.toDouble() ?? 1.0,
+        (safePatch['speed'] as num?)?.toDouble() ?? 1.0,
       );
     }
   }

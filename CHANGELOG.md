@@ -2,6 +2,22 @@
 
 All notable releases for My Music (Desktop for Windows and Linux, and Android via `mobile/`) follow semantic version tags in git.
 
+## [1.4.0-beta.1] - 2026-12-12
+
+### Added
+- **Unlimited Paginated Search (Desktop & Android):** Removed the ~30-result cap across YouTube Music InnerTube queries (`src/lib/ytm.js`, `ytm:search-more` IPC, `mobile/lib/services/ytm_innertube_service.dart`, `youtube_service.dart`, and `search_provider.dart`). Initial queries fetch extra continuation pages automatically, and both UIs append infinite-scroll pages plus manual Load More triggers with live result counters.
+- **Dynamic Lyrics Studio v5 (Multilingual Edition) on Desktop & Android:** Added `DynamicLyricsEngine` (`src/renderer/dynamic-lyrics-engine.js`) and Flutter `DynamicLyricsStageV5` / `DynamicLyricsConfig` (`mobile/lib/ui/widgets/dynamic_lyrics_studio_v5.dart`, `mobile/lib/services/dynamic_lyrics_config.dart`) featuring Indic ligature-safe Sinhala/Tamil/Hindi grapheme cluster tokenization, Spatial Roulette (`random-spawn`) & `3D Sky Ring` across 9 stage layouts, 12 v5 presets + 8 legacy presets, 6 ambient lighting environments, 4 lyric backdrops, 60fps karaoke sweeps, draggable Cubic-Bezier timing curve editor, `.LRC` timeline drawer, and `STL5:` / `STL2:` share codes.
+- **Discord Rich Presence & Mobile Cloud Sync Parity:** Added configurable `DiscordPresenceManager` (`src/lib/discord-presence.js`) with live IPC connection states (`needs-id`, `no-discord`, `rejected`, `connecting`, `connected`, `off`), Application ID management in Settings across both apps, and bi-directional Supabase cloud sync for `dynamicLyricsConfig`, extended `lyricsStyle` presets, `discordAppId`, timestamps, paused state, and buttons (`src/lib/auth-sync.js`, `mobile/lib/services/auth_sync_service.dart`).
+- **Pre-Release Beta Updater & Installer Support:** Added SemVer pre-release comparison (`src/lib/semver.js`, `mobile/lib/services/app_update_service.dart`), Linux `install.sh --beta` flag, and isolated pre-release discovery so beta builds update to newer betas/releases without affecting stable `v1.3.4` users.
+
+### Fixed
+- **Edge-to-Edge Fullscreen Overlay:** Removed the dark inset bezel (`#fs-view-lyrics::before`) and expanded fullscreen gradients and container padding to window corners on Desktop (`src/renderer/styles.css`) and full-bleed `NowPlayingSheet` mode on Mobile.
+- **Pre-Cache Stream Cleanup & APK Regex:** Attached early `WriteStream` error guards and clean flush before unlinking truncated `.part` files in `src/lib/precache.js`, and stripped `.full.apk` suffixes before parsing pre-release APK version tags in `mobile/lib/services/app_update_service.dart`.
+
+### Verified
+- Desktop: `npm run check` (`18` source files), `61/61` Node unit tests (`15` suites including `test-search-pagination.mjs`, `test-dynamic-lyrics.mjs`, `test-discord-presence.mjs`, `test-updater-semver.mjs`), `node test/test-features.mjs`, `npm run smoke`, and sequential CDP integration suites (`test-updater.mjs`, `test-nowplaying-overlay.mjs`, `test-ambient-theme.mjs`) passed.
+- Mobile: `flutter analyze` (`0` issues) and `43/43` `flutter test` cases passed.
+
 ## [1.3.4] - 2026-12-11
 
 ### Added

@@ -1169,7 +1169,7 @@ class AuthSyncService extends ChangeNotifier {
               'settings': merged['settings'],
               'play_stats': merged['playStats'],
               'lyrics_offsets': merged['lyricsOffsets'],
-              'client_version': '1.3.4-android',
+              'client_version': '1.4.0-beta.1-android',
               'updated_at': DateTime.now().toUtc().toIso8601String(),
             }),
           )
@@ -1222,7 +1222,7 @@ class AuthSyncService extends ChangeNotifier {
               'settings': local['settings'],
               'play_stats': local['playStats'],
               'lyrics_offsets': local['lyricsOffsets'],
-              'client_version': '1.3.4-android',
+              'client_version': '1.4.0-beta.1-android',
               'updated_at': DateTime.now().toUtc().toIso8601String(),
             }),
           )
@@ -1395,11 +1395,19 @@ class AuthSyncService extends ChangeNotifier {
       'viz',
       'fsViz',
       'lyricsStyle',
+      'dynamicLyricsConfig',
+      'discordPresence',
+      'discordShowTimestamps',
+      'discordShowWhenPaused',
+      'discordShowButtons',
     ]) {
       if (remoteSettings.containsKey(k) && remoteSettings[k] != null) {
         mergedSettings[k] = remoteSettings[k];
       }
     }
+    final localDiscordId = (localSettings['discordAppId'] ?? '').toString().trim();
+    final remoteDiscordId = (remoteSettings['discordAppId'] ?? '').toString().trim();
+    mergedSettings['discordAppId'] = localDiscordId.isNotEmpty ? localDiscordId : remoteDiscordId;
 
     // 4. PlayStats merge
     final localStats = Map<String, dynamic>.from(local['playStats'] as Map? ?? {});

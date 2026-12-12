@@ -307,11 +307,14 @@ class PreCacheStore {
               resolve({ ok: ok && !failed && res.complete !== false, chunkBytes });
             };
             res.on('data', (chunk) => {
+              if (!ws || ws.destroyed || ws.writableEnded) return;
               downloaded += chunk.length;
               chunkBytes += chunk.length;
               if (!ws.write(chunk)) {
                 res.pause();
-                ws.once('drain', () => res.resume());
+                ws.once('drain', () => {
+                  if (!res.destroyed) res.resume();
+                });
               }
             });
             res.on('aborted', () => { failed = true; settle(false); });
@@ -344,6 +347,8 @@ class PreCacheStore {
         }
 
         ws = fs.createWriteStream(partPath);
+        let wsErr = null;
+        ws.on('error', (err) => { wsErr = err; });
         const firstTransfer = await pipeResponse(firstRes);
         let fullyCompleted = firstTransfer.ok && (expectedTotal <= 0 || downloaded >= expectedTotal);
 
@@ -397,10 +402,13 @@ class PreCacheStore {
         }
 
         await new Promise((resolve, reject) => {
-          ws.on('finish', resolve);
-          ws.on('error', reject);
+          if (wsErr) return reject(wsErr);
+          if (ws.closed || ws.destroyed) return resolve();
+          ws.once('finish', resolve);
+          ws.once('error', reject);
           ws.end();
         });
+        if (wsErr) throw wsErr;
 
         if (!fullyCompleted || downloaded < MIN_VALID_BYTES || (expectedTotal > 0 && downloaded < expectedTotal)) {
           try { fs.unlinkSync(partPath); } catch {}
@@ -434,7 +442,15 @@ class PreCacheStore {
         this.saveIndex();
         return { ...this.entries.get(key), filePath: finalPath };
       } catch {
-        if (ws) { try { ws.destroy(); } catch {} }
+        if (ws && !ws.closed) {
+          await new Promise((resolve) => {
+            const done = () => resolve();
+            ws.once('close', done);
+            ws.once('error', done);
+            try { ws.end(); } catch { try { ws.destroy(); } catch {} done(); }
+            setTimeout(() => { try { ws.destroy(); } catch {} resolve(); }, 500);
+          });
+        }
         try { fs.unlinkSync(partPath); } catch {}
         return null;
       } finally {

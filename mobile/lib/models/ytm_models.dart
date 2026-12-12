@@ -171,6 +171,7 @@ class YtmSearchResult {
   final List<YtmAlbum> albums;
   final List<YtmArtist> artists;
   final List<YtmPlaylistRef> playlists;
+  final String? continuation;
 
   const YtmSearchResult({
     this.songs = const [],
@@ -178,6 +179,7 @@ class YtmSearchResult {
     this.albums = const [],
     this.artists = const [],
     this.playlists = const [],
+    this.continuation,
   });
 }
 

@@ -51,8 +51,8 @@ class AppUpdateService extends ChangeNotifier {
   final http.Client _http = http.Client();
   final StorageService _storage = StorageService();
 
-  String _currentVersion = '1.3.4';
-  int _currentVersionCode = 134;
+  String _currentVersion = '1.4.0-beta.1';
+  int _currentVersionCode = 140;
   UpdateStatus _status = UpdateStatus.idle;
   AndroidReleaseInfo? _availableRelease;
   double _progress = 0.0;
@@ -80,44 +80,78 @@ class AppUpdateService extends ChangeNotifier {
   bool get lastCheckManual => _lastCheckManual;
   bool get autoUpdateEnabled => _storage.getSettingsMap()['autoUpdate'] != false;
 
+  static ({List<int> core, List<dynamic> pre}) _splitSemverParts(String ver) {
+    final clean = ver.trim().replaceAll(RegExp(r'^[^\d]*'), '').split('+').first;
+    final dashIdx = clean.indexOf('-');
+    final coreStr = dashIdx >= 0 ? clean.substring(0, dashIdx) : clean;
+    final preStr = dashIdx >= 0 ? clean.substring(dashIdx + 1) : '';
+    final core = coreStr.split('.').map((n) => int.tryParse(n) ?? 0).toList();
+    final pre = preStr.isEmpty
+        ? <dynamic>[]
+        : preStr.split('.').map<dynamic>((part) => int.tryParse(part) ?? part).toList();
+    return (core: core, pre: pre);
+  }
+
   static bool isNewerVersion(String remote, String local) {
-    final pRemote = remote
-        .replaceAll(RegExp(r'^[^\d]*'), '')
-        .split('+')
-        .first
-        .split('.')
-        .map((n) => int.tryParse(n) ?? 0)
-        .toList();
-    final pLocal = local
-        .replaceAll(RegExp(r'^[^\d]*'), '')
-        .split('+')
-        .first
-        .split('.')
-        .map((n) => int.tryParse(n) ?? 0)
-        .toList();
-    final len = pRemote.length > pLocal.length ? pRemote.length : pLocal.length;
-    for (int i = 0; i < len; i++) {
-      final r = i < pRemote.length ? pRemote[i] : 0;
-      final l = i < pLocal.length ? pLocal[i] : 0;
-      if (r > l) return true;
-      if (r < l) return false;
+    final r = _splitSemverParts(remote);
+    final l = _splitSemverParts(local);
+    final coreLen = r.core.length > l.core.length ? r.core.length : l.core.length;
+    for (int i = 0; i < coreLen; i++) {
+      final rv = i < r.core.length ? r.core[i] : 0;
+      final lv = i < l.core.length ? l.core[i] : 0;
+      if (rv > lv) return true;
+      if (rv < lv) return false;
+    }
+    if (r.pre.isEmpty && l.pre.isNotEmpty) return true;
+    if (r.pre.isNotEmpty && l.pre.isEmpty) return false;
+    final preLen = r.pre.length > l.pre.length ? r.pre.length : l.pre.length;
+    for (int i = 0; i < preLen; i++) {
+      if (i >= r.pre.length) return false;
+      if (i >= l.pre.length) return true;
+      final ra = r.pre[i];
+      final la = l.pre[i];
+      if (ra is int && la is int) {
+        if (ra > la) return true;
+        if (ra < la) return false;
+      } else if (ra is int) {
+        return false;
+      } else if (la is int) {
+        return true;
+      } else {
+        final cmp = ra.toString().compareTo(la.toString());
+        if (cmp > 0) return true;
+        if (cmp < 0) return false;
+      }
     }
     return false;
   }
 
-  static AndroidReleaseInfo? parseLatestMobileRelease(List<dynamic> releases) {
+  static AndroidReleaseInfo? parseLatestMobileRelease(
+    List<dynamic> releases, {
+    bool allowPrerelease = true,
+  }) {
     for (final raw in releases) {
       if (raw is! Map) continue;
       if (raw['draft'] == true) continue;
+      if (raw['prerelease'] == true && !allowPrerelease) continue;
       final assets = raw['assets'] as List? ?? [];
       for (final assetRaw in assets) {
         if (assetRaw is! Map) continue;
         final name = assetRaw['name']?.toString() ?? '';
         if (!name.toLowerCase().endsWith('.apk')) continue;
-        final versionPattern = RegExp(r'([0-9]+(?:\.[0-9]+){2,3})');
-        final m = versionPattern.firstMatch(name) ??
-            versionPattern
-                .firstMatch(raw['name']?.toString() ?? '');
+        final cleanName = name.replaceFirst(
+          RegExp(
+            r'(?:[.-]full|[.-]universal|[.-]arm64-v8a|[.-]armeabi-v7a)?\.apk$',
+            caseSensitive: false,
+          ),
+          '',
+        );
+        final versionPattern = RegExp(
+          r'([0-9]+(?:\.[0-9]+){2,3}(?:-[0-9A-Za-z]+(?:\.[0-9A-Za-z]+)*)?)',
+        );
+        final m = versionPattern.firstMatch(cleanName) ??
+            versionPattern.firstMatch(raw['name']?.toString() ?? '') ??
+            versionPattern.firstMatch(raw['tag_name']?.toString() ?? '');
         if (m == null) continue;
         final url = assetRaw['browser_download_url']?.toString() ?? '';
         if (url.isEmpty) continue;
@@ -294,7 +328,10 @@ class AppUpdateService extends ChangeNotifier {
         throw Exception('Unexpected GitHub releases payload');
       }
 
-      final latest = parseLatestMobileRelease(decoded);
+      final latest = parseLatestMobileRelease(
+        decoded,
+        allowPrerelease: _currentVersion.contains('-'),
+      );
       if (latest == null || !isNewerVersion(latest.version, _currentVersion)) {
         _availableRelease = null;
         _status = UpdateStatus.upToDate;

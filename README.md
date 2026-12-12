@@ -2,8 +2,8 @@
   <img src="docs/assets/banner.png" alt="My Music banner" width="100%" />
 
   <p>
-    <a href="https://github.com/Induwara-Hansajith/mymusic/releases/tag/v1.3.4">
-      <img src="https://img.shields.io/badge/release-v1.3.4-f2529c?style=for-the-badge" alt="Release v1.3.4" />
+    <a href="https://github.com/Induwara-Hansajith/mymusic/releases/tag/v1.4.0-beta.1">
+      <img src="https://img.shields.io/badge/beta-v1.4.0--beta.1-f2529c?style=for-the-badge" alt="Pre-Release Beta v1.4.0-beta.1" />
     </a>
     <a href="LICENSE">
       <img src="https://img.shields.io/badge/license-MIT-9d5df5?style=for-the-badge" alt="MIT License" />
@@ -30,44 +30,44 @@
 
 | Capability | Desktop (Windows and Linux) | Mobile (Android) |
 | --- | --- | --- |
-| Catalog and search | Instant InnerTube search across songs, videos, albums, artists, and playlists (`youtubei.js`) | InnerTube catalog search, home shelves, album/artist views, and search radio (`ytm_innertube_service.dart`) |
+| Catalog and search | Unlimited InnerTube continuation search across songs, videos, albums, artists, and playlists (`youtubei.js`) | Unlimited paginated InnerTube catalog search, home shelves, album/artist views, and search radio (`ytm_innertube_service.dart`) |
 | Adaptive bandwidth and pre-cache | `Auto`, `Low`, `Medium`, `High` tiers; Next `5` or `10` queue pre-cache with `300 MB` / `120 MB` LRU limit and HTTP `Range` resume | Same quality modes (`90 MB` / `200 MB` cache) with `Range` resume, `512 KB` 403 chunk fallback, and byte-count verification |
 | Mid-track continuity | Loopback `127.0.0.1` proxy resume (`25s` timeout) plus `9s` stall and premature-end recovery | ExoPlayer `AndroidLoadControl` (`60s`/`150s` buffers), focus-safe ducking, `AudioManager.isMusicActive` recovery, and `15s` proxy retries |
 | Mixing and spatial DSP | Dual-deck equal-power AutoMix, 10-band EQ with soft-knee limiter, bass boost, and Live DJ Studio 8D HRTF spatializer | AutoMix crossfades, multi-band EQ controls, bass boost, Ear-to-Ear 8D spatial mode, and dynamic artwork theming |
-| Lyrics and visualizers | Cosmic Engine emotion typography (`src/renderer/cosmic-engine.js`), LRCLIB sync, seek-on-click, line translation, 5 canvas visualizers | Live centered synced lyrics, persistent offsets, notification panel lyrics, and animated PNG particle/random visualizers |
+| Lyrics and visualizers | Dynamic Lyrics Studio v5 (Multilingual Indic cluster tokenizer, 9 layouts, Spatial Roulette, STL5 presets, Cubic-Bezier curve editor), Cosmic Engine, LRCLIB sync, seek-on-click, 5 visualizers | Dynamic Lyrics Studio v5 (`DynamicLyricsStageV5`, Sinhala/Tamil/Hindi ligature clusters, STL5 customizer), Cosmic Engine, persistent offsets, notification panel lyrics, animated PNG visualizers |
 | Offline library and import | ID3/cover-embedded downloads via `yt-dlp`, CSV and Spotify playlist import (`src/lib/importer.js`) | In-app offline track downloads, local cache playback, and playlist import |
-| Cloud sync and presence | Supabase library sync with Google OAuth and email login, Discord Rich Presence, mini floating window, tray controls | Supabase OAuth PKCE loopback sign-in with Cloudflare/Google DNS-over-HTTPS fallback and library merge sync |
-| App updates | Windows NSIS background updater (`latest.yml`) and Linux `mymusic --update` CLI/in-app updater | Built-in GitHub Releases APK update checker and installer prompt (`app_update_service.dart`) |
+| Cloud sync and presence | Supabase library & Studio v5 sync with Google OAuth/email login, configurable Discord Rich Presence IPC (`discordAppId`), mini floating window, tray controls | Supabase OAuth PKCE loopback sign-in with Cloudflare/Google DNS-over-HTTPS fallback and cloud sync parity (`dynamicLyricsConfig` + Discord settings) |
+| App updates | Windows NSIS background updater (`beta.yml` / `latest.yml`) and Linux `mymusic --update` CLI/in-app updater | Built-in GitHub Releases APK update checker with SemVer pre-release channel isolation (`app_update_service.dart`) |
 
 ## Install and download
 
-All release binaries are published on [GitHub Releases](https://github.com/Induwara-Hansajith/mymusic/releases/tag/v1.3.4) with cryptographic hashes in `SHA256SUMS.txt`.
+Latest pre-release beta binaries are published on [GitHub Releases (`v1.4.0-beta.1`)](https://github.com/Induwara-Hansajith/mymusic/releases/tag/v1.4.0-beta.1) with cryptographic hashes in `SHA256SUMS.txt` (stable `v1.3.4` remains available under Releases).
 
 ### Windows (64-bit)
 
-- **Installer (recommended):** Download `My.Music.Setup.1.3.4.exe` from the [v1.3.4 release](https://github.com/Induwara-Hansajith/mymusic/releases/tag/v1.3.4) for Start Menu integration and automatic background updates via `latest.yml`.
-- **Portable executable:** Download `My.Music.Portable.1.3.4.exe` to run without installation.
-- **Portable archive:** Download `My.Music-1.3.4-win.zip` to extract manually.
+- **Installer (recommended):** Download `My.Music.Setup.1.4.0-beta.1.exe` from the [v1.4.0-beta.1 pre-release](https://github.com/Induwara-Hansajith/mymusic/releases/tag/v1.4.0-beta.1) for Start Menu integration and automatic background updates via `beta.yml` / `latest.yml`.
+- **Portable executable:** Download `My.Music.Portable.1.4.0-beta.1.exe` to run without installation.
+- **Portable archive:** Download `My.Music-1.4.0-beta.1-win.zip` to extract manually.
 
 Windows installers are signed with a self-signed Authenticode certificate (`CN=My Music (induw)`). See [Certificates and verification](#certificates-and-verification) for thumbprint verification steps.
 
 ### Linux (64-bit, `glibc 2.31+`)
 
-Run the one-line user-space installer (no `sudo` required):
+Run the user-space installer (pass `--beta` to track pre-release beta builds, or omit it for latest stable):
 
 ```bash
-curl -fsSL https://github.com/Induwara-Hansajith/mymusic/releases/download/v1.3.4/install.sh | bash
+curl -fsSL https://github.com/Induwara-Hansajith/mymusic/releases/download/v1.4.0-beta.1/install.sh | bash -s -- --beta
 ```
 
-This script downloads `My.Music.1.3.4.tar.gz`, installs it under `~/.local/share/mymusic`, registers the `mymusic` CLI launcher and desktop entry, and supports updates with `mymusic --update`. To uninstall, run `mymusic --uninstall`.
+This script downloads `My.Music.1.4.0-beta.1.tar.gz`, installs it under `~/.local/share/mymusic`, registers the `mymusic` CLI launcher and desktop entry, and supports updates with `mymusic --update`. Also published: `My.Music.1.4.0-beta.1.deb` (Debian/Ubuntu) and `dist/arch` packaging files. To uninstall, run `mymusic --uninstall`.
 
-For manual portable extraction, unpack `My.Music.1.3.4.tar.gz` and launch `./mymusic`.
+For manual portable extraction, unpack `My.Music.1.4.0-beta.1.tar.gz` and launch `./mymusic`.
 
 ### Android (Android 7.0 / API 24+)
 
-Download the universal APK from the [v1.3.4 release](https://github.com/Induwara-Hansajith/mymusic/releases/tag/v1.3.4):
+Download the universal APK from the [v1.4.0-beta.1 pre-release](https://github.com/Induwara-Hansajith/mymusic/releases/tag/v1.4.0-beta.1):
 
-- [My.Music.Mobile.1.3.4.full.apk](https://github.com/Induwara-Hansajith/mymusic/releases/download/v1.3.4/My.Music.Mobile.1.3.4.full.apk)
+- [My.Music.Mobile.1.4.0-beta.1.full.apk](https://github.com/Induwara-Hansajith/mymusic/releases/download/v1.4.0-beta.1/My.Music.Mobile.1.4.0-beta.1.full.apk)
 
 See the [Mobile README](mobile/README.md) for mobile-specific architecture, notification visualizer settings, and Flutter build steps.
 
@@ -101,8 +101,8 @@ To verify downloaded artifacts locally:
 
 ```powershell
 # Windows: check Authenticode signature and file SHA-256
-Get-AuthenticodeSignature .\My.Music.Setup.1.3.4.exe
-Get-FileHash -Algorithm SHA256 .\My.Music.Setup.1.3.4.exe
+Get-AuthenticodeSignature .\My.Music.Setup.1.4.0-beta.1.exe
+Get-FileHash -Algorithm SHA256 .\My.Music.Setup.1.4.0-beta.1.exe
 ```
 
 ```bash
@@ -110,7 +110,7 @@ Get-FileHash -Algorithm SHA256 .\My.Music.Setup.1.3.4.exe
 sha256sum --ignore-missing -c SHA256SUMS.txt
 
 # Android APK: inspect certificate fingerprint
-keytool -printcert -jarfile My.Music.Mobile.1.3.4.full.apk
+keytool -printcert -jarfile My.Music.Mobile.1.4.0-beta.1.full.apk
 ```
 
 Private signing keys (`build/cert.pfx`, `*.jks`, `*.keystore`) are excluded from version control via `.gitignore` and never stored in the repository.
@@ -149,8 +149,8 @@ npm run check
 # Live YouTube Music / stream / search / lyrics smoke test
 npm run smoke
 
-# Desktop unit test suites (9 files, 43 tests)
-node --test test/test-auth-sync.mjs test/test-automix.mjs test/test-background-updater.mjs test/test-bandwidth-precache.mjs test/test-cover-quality.mjs test/test-lyrics-styles.mjs test/test-smooth-bass.mjs test/test-sonara-engine.mjs test/test-track-change-lyrics.mjs
+# Desktop unit test suites (15 files, 61 tests)
+node --test test/test-auth-sync.mjs test/test-automix.mjs test/test-background-updater.mjs test/test-bandwidth-precache.mjs test/test-cover-quality.mjs test/test-discord-presence.mjs test/test-dynamic-lyrics.mjs test/test-loading-splash.mjs test/test-lyrics-styles.mjs test/test-search-pagination.mjs test/test-smooth-bass.mjs test/test-sonara-engine.mjs test/test-track-change-lyrics.mjs test/test-updater-semver.mjs test/test-yt-dlp-path.mjs
 
 # Desktop downloader, CSV importer, and 10-band EQ checks
 node test/test-features.mjs
@@ -205,7 +205,7 @@ mymusic/
 | --- | --- |
 | [SECURITY.md](SECURITY.md) | Code-signing certificates, `SHA256SUMS.txt` verification, Electron CSP/IPC boundaries, and vulnerability reporting |
 | [REFERENCES.md](REFERENCES.md) | Complete catalog of npm/Flutter dependencies, upstream APIs, RFC standards, and DSP algorithms |
-| [CHANGELOG.md](CHANGELOG.md) | Release history from `v1.1.8` through `v1.3.4` |
+| [CHANGELOG.md](CHANGELOG.md) | Release history from `v1.1.8` through `v1.4.0-beta.1` |
 | [CONTRIBUTING.md](CONTRIBUTING.md) | Setup steps, test commands, and dot-delimited release naming conventions |
 | [mobile/README.md](mobile/README.md) | Flutter Android architecture, notification visualizers, load control, and APK builds |
 | [android/README.md](android/README.md) | Legacy Kotlin/Compose Android reference (`v1.1.8`) |

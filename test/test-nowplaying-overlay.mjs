@@ -1,9 +1,13 @@
 // test/test-nowplaying-overlay.mjs
 // Automated E2E verification for the Expandable Full-Screen Now Playing Overlay
 import { spawn } from 'child_process';
+import fs from 'fs';
+import os from 'os';
 import path from 'path';
+import { createRequire } from 'module';
 import { fileURLToPath } from 'url';
 
+const require = createRequire(import.meta.url);
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const appRoot = path.resolve(__dirname, '..');
 const PORT = 9223;
@@ -40,6 +44,12 @@ class CdpClient {
       this.ws = new WebSocket(this.wsUrl);
       this.ws.onopen = () => resolve();
       this.ws.onerror = (err) => reject(err);
+      this.ws.onclose = () => {
+        for (const cb of this.callbacks.values()) {
+          cb.reject(new Error('CDP WebSocket closed unexpectedly'));
+        }
+        this.callbacks.clear();
+      };
       this.ws.onmessage = (event) => {
         try {
           const msg = JSON.parse(event.data);
@@ -83,10 +93,10 @@ class CdpClient {
 
 async function run() {
   console.log('[TEST] Starting Electron for Now Playing Overlay verification...');
-  const electronBin = path.join(appRoot, 'node_modules', '.bin', process.platform === 'win32' ? 'electron.cmd' : 'electron');
-  const child = spawn(electronBin, ['.', `--remote-debugging-port=${PORT}`], {
+  const electronBin = require('electron');
+  const tmpUserData = fs.mkdtempSync(path.join(os.tmpdir(), 'mymusic_overlay_test_'));
+  const child = spawn(electronBin, ['.', `--user-data-dir=${tmpUserData}`, `--remote-debugging-port=${PORT}`], {
     cwd: appRoot,
-    shell: true,
     stdio: 'pipe'
   });
 
@@ -286,6 +296,7 @@ async function run() {
         child.kill('SIGTERM');
       }
     }
+    setTimeout(() => { try { fs.rmSync(tmpUserData, { recursive: true, force: true }); } catch {} }, 300);
   }
 }
 

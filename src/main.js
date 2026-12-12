@@ -13,6 +13,8 @@ const precache = require('./lib/precache');
 const downloader = require('./lib/downloader');
 const importer = require('./lib/importer');
 const authSync = require('./lib/auth-sync');
+const { splitSemverParts, isNewerVersion, pickLinuxReleaseFromList } = require('./lib/semver');
+const { DiscordPresenceManager } = require('./lib/discord-presence');
 const preCacheStore = new precache.PreCacheStore();
 
 app.setAppUserModelId('com.induw.mymusic');
@@ -266,6 +268,14 @@ function createWindow() {
     } catch { /* ignore logging failures */ }
   });
 
+  win.webContents.once('did-finish-load', () => {
+    presenceManager.refresh(false).then((status) => {
+      if (!win.isDestroyed()) {
+        win.webContents.send('presence:status-changed', status);
+      }
+    }).catch(() => {});
+  });
+
   win.loadFile(path.join(__dirname, 'renderer', 'index.html'));
 }
 
@@ -297,34 +307,13 @@ function updaterSupported() {
   return false;
 }
 
-function isNewerVersion(remote, local) {
-  const pRemote = String(remote || '').replace(/^[^\d]*/, '').split('.').map(n => parseInt(n, 10) || 0);
-  const pLocal = String(local || '').replace(/^[^\d]*/, '').split('.').map(n => parseInt(n, 10) || 0);
-  for (let i = 0; i < Math.max(pRemote.length, pLocal.length); i++) {
-    const r = pRemote[i] || 0;
-    const l = pLocal[i] || 0;
-    if (r > l) return true;
-    if (r < l) return false;
-  }
-  return false;
-}
-
 async function checkLinuxGitHubRelease() {
   const res = await fetch('https://api.github.com/repos/Induwara-Hansajith/mymusic/releases', {
     headers: { 'User-Agent': 'MyMusic-Updater' }
   });
   if (!res.ok) throw new Error(`GitHub releases API returned HTTP ${res.status}`);
   const releases = await res.json();
-  for (const r of releases) {
-    if (r.draft) continue;
-    const tarAsset = (r.assets || []).find(a => /My\.Music\..*\.tar\.gz$/i.test(a.name));
-    if (tarAsset) {
-      const match = tarAsset.name.match(/My\.Music\.([0-9.]+)\.tar\.gz/i);
-      const version = match ? match[1] : (r.tag_name || '').replace(/^[^\d]*/, '');
-      return { version, downloadUrl: tarAsset.browser_download_url };
-    }
-  }
-  return null;
+  return pickLinuxReleaseFromList(releases, app.getVersion());
 }
 
 async function downloadLinuxUpdate(pendingInfo) {
@@ -653,6 +642,7 @@ ipcMain.handle('updates:install', wrap(async (p) => {
 }));
 
 ipcMain.handle('ytm:search', wrap((p) => ytm.search(p.query, p.filter)));
+ipcMain.handle('ytm:search-more', wrap((p) => ytm.searchMore(p.query, p.filter)));
 ipcMain.handle('ytm:suggestions', wrap((p) => ytm.suggestions(p.query)));
 ipcMain.handle('ytm:home', wrap(() => ytm.home()));
 ipcMain.handle('ytm:home-more', wrap(() => ytm.homeMore()));
@@ -1014,7 +1004,18 @@ ipcMain.handle('library:get', wrap(() => store.all()));
 ipcMain.handle('library:mutate', wrap((p) => store.mutate(p)));
 ipcMain.handle('window:setMiniMode', wrap((p) => setMiniMode(p && p.enable)));
 ipcMain.handle('window:setKeepAwake', wrap((p) => setKeepAwake(p && p.enable)));
-ipcMain.handle('presence:update', wrap((p) => updatePresence(p)));
+ipcMain.handle('presence:update', wrap((p) => presenceManager.update(p)));
+ipcMain.handle('presence:get-status', wrap(() => presenceManager.getStatus()));
+ipcMain.handle('presence:refresh', wrap(() => presenceManager.refresh(true)));
+ipcMain.handle('app:open-external', wrap(async (p) => {
+  const url = typeof p === 'string' ? p : (p && p.url);
+  const parsed = new URL(String(url || ''));
+  if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+    throw new Error('Blocked unsupported URL scheme');
+  }
+  await shell.openExternal(parsed.toString());
+  return true;
+}));
 
 // New features: Downloader, Importer, Player Status
 ipcMain.handle('download:start', wrap((p) => downloader.downloadTrack(p.track)));
@@ -1109,61 +1110,23 @@ function setMiniMode(enable) {
   return isMiniMode;
 }
 
-let rpcClient = null;
-let rpcConnecting = false;
-let lastRpcAttempt = 0;
-const DISCORD_CLIENT_ID = '1024541825978839120';
-
-async function getDiscordClient() {
-  if (rpcClient && rpcClient.user) return rpcClient;
-  if (rpcConnecting) return null;
-  if (Date.now() - lastRpcAttempt < 20000) return null;
-  rpcConnecting = true;
-  lastRpcAttempt = Date.now();
-  try {
-    const { Client } = require('@xhayper/discord-rpc');
-    const client = new Client({ clientId: DISCORD_CLIENT_ID });
-    client.on('ready', () => log('Discord RPC ready'));
-    await client.login();
-    rpcClient = client;
-    return rpcClient;
-  } catch (e) {
-    log('Discord RPC login skipped:', (e && e.message) || e);
-    rpcClient = null;
-    return null;
-  } finally {
-    rpcConnecting = false;
-  }
-}
-
-async function updatePresence(data) {
-  try {
-    const client = await getDiscordClient();
-    if (!client || !client.user) return;
-    if (!data || !data.title) {
-      await client.user.clearActivity().catch(() => {});
-      return;
+const presenceManager = new DiscordPresenceManager({
+  getSettings: () => (store.all().settings || {}),
+  log,
+  onStatusChange: (status) => {
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.webContents.send('presence:status-changed', status);
     }
-    const activity = {
-      details: String(data.title).slice(0, 128),
-      state: String(data.artist || 'Unknown Artist').slice(0, 128),
-      largeImageKey: data.thumb || 'logo',
-      largeImageUrl: data.thumb || undefined,
-      largeImageText: String(data.album || data.title).slice(0, 128),
-      smallImageKey: data.playing ? 'play' : 'pause',
-      smallImageText: data.playing ? 'Playing' : 'Paused',
-      instance: false
-    };
-    if (data.playing && data.duration && data.progress != null) {
-      const now = Math.floor(Date.now());
-      activity.startTimestamp = Math.floor(now - (data.progress * 1000));
-      activity.endTimestamp = Math.floor(now + ((data.duration - data.progress) * 1000));
-    }
-    await client.user.setActivity(activity).catch(() => {});
-  } catch (e) {
-    log('presence update failed:', (e && e.message) || e);
   }
-}
+});
+
+store.onMutation((mutation) => {
+  if (!mutation || mutation.type !== 'settings.set' || !mutation.patch) return;
+  const keys = ['discordPresence', 'discordAppId', 'discordShowTimestamps', 'discordShowWhenPaused', 'discordShowButtons'];
+  if (keys.some((k) => k in mutation.patch)) {
+    presenceManager.refresh(true).catch(() => {});
+  }
+});
 
 app.whenReady().then(() => {
   // Audio output device & media permissions for Web Audio & setSinkId
@@ -1222,6 +1185,7 @@ app.whenReady().then(() => {
 app.on('before-quit', () => {
   appIsQuitting = true;
   setKeepAwake(false);
+  presenceManager.destroy().catch(() => {});
   if (updateInterval) clearInterval(updateInterval);
   if (audioProxyServer) {
     try { audioProxyServer.close(); } catch {}

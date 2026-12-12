@@ -407,15 +407,17 @@ class YoutubeService {
     return out;
   }
 
-  Future<YtmSearchResult> searchYtm(String query, String filter) async {
-    final res = await _innertube.search(query, filter);
-    if (filter == 'songs' && res.songs.isEmpty) {
-      final fallback = await search(query, filter: 'songs', limit: 20);
-      return YtmSearchResult(songs: fallback);
-    }
-    if (filter == 'videos' && res.videos.isEmpty) {
-      final fallback = await search(query, filter: 'videos', limit: 20);
-      return YtmSearchResult(videos: fallback);
+  Future<YtmSearchResult> searchYtm(String query, String filter, {String? continuation}) async {
+    final res = await _innertube.search(query, filter, continuation: continuation);
+    if (continuation == null || continuation.isEmpty) {
+      if (filter == 'songs' && res.songs.isEmpty) {
+        final fallback = await search(query, filter: 'songs');
+        return YtmSearchResult(songs: fallback);
+      }
+      if (filter == 'videos' && res.videos.isEmpty) {
+        final fallback = await search(query, filter: 'videos');
+        return YtmSearchResult(videos: fallback);
+      }
     }
     return res;
   }
@@ -426,7 +428,7 @@ class YoutubeService {
   Future<String?> resolveArtistThumb(String name, {String? artistId}) =>
       _innertube.resolveArtistThumb(name, artistId: artistId);
 
-  Future<List<Track>> search(String query, {String? filter, int limit = 25}) async {
+  Future<List<Track>> search(String query, {String? filter, int? limit}) async {
     final q = query.trim();
     if (q.isEmpty) return [];
 
@@ -435,12 +437,12 @@ class YoutubeService {
     // throws NoSuchMethodError on some rich search layouts.
     try {
       final ytmFilter = f == 'videos' ? 'videos' : 'songs';
-      final ytm = await _innertube.search(q, ytmFilter).timeout(const Duration(seconds: 7));
+      final ytm = await _innertube.search(q, ytmFilter).timeout(const Duration(seconds: 9));
       final list = ytmFilter == 'videos'
           ? ytm.videos
           : [...ytm.songs, ...ytm.videos];
       if (list.isNotEmpty) {
-        return list.take(limit).toList();
+        return limit != null ? list.take(limit).toList() : list;
       }
     } catch (e) {
       debugPrint('[YoutubeService] Innertube search fallback note ($filter): $e');
@@ -458,20 +460,30 @@ class YoutubeService {
     }
 
     try {
-      final searchResults = await _yt.search.search(effectiveQuery).timeout(const Duration(seconds: 7));
+      var searchResults = await _yt.search.search(effectiveQuery).timeout(const Duration(seconds: 7));
       final tracks = <Track>[];
-      for (final item in searchResults) {
-        if (tracks.length >= limit) break;
-        tracks.add(Track(
-          id: item.id.value,
-          title: item.title,
-          artist: item.author,
-          durationSec: item.duration?.inSeconds ?? 180,
-          thumb: item.thumbnails.highResUrl.isNotEmpty
-              ? item.thumbnails.highResUrl
-              : 'https://i.ytimg.com/vi/${item.id.value}/hqdefault.jpg',
-          type: f == 'videos' ? 'video' : 'song',
-        ));
+      void collectPage(Iterable<dynamic> pageItems) {
+        for (final item in pageItems) {
+          if (limit != null && tracks.length >= limit) break;
+          tracks.add(Track(
+            id: item.id.value,
+            title: item.title,
+            artist: item.author,
+            durationSec: item.duration?.inSeconds ?? 180,
+            thumb: item.thumbnails.highResUrl.isNotEmpty
+                ? item.thumbnails.highResUrl
+                : 'https://i.ytimg.com/vi/${item.id.value}/hqdefault.jpg',
+            type: f == 'videos' ? 'video' : 'song',
+          ));
+        }
+      }
+
+      collectPage(searchResults);
+      if (limit == null && tracks.length <= 30) {
+        try {
+          final nextPage = await searchResults.nextPage().timeout(const Duration(seconds: 6));
+          if (nextPage != null) collectPage(nextPage);
+        } catch (_) {}
       }
       return tracks;
     } catch (e) {

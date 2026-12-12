@@ -2,18 +2,21 @@ import 'package:flutter/material.dart';
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:provider/provider.dart';
 import 'package:audio_session/audio_session.dart';
+import 'package:url_launcher/url_launcher.dart';
 import '../../providers/library_provider.dart';
 import '../../providers/player_provider.dart';
 import '../../providers/theme_provider.dart';
 import '../../services/app_update_service.dart';
 import '../../services/auth_sync_service.dart';
 import '../../services/download_service.dart';
+import '../../services/dynamic_lyrics_config.dart';
 import '../../services/thumb_cache_manager.dart';
 import '../../services/storage_service.dart';
 import '../../services/notification_visualizer_service.dart';
 import '../theme.dart';
 import '../widgets/auth_modal.dart';
 import '../widgets/desktop_widgets.dart';
+import '../widgets/dynamic_lyrics_studio_v5.dart';
 import 'equalizer_screen.dart';
 
 class SettingsScreen extends StatefulWidget {
@@ -26,26 +29,14 @@ class SettingsScreen extends StatefulWidget {
 class _SettingsScreenState extends State<SettingsScreen> {
   final AuthSyncService _auth = AuthSyncService();
   final TextEditingController _customWpCtrl = TextEditingController();
+  final TextEditingController _discordAppIdCtrl = TextEditingController();
   late String _selectedOutputName;
   bool _discordPresence = true;
+  bool _discordShowTimestamps = true;
+  bool _discordShowWhenPaused = false;
+  bool _discordShowButtons = true;
 
-  static const Set<String> _validLyricsStyles = {
-    'random',
-    'cinematic',
-    'apple-music',
-    'verci-visual',
-    'verci-chat',
-    'verci-notifications',
-    'verci-fisheye',
-    'verci-code',
-    'verci-constellation',
-    'neon-pulse',
-    'vinyl-sleeve',
-    'waveform-beat',
-    'glass-focus',
-    'karaoke',
-    'minimal',
-  };
+  static Set<String> get _validLyricsStyles => DynamicLyricsConfig.allValidLyricStyles;
 
   @override
   void initState() {
@@ -53,6 +44,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
     final s = StorageService().getSettingsMap();
     _selectedOutputName = s['outputDeviceName']?.toString() ?? 'Default output · Auto-route';
     _discordPresence = s['discordPresence'] != false;
+    _discordShowTimestamps = s['discordShowTimestamps'] != false;
+    _discordShowWhenPaused = s['discordShowWhenPaused'] == true;
+    _discordShowButtons = s['discordShowButtons'] != false;
+    _discordAppIdCtrl.text = s['discordAppId']?.toString() ?? '';
     _customWpCtrl.text = s['wallpaper']?.toString() ?? '';
     _auth.addListener(_onAuthChanged);
   }
@@ -65,6 +60,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   void dispose() {
     _auth.removeListener(_onAuthChanged);
     _customWpCtrl.dispose();
+    _discordAppIdCtrl.dispose();
     super.dispose();
   }
 
@@ -760,26 +756,69 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     borderSide: const BorderSide(color: AppTheme.glassBorder),
                   ),
                 ),
-                items: const [
-                  DropdownMenuItem(value: 'random', child: Text('🔀 Auto-Randomize per Song')),
-                  DropdownMenuItem(value: 'cinematic', child: Text('✨ Cinematic Story (My Music Cosmic Engine)')),
-                  DropdownMenuItem(value: 'apple-music', child: Text('🎵 Apple Music Kinetic Blur')),
-                  DropdownMenuItem(value: 'verci-visual', child: Text('✨ Verci Visual (Animated Emojis)')),
-                  DropdownMenuItem(value: 'verci-chat', child: Text('💬 Verci iMessage Chat Bubbles')),
-                  DropdownMenuItem(value: 'verci-notifications', child: Text('📱 Verci Lock-Screen Notifications')),
-                  DropdownMenuItem(value: 'verci-fisheye', child: Text('👁️ Verci 3D Fisheye Stack')),
-                  DropdownMenuItem(value: 'verci-code', child: Text('💻 Verci Code Terminal')),
-                  DropdownMenuItem(value: 'verci-constellation', child: Text('🌌 Verci Constellation Stars')),
-                  DropdownMenuItem(value: 'neon-pulse', child: Text('⚡ Neon Synthwave Pulse')),
-                  DropdownMenuItem(value: 'vinyl-sleeve', child: Text('💿 Editorial Vinyl Liner')),
-                  DropdownMenuItem(value: 'waveform-beat', child: Text('📊 Rhythmic Beat Bars')),
-                  DropdownMenuItem(value: 'glass-focus', child: Text('🫧 Liquid Glass Spotlight')),
-                  DropdownMenuItem(value: 'karaoke', child: Text('🎤 Classic Karaoke')),
-                  DropdownMenuItem(value: 'minimal', child: Text('📄 Minimalist Clean')),
+                items: [
+                  const DropdownMenuItem(value: 'random', child: Text('🔀 Auto-Randomize per Song')),
+                  const DropdownMenuItem(
+                      value: 'dynamic-stage', child: Text('✨ Dynamic Studio v5 (Multilingual Custom)')),
+                  ...DynamicLyricsConfig.v5Presets.map(
+                    (p) => DropdownMenuItem(value: p.styleId, child: Text('✨ ${p.name}')),
+                  ),
+                  ...DynamicLyricsConfig.legacyPresets.map(
+                    (p) => DropdownMenuItem(value: p.styleId, child: Text('🎨 ${p.name}')),
+                  ),
+                  const DropdownMenuItem(
+                      value: 'cinematic', child: Text('✨ Cinematic Story (My Music Cosmic Engine)')),
+                  const DropdownMenuItem(
+                      value: 'apple-music', child: Text('🎵 Apple Music Kinetic Blur')),
+                  const DropdownMenuItem(
+                      value: 'verci-visual', child: Text('✨ Verci Visual (Animated Emojis)')),
+                  const DropdownMenuItem(
+                      value: 'verci-chat', child: Text('💬 Verci iMessage Chat Bubbles')),
+                  const DropdownMenuItem(
+                      value: 'verci-notifications',
+                      child: Text('📱 Verci Lock-Screen Notifications')),
+                  const DropdownMenuItem(
+                      value: 'verci-fisheye', child: Text('👁️ Verci 3D Fisheye Stack')),
+                  const DropdownMenuItem(value: 'verci-code', child: Text('💻 Verci Code Terminal')),
+                  const DropdownMenuItem(
+                      value: 'verci-constellation', child: Text('🌌 Verci Constellation Stars')),
+                  const DropdownMenuItem(
+                      value: 'neon-pulse', child: Text('⚡ Neon Synthwave Pulse')),
+                  const DropdownMenuItem(
+                      value: 'vinyl-sleeve', child: Text('💿 Editorial Vinyl Liner')),
+                  const DropdownMenuItem(value: 'waveform-beat', child: Text('📊 Rhythmic Beat Bars')),
+                  const DropdownMenuItem(
+                      value: 'glass-focus', child: Text('🫧 Liquid Glass Spotlight')),
+                  const DropdownMenuItem(value: 'karaoke', child: Text('🎤 Classic Karaoke')),
+                  const DropdownMenuItem(value: 'minimal', child: Text('📄 Minimalist Clean')),
                 ],
                 onChanged: (v) {
                   if (v != null) theme.setLyricsStyle(v);
                 },
+              ),
+              const SizedBox(height: 10),
+              SizedBox(
+                width: double.infinity,
+                child: OutlinedButton.icon(
+                  style: OutlinedButton.styleFrom(
+                    side: BorderSide(color: theme.accent.withValues(alpha: 0.55)),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                  ),
+                  icon: Icon(Icons.auto_awesome_rounded, size: 17, color: theme.accentLight),
+                  label: const Text(
+                    'Customize Dynamic Lyrics Studio v5',
+                    style: TextStyle(color: AppTheme.text, fontWeight: FontWeight.w600),
+                  ),
+                  onPressed: () => showDynamicStudioCustomizerSheet(
+                    context,
+                    initialConfig: theme.dynamicLyricsConfig,
+                    albumAccent: theme.accent,
+                    onApply: (next, {styleId}) => theme.setDynamicLyricsConfig(
+                      next,
+                      styleId: styleId ?? 'dynamic-stage',
+                    ),
+                  ),
+                ),
               ),
               const Divider(color: AppTheme.line, height: 22),
               SwitchListTile(
@@ -1047,28 +1086,135 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
         const SizedBox(height: 14),
 
-        // 9. Playback & Sources
+        // 9. Discord Rich Presence & Sources
         GlassContainer(
           padding: const EdgeInsets.all(16),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              const Text(
-                'Sources & Integration',
-                style: TextStyle(color: AppTheme.text, fontSize: 16, fontWeight: FontWeight.bold),
+              Row(
+                children: [
+                  Icon(Icons.sports_esports_rounded, color: theme.accentLight, size: 20),
+                  const SizedBox(width: 8),
+                  const Expanded(
+                    child: Text(
+                      'Discord Rich Presence & Sources',
+                      style: TextStyle(color: AppTheme.text, fontSize: 16, fontWeight: FontWeight.bold),
+                    ),
+                  ),
+                ],
               ),
               SwitchListTile(
                 contentPadding: EdgeInsets.zero,
                 title: const Text('Discord Rich Presence', style: TextStyle(color: AppTheme.text, fontSize: 14, fontWeight: FontWeight.w600)),
-                subtitle: const Text('Share active listening status', style: TextStyle(color: AppTheme.muted, fontSize: 12)),
+                subtitle: const Text(
+                  'Syncs with Cloud Account; Desktop connects live over local Discord IPC',
+                  style: TextStyle(color: AppTheme.muted, fontSize: 12),
+                ),
                 value: _discordPresence,
                 activeThumbColor: Colors.white,
                 activeTrackColor: theme.accent,
                 onChanged: (v) {
                   setState(() => _discordPresence = v);
                   StorageService().patchSettings({'discordPresence': v});
+                  AuthSyncService().scheduleAutoPush();
                 },
               ),
+              const SizedBox(height: 6),
+              Row(
+                children: [
+                  Expanded(
+                    child: TextField(
+                      controller: _discordAppIdCtrl,
+                      keyboardType: TextInputType.number,
+                      style: const TextStyle(color: AppTheme.text, fontSize: 12.5),
+                      decoration: InputDecoration(
+                        hintText: 'Discord Application ID (17-22 digits)',
+                        hintStyle: const TextStyle(color: AppTheme.muted, fontSize: 12),
+                        filled: true,
+                        fillColor: AppTheme.bg3,
+                        isDense: true,
+                        contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                        border: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(8),
+                          borderSide: const BorderSide(color: AppTheme.glassBorder),
+                        ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  OutlinedButton(
+                    style: OutlinedButton.styleFrom(side: const BorderSide(color: AppTheme.glassBorder)),
+                    onPressed: () {
+                      final raw = _discordAppIdCtrl.text.trim();
+                      final clean = DynamicLyricsConfig.sanitizeDiscordAppId(raw);
+                      if (raw.isNotEmpty && clean.isEmpty) {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          const SnackBar(content: Text('Discord Application ID must be 17 to 22 digits')),
+                        );
+                        return;
+                      }
+                      _discordAppIdCtrl.text = clean;
+                      StorageService().patchSettings({'discordAppId': clean});
+                      AuthSyncService().scheduleAutoPush();
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(content: Text(clean.isEmpty ? 'Cleared Discord App ID' : 'Saved & synced Discord App ID')),
+                      );
+                    },
+                    child: const Text('Save ID', style: TextStyle(color: AppTheme.text)),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 6),
+              Align(
+                alignment: Alignment.centerLeft,
+                child: TextButton.icon(
+                  style: TextButton.styleFrom(padding: EdgeInsets.zero),
+                  icon: Icon(Icons.open_in_new_rounded, size: 15, color: theme.accentLight),
+                  label: Text('Open Discord Developer Portal', style: TextStyle(color: theme.accentLight, fontSize: 12)),
+                  onPressed: () => launchUrl(
+                    Uri.parse('https://discord.com/developers/applications'),
+                    mode: LaunchMode.externalApplication,
+                  ),
+                ),
+              ),
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                title: const Text('Show Song Progress Timer', style: TextStyle(color: AppTheme.text, fontSize: 13.5)),
+                value: _discordShowTimestamps,
+                activeThumbColor: Colors.white,
+                activeTrackColor: theme.accent,
+                onChanged: (v) {
+                  setState(() => _discordShowTimestamps = v);
+                  StorageService().patchSettings({'discordShowTimestamps': v});
+                  AuthSyncService().scheduleAutoPush();
+                },
+              ),
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                title: const Text('Show Status While Paused', style: TextStyle(color: AppTheme.text, fontSize: 13.5)),
+                value: _discordShowWhenPaused,
+                activeThumbColor: Colors.white,
+                activeTrackColor: theme.accent,
+                onChanged: (v) {
+                  setState(() => _discordShowWhenPaused = v);
+                  StorageService().patchSettings({'discordShowWhenPaused': v});
+                  AuthSyncService().scheduleAutoPush();
+                },
+              ),
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                title: const Text('Show Action Buttons', style: TextStyle(color: AppTheme.text, fontSize: 13.5)),
+                value: _discordShowButtons,
+                activeThumbColor: Colors.white,
+                activeTrackColor: theme.accent,
+                onChanged: (v) {
+                  setState(() => _discordShowButtons = v);
+                  StorageService().patchSettings({'discordShowButtons': v});
+                  AuthSyncService().scheduleAutoPush();
+                },
+              ),
+              const Divider(color: AppTheme.line, height: 18),
               const Text(
                 'Song Sources: YouTube Music Innertube + 320 kbps Akamai CDN fallback · High-res artwork',
                 style: TextStyle(color: AppTheme.muted, fontSize: 12),

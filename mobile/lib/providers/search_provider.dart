@@ -16,6 +16,7 @@ class SearchProvider extends ChangeNotifier {
   final Map<String, YtmSearchResult> _cache = {};
   List<String> _suggestions = [];
   bool _isSearching = false;
+  bool _isLoadingMore = false;
   Timer? _debounceTimer;
   int _searchSeq = 0;
   int _suggSeq = 0;
@@ -28,6 +29,8 @@ class SearchProvider extends ChangeNotifier {
   List<String> get suggestions => List.unmodifiable(_suggestions);
   bool get isSearching => _isSearching;
   bool get isLoading => _isSearching;
+  bool get isLoadingMore => _isLoadingMore;
+  bool get hasMore => (_ytmResult.continuation ?? '').isNotEmpty;
 
   Future<void> search(String queryToSearch, {String? filter}) =>
       executeSearch(queryToSearch, filter: filter);
@@ -88,6 +91,7 @@ class SearchProvider extends ChangeNotifier {
     }
 
     _isSearching = true;
+    _isLoadingMore = false;
     notifyListeners();
 
     try {
@@ -109,7 +113,10 @@ class SearchProvider extends ChangeNotifier {
           }
           mergedSongs = YtmInnertubeService.rankSearchTracks(mergedSongs, q);
         }
-        _ytmResult = YtmSearchResult(songs: mergedSongs);
+        _ytmResult = YtmSearchResult(
+          songs: mergedSongs,
+          continuation: ytmRes.continuation,
+        );
       } else {
         final res = await _yt.searchYtm(q, targetFilter);
         if (seq != _searchSeq) return;
@@ -134,6 +141,101 @@ class SearchProvider extends ChangeNotifier {
     notifyListeners();
   }
 
+  Future<void> loadMore() async {
+    if (_isSearching || _isLoadingMore) return;
+    final q = _query.trim();
+    if (q.isEmpty) return;
+    var cont = _ytmResult.continuation;
+    if (cont == null || cont.isEmpty) return;
+
+    final targetFilter = _activeFilter;
+    final seq = _searchSeq;
+    _isLoadingMore = true;
+    notifyListeners();
+
+    try {
+      for (int attempt = 0; attempt < 2; attempt++) {
+        if (cont == null || cont.isEmpty) break;
+        final next = await _yt.searchYtm(q, targetFilter, continuation: cont);
+        if (seq != _searchSeq) return;
+
+        cont = next.continuation;
+        int added = 0;
+
+        if (targetFilter == 'songs') {
+          final seen = _ytmResult.songs.map((t) => t.cleanId).toSet();
+          final fresh = next.songs.where((t) => seen.add(t.cleanId)).toList();
+          added = fresh.length;
+          _ytmResult = YtmSearchResult(
+            songs: [..._ytmResult.songs, ...fresh],
+            videos: _ytmResult.videos,
+            albums: _ytmResult.albums,
+            artists: _ytmResult.artists,
+            playlists: _ytmResult.playlists,
+            continuation: cont,
+          );
+        } else if (targetFilter == 'videos') {
+          final seen = _ytmResult.videos.map((t) => t.cleanId).toSet();
+          final fresh = next.videos.where((t) => seen.add(t.cleanId)).toList();
+          added = fresh.length;
+          _ytmResult = YtmSearchResult(
+            songs: _ytmResult.songs,
+            videos: [..._ytmResult.videos, ...fresh],
+            albums: _ytmResult.albums,
+            artists: _ytmResult.artists,
+            playlists: _ytmResult.playlists,
+            continuation: cont,
+          );
+        } else if (targetFilter == 'albums') {
+          final seen = _ytmResult.albums.map((a) => a.id).toSet();
+          final fresh = next.albums.where((a) => seen.add(a.id)).toList();
+          added = fresh.length;
+          _ytmResult = YtmSearchResult(
+            songs: _ytmResult.songs,
+            videos: _ytmResult.videos,
+            albums: [..._ytmResult.albums, ...fresh],
+            artists: _ytmResult.artists,
+            playlists: _ytmResult.playlists,
+            continuation: cont,
+          );
+        } else if (targetFilter == 'artists') {
+          final seen = _ytmResult.artists.map((a) => a.id).toSet();
+          final fresh = next.artists.where((a) => seen.add(a.id)).toList();
+          added = fresh.length;
+          _ytmResult = YtmSearchResult(
+            songs: _ytmResult.songs,
+            videos: _ytmResult.videos,
+            albums: _ytmResult.albums,
+            artists: [..._ytmResult.artists, ...fresh],
+            playlists: _ytmResult.playlists,
+            continuation: cont,
+          );
+        } else {
+          final seen = _ytmResult.playlists.map((p) => p.id).toSet();
+          final fresh = next.playlists.where((p) => seen.add(p.id)).toList();
+          added = fresh.length;
+          _ytmResult = YtmSearchResult(
+            songs: _ytmResult.songs,
+            videos: _ytmResult.videos,
+            albums: _ytmResult.albums,
+            artists: _ytmResult.artists,
+            playlists: [..._ytmResult.playlists, ...fresh],
+            continuation: cont,
+          );
+        }
+
+        _cache['$targetFilter:${q.toLowerCase()}'] = _ytmResult;
+        if (added > 0 || cont == null || cont.isEmpty) break;
+      }
+    } catch (_) {
+      // Keep already-loaded results if continuation fails transiently
+    }
+
+    if (seq != _searchSeq) return;
+    _isLoadingMore = false;
+    notifyListeners();
+  }
+
   void clear() {
     ++_searchSeq;
     ++_suggSeq;
@@ -141,6 +243,7 @@ class SearchProvider extends ChangeNotifier {
     _suggestions = [];
     _ytmResult = const YtmSearchResult();
     _isSearching = false;
+    _isLoadingMore = false;
     notifyListeners();
   }
 

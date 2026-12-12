@@ -5,6 +5,8 @@ import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 import '../services/storage_service.dart';
 import '../services/audio_player_service.dart';
+import '../services/auth_sync_service.dart';
+import '../services/dynamic_lyrics_config.dart';
 import '../ui/theme.dart';
 
 class ThemeProvider extends ChangeNotifier {
@@ -18,6 +20,7 @@ class ThemeProvider extends ChangeNotifier {
   String _wallpaper = '';
   double _wallpaperDim = 60.0;
   String _lyricsStyle = 'random';
+  DynamicLyricsConfig _dynamicLyricsConfig = DynamicLyricsConfig.defaults;
   String _viz = 'liquid';
   String _fsViz = 'stardust';
   bool _notifLyrics = true;
@@ -34,6 +37,7 @@ class ThemeProvider extends ChangeNotifier {
   String get wallpaper => _wallpaper;
   double get wallpaperDim => _wallpaperDim;
   String get lyricsStyle => _lyricsStyle;
+  DynamicLyricsConfig get dynamicLyricsConfig => _dynamicLyricsConfig;
   String get viz => _viz;
   String get fsViz => _fsViz;
   bool get notifLyrics => _notifLyrics;
@@ -51,6 +55,7 @@ class ThemeProvider extends ChangeNotifier {
     _wallpaper = s['wallpaper'] as String? ?? '';
     _wallpaperDim = (s['wallpaperDim'] as num?)?.toDouble() ?? 60.0;
     _lyricsStyle = s['lyricsStyle'] as String? ?? 'random';
+    _dynamicLyricsConfig = DynamicLyricsConfig.fromJson(s['dynamicLyricsConfig']);
     _viz = s['viz'] as String? ?? 'liquid';
     _fsViz = s['fsViz'] as String? ?? 'stardust';
     _notifLyrics = s['notifLyrics'] != false;
@@ -116,7 +121,33 @@ class ThemeProvider extends ChangeNotifier {
 
   Future<void> setLyricsStyle(String style) async {
     _lyricsStyle = style;
-    await _storage.patchSettings({'lyricsStyle': style});
+    final preset = DynamicLyricsConfig.getPresetByStyleId(style);
+    if (preset != null) {
+      _dynamicLyricsConfig = preset.config.copyWith(presetName: preset.name);
+      await _storage.patchSettings({
+        'lyricsStyle': style,
+        'dynamicLyricsConfig': _dynamicLyricsConfig.toJson(),
+      });
+    } else {
+      await _storage.patchSettings({'lyricsStyle': style});
+    }
+    AuthSyncService().scheduleAutoPush();
+    notifyListeners();
+  }
+
+  Future<void> setDynamicLyricsConfig(
+    DynamicLyricsConfig config, {
+    String? styleId,
+  }) async {
+    _dynamicLyricsConfig = config;
+    if (styleId != null && DynamicLyricsConfig.allValidLyricStyles.contains(styleId)) {
+      _lyricsStyle = styleId;
+    }
+    await _storage.patchSettings({
+      if (styleId != null) 'lyricsStyle': _lyricsStyle,
+      'dynamicLyricsConfig': config.toJson(),
+    });
+    AuthSyncService().scheduleAutoPush();
     notifyListeners();
   }
 

@@ -10,7 +10,7 @@ const getClientVersion = () => {
   try {
     if (app && typeof app.getVersion === 'function') return app.getVersion();
   } catch {}
-  return '1.3.4';
+  return '1.4.0-beta.1';
 };
 
 class AuthSyncEngine extends EventEmitter {
@@ -1010,7 +1010,13 @@ class AuthSyncEngine extends EventEmitter {
       crossfadeDuration: remoteSettings.crossfadeDuration || localSettings.crossfadeDuration,
       viz: remoteSettings.viz || localSettings.viz,
       fsViz: remoteSettings.fsViz || localSettings.fsViz,
-      lyricsStyle: remoteSettings.lyricsStyle || localSettings.lyricsStyle
+      lyricsStyle: remoteSettings.lyricsStyle || localSettings.lyricsStyle,
+      dynamicLyricsConfig: remoteSettings.dynamicLyricsConfig || localSettings.dynamicLyricsConfig,
+      discordPresence: remoteSettings.discordPresence !== undefined ? remoteSettings.discordPresence : localSettings.discordPresence,
+      discordShowTimestamps: remoteSettings.discordShowTimestamps !== undefined ? remoteSettings.discordShowTimestamps : localSettings.discordShowTimestamps,
+      discordShowWhenPaused: remoteSettings.discordShowWhenPaused !== undefined ? remoteSettings.discordShowWhenPaused : localSettings.discordShowWhenPaused,
+      discordShowButtons: remoteSettings.discordShowButtons !== undefined ? remoteSettings.discordShowButtons : localSettings.discordShowButtons,
+      discordAppId: localSettings.discordAppId || remoteSettings.discordAppId || ''
     };
 
     // 4. PlayStats merge

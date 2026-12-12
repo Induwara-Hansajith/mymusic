@@ -15,12 +15,14 @@ import 'package:mymusic_mobile/models/track.dart';
 import 'package:mymusic_mobile/models/lyrics.dart';
 import 'package:mymusic_mobile/models/ytm_models.dart';
 import 'package:mymusic_mobile/services/app_update_service.dart';
+import 'package:mymusic_mobile/services/dynamic_lyrics_config.dart';
 import 'package:audio_service/audio_service.dart';
 import 'package:mymusic_mobile/services/audio_player_service.dart';
 import 'package:mymusic_mobile/services/media_handler.dart';
 import 'package:mymusic_mobile/services/storage_service.dart';
 import 'package:mymusic_mobile/services/ytm_innertube_service.dart';
 import 'package:mymusic_mobile/ui/screens/settings_screen.dart';
+import 'package:mymusic_mobile/ui/widgets/dynamic_lyrics_studio_v5.dart';
 import 'package:mymusic_mobile/ui/widgets/loading_splash_overlay.dart';
 import 'package:mymusic_mobile/ui/widgets/mini_player.dart';
 import 'package:mymusic_mobile/ui/widgets/now_playing_sheet.dart';
@@ -730,5 +732,170 @@ void main() {
     await tester.tap(find.text('Library'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 350));
+  });
+
+  test('DynamicLyricsConfig exposes 12 v5 presets, 9 layouts, Indic ligature tokenization, and STL5/STL2 codes', () {
+    expect(DynamicLyricsConfig.v5Presets.length, 12);
+    expect(DynamicLyricsConfig.legacyPresets.length, 8);
+    expect(DynamicLyricsConfig.allPresets.length, 20);
+    expect(DynamicLyricsConfig.validLayouts.length, 9);
+    expect(DynamicLyricsConfig.isDynamicStudioStyle('dynamic-stage'), isTrue);
+    expect(DynamicLyricsConfig.isDynamicStudioStyle('stl-sky-ring'), isTrue);
+    expect(DynamicLyricsConfig.isDynamicStudioStyle('cinematic'), isFalse);
+
+    final skyRing = DynamicLyricsConfig.getPresetByStyleId('stl-sky-ring');
+    expect(skyRing, isNotNull);
+    expect(skyRing!.config.layout, 'sky-ring');
+
+    // Sinhala, Tamil, and Hindi conjuncts stay fused in a single animation cluster
+    final siInfo = DynamicLyricsConfig.detectScriptInfo('ක්‍රමයෙන්');
+    expect(siInfo.id, 'sinhala');
+    expect(siInfo.isIndic, isTrue);
+    expect(siInfo.lang, 'si');
+    expect(DynamicLyricsConfig.segmentScriptClusters('ක්‍රමයෙන්'), ['ක්‍ර', 'ම', 'යෙ', 'න්']);
+    expect(DynamicLyricsConfig.segmentScriptClusters('க்ஷணப்').first, 'க்ஷ');
+    expect(DynamicLyricsConfig.segmentScriptClusters('क्षितिज').first, 'क्षि');
+
+    // STL5 & STL2 look code roundtrip
+    final custom = skyRing.config.copyWith(
+      stageEnv: 'aurora',
+      lyricBackdrop: 'glass',
+      bezier: [0.22, 1.4, 0.36, 1.0],
+      presetName: 'My Sky Ring',
+    );
+    final code5 = custom.generateLookCode(resolvedAutoHex: '#ff6b6b');
+    expect(code5.startsWith('STL5:'), isTrue);
+    final decoded5 = DynamicLyricsConfig.parseLookCode(code5);
+    expect(decoded5, isNotNull);
+    expect(decoded5!.layout, 'sky-ring');
+    expect(decoded5.stageEnv, 'aurora');
+    expect(decoded5.lyricBackdrop, 'glass');
+    expect(decoded5.bezier, [0.22, 1.4, 0.36, 1.0]);
+    expect(decoded5.presetName, 'My Sky Ring');
+
+    final decoded2 = DynamicLyricsConfig.parseLookCode(code5.replaceFirst('STL5:', 'STL2:'));
+    expect(decoded2, isNotNull);
+    expect(decoded2!.layout, 'sky-ring');
+
+    // Discord ID sanitizer
+    expect(DynamicLyricsConfig.sanitizeDiscordAppId(' 123456789012345678 '), '123456789012345678');
+    expect(DynamicLyricsConfig.sanitizeDiscordAppId('12345'), '');
+  });
+
+  test('AppUpdateService compares beta pre-release SemVer versions and filters prerelease APK assets', () {
+    expect(AppUpdateService.isNewerVersion('1.4.0-beta.1', '1.3.4'), isTrue);
+    expect(AppUpdateService.isNewerVersion('1.4.0-beta.2', '1.4.0-beta.1'), isTrue);
+    expect(AppUpdateService.isNewerVersion('1.4.0', '1.4.0-beta.2'), isTrue);
+    expect(AppUpdateService.isNewerVersion('1.4.0-beta.1', '1.4.0'), isFalse);
+
+    final releases = [
+      {
+        'tag_name': 'v1.4.0-beta.1',
+        'name': 'Beta 1',
+        'draft': false,
+        'prerelease': true,
+        'assets': [
+          {
+            'name': 'My.Music.Mobile.1.4.0-beta.1.full.apk',
+            'browser_download_url': 'https://example.invalid/My.Music.Mobile.1.4.0-beta.1.full.apk',
+            'size': 25000000,
+          },
+        ],
+      },
+      {
+        'tag_name': 'v1.3.4',
+        'name': 'Stable 1.3.4',
+        'draft': false,
+        'prerelease': false,
+        'assets': [
+          {
+            'name': 'My.Music.Mobile.1.3.4.full.apk',
+            'browser_download_url': 'https://example.invalid/My.Music.Mobile.1.3.4.full.apk',
+            'size': 24000000,
+          },
+        ],
+      },
+    ];
+
+    final stableRelease = AppUpdateService.parseLatestMobileRelease(releases, allowPrerelease: false);
+    expect(stableRelease?.version, '1.3.4');
+
+    final betaRelease = AppUpdateService.parseLatestMobileRelease(releases, allowPrerelease: true);
+    expect(betaRelease?.version, '1.4.0-beta.1');
+    expect(betaRelease?.assetName, 'My.Music.Mobile.1.4.0-beta.1.full.apk');
+  });
+
+  test('YtmSearchResult stores continuation tokens and preserves more than 30 songs', () {
+    final songs = List<Track>.generate(
+      45,
+      (i) => Track(
+        id: 'yt:track$i',
+        title: 'Song $i',
+        artist: 'Artist $i',
+        durationSec: 180 + i,
+        thumb: 'https://i.ytimg.com/vi/track$i/hqdefault.jpg',
+      ),
+    );
+    final res = YtmSearchResult(songs: songs, continuation: 'CAMS_PAGE_2_TOKEN');
+    expect(res.songs.length, 45);
+    expect(res.continuation, 'CAMS_PAGE_2_TOKEN');
+  });
+
+  testWidgets('NowPlayingSheet renders DynamicLyricsStageV5 for stl-sky-ring without overflow and Settings exposes Discord App ID',
+      (WidgetTester tester) async {
+    final skyPreset = DynamicLyricsConfig.getPresetByStyleId('stl-sky-ring')!;
+    await StorageService().patchSettings({
+      'lyricsStyle': 'stl-sky-ring',
+      'dynamicLyricsConfig': skyPreset.config.toJson(),
+    });
+
+    await tester.pumpWidget(const MyMusicApp());
+    await tester.pump();
+
+    final track = AudioPlayerService().currentTrack!;
+    AudioPlayerService().setNotificationLyricsForTest(
+      track.id,
+      const LyricsData(
+        synced: [
+          LyricLine(timeSec: 0, text: 'ක්‍රමයෙන් midnight skyline'),
+          LyricLine(timeSec: 8, text: 'Starlight over Colombo'),
+        ],
+      ),
+    );
+
+    // Open NowPlayingSheet via MiniPlayer
+    await tester.tap(find.byType(MiniPlayer));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 450));
+    expect(find.byType(NowPlayingSheet), findsOneWidget);
+
+    await tester.tap(find.descendant(of: find.byType(NowPlayingSheet), matching: find.text('Lyrics')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 200));
+
+    expect(find.byType(DynamicLyricsStageV5), findsOneWidget);
+
+    // Dismiss NowPlayingSheet
+    Navigator.of(tester.element(find.byType(NowPlayingSheet))).pop();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 450));
+
+    // Verify Discord Rich Presence Application ID controls in Settings
+    await tester.tap(find.text('Settings'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 350));
+
+    await tester.scrollUntilVisible(
+      find.text('Discord Rich Presence & Sources'),
+      300,
+      scrollable: find.descendant(
+        of: find.byType(SettingsScreen),
+        matching: find.byType(Scrollable),
+      ).first,
+    );
+    await tester.pump();
+
+    expect(find.text('Discord Rich Presence & Sources'), findsOneWidget);
+    expect(find.text('Discord Application ID (17-22 digits)'), findsOneWidget);
   });
 }
