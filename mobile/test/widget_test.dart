@@ -686,7 +686,7 @@ void main() {
     FlutterError.onError = (details) {
       final msg = details.exceptionAsString();
       if (msg.contains('overflowed') || msg.contains('RenderFlex')) {
-        overflows.add(msg);
+        overflows.add(details.toString());
       } else {
         originalOnError?.call(details);
       }
@@ -897,5 +897,197 @@ void main() {
 
     expect(find.text('Discord Rich Presence & Sources'), findsOneWidget);
     expect(find.text('Discord Application ID (17-22 digits)'), findsOneWidget);
+  });
+
+  testWidgets('Liquid Glass default UI & Legacy Mode switch excludes Dynamic Lyrics Engine without overflow at 360x780',
+      (WidgetTester tester) async {
+    tester.view.physicalSize = const Size(360, 780);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(() {
+      tester.view.resetPhysicalSize();
+      tester.view.resetDevicePixelRatio();
+    });
+
+    final overflows = <String>[];
+    final originalOnError = FlutterError.onError;
+    FlutterError.onError = (details) {
+      final msg = details.exceptionAsString();
+      if (msg.contains('overflowed') || msg.contains('RenderFlex')) {
+        overflows.add(details.toString());
+      } else {
+        originalOnError?.call(details);
+      }
+    };
+    addTearDown(() { FlutterError.onError = originalOnError; });
+
+    final roulettePreset = DynamicLyricsConfig.getPresetByStyleId('stl-spatial-roulette')!;
+    await StorageService().patchSettings({
+      'legacyMode': false,
+      'lyricsStyle': 'stl-spatial-roulette',
+      'dynamicLyricsConfig': roulettePreset.config.toJson(),
+    });
+
+    await tester.pumpWidget(
+      MediaQuery(
+        data: const MediaQueryData(
+          size: Size(360, 780),
+          textScaler: TextScaler.linear(1.25),
+        ),
+        child: const MyMusicApp(),
+      ),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 350));
+
+    // 0. Verify Welcome Card displays time-based greeting and daily music quote
+    expect(find.textContaining(RegExp(r'Good (morning|afternoon|evening)')), findsOneWidget);
+    expect(find.textContaining('“'), findsOneWidget);
+    expect(find.textContaining(RegExp(r'^— ')), findsOneWidget);
+
+    final track = AudioPlayerService().currentTrack!;
+    AudioPlayerService().setNotificationLyricsForTest(
+      track.id,
+      const LyricsData(
+        synced: [
+          LyricLine(timeSec: 0, text: 'Crystal skyline above the ocean'),
+          LyricLine(timeSec: 6, text: 'Midnight echoes fade'),
+        ],
+      ),
+    );
+
+    // 1. Default Liquid Glass UI shows Studio v5 & DynamicLyricsStageV5
+    await tester.tap(find.descendant(of: find.byType(MiniPlayer), matching: find.text(track.title)));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 450));
+    expect(find.byType(NowPlayingSheet), findsOneWidget);
+    await tester.tap(find.descendant(of: find.byType(NowPlayingSheet), matching: find.text('Lyrics')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 200));
+
+    expect(find.byType(DynamicLyricsStageV5), findsOneWidget);
+    expect(find.text('Studio v5'), findsOneWidget);
+
+    Navigator.of(tester.element(find.byType(NowPlayingSheet))).pop();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 450));
+
+    // Verify all 5 tabs render cleanly at 360x780 in Liquid Glass UI
+    for (final tab in ['Search', 'Library', 'Stats', 'Settings']) {
+      await tester.tap(find.text(tab).first);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+    }
+
+    // 2. Toggle Legacy Mode ON via button in Settings
+    await tester.scrollUntilVisible(
+      find.text('Switch to Legacy Mode'),
+      250,
+      scrollable: find.descendant(
+        of: find.byType(SettingsScreen),
+        matching: find.byType(Scrollable),
+      ).first,
+    );
+    await tester.pump();
+    expect(find.text('UI Experience & Legacy Mode'), findsOneWidget);
+
+    await tester.tap(find.text('Switch to Legacy Mode'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+
+    expect(StorageService().getSettingsMap()['legacyMode'], isTrue);
+    expect(StorageService().getSettingsMap()['lyricsStyle'], 'stl-spatial-roulette');
+    expect(find.text('Switch to Liquid Glass UI'), findsOneWidget);
+
+    // Verify Studio v5 button is removed in Settings when Legacy Mode is ON
+    await tester.scrollUntilVisible(
+      find.text('Lyrics & Visual Animation'),
+      300,
+      scrollable: find.descendant(
+        of: find.byType(SettingsScreen),
+        matching: find.byType(Scrollable),
+      ).first,
+    );
+    await tester.pump();
+    expect(find.text('Customize Dynamic Lyrics Studio v5'), findsNothing);
+    expect(
+      find.text('Legacy Mode active: using classic lyrics modes without Dynamic Lyrics Studio v5.'),
+      findsOneWidget,
+    );
+
+    // 3. Re-open NowPlayingSheet Lyrics in Legacy Mode: DynamicLyricsStageV5 must NOT appear
+    await tester.tap(find.descendant(of: find.byType(MiniPlayer), matching: find.text(track.title)));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 450));
+    expect(find.byType(NowPlayingSheet), findsOneWidget);
+    await tester.tap(find.descendant(of: find.byType(NowPlayingSheet), matching: find.text('Lyrics')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 200));
+
+    expect(find.byType(DynamicLyricsStageV5), findsNothing);
+    expect(find.text('Studio v5'), findsNothing);
+    expect(find.textContaining('Cosmic Engine'), findsWidgets);
+    expect(find.text('Sync'), findsOneWidget);
+    expect(find.text('✨ Cosmic'), findsOneWidget);
+
+    Navigator.of(tester.element(find.byType(NowPlayingSheet))).pop();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 450));
+    ScaffoldMessenger.of(tester.element(find.byType(SettingsScreen))).clearSnackBars();
+    await tester.pump();
+
+    // Verify all 5 tabs render cleanly at 360x780 in Legacy Mode
+    for (final tab in ['Home', 'Search', 'Library', 'Stats', 'Settings']) {
+      await tester.tap(find.text(tab).first);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+    }
+
+    // 4. Verify Settings scroll position stays preserved across PlayerProvider ticks
+    await tester.scrollUntilVisible(
+      find.text('Discord Rich Presence & Sources'),
+      300,
+      scrollable: find.descendant(
+        of: find.byType(SettingsScreen),
+        matching: find.byType(Scrollable),
+      ).first,
+    );
+    await tester.pump();
+    final settingsScrollable = tester.state<ScrollableState>(
+      find.descendant(
+        of: find.byType(SettingsScreen),
+        matching: find.byType(Scrollable),
+      ).first,
+    );
+    final offsetBeforeTick = settingsScrollable.position.pixels;
+    expect(offsetBeforeTick, greaterThan(200));
+
+    // Simulate player track/state updates while scrolled down in Settings
+    AudioPlayerService().setNotificationLyricsForTest(
+      track.id,
+      const LyricsData(
+        synced: [LyricLine(timeSec: 0, text: 'Crystal skyline above the ocean')],
+      ),
+    );
+    await tester.pump(const Duration(milliseconds: 250));
+    await tester.pump(const Duration(milliseconds: 250));
+    expect(settingsScrollable.position.pixels, closeTo(offsetBeforeTick, 1.0));
+
+    // 5. Restore Liquid Glass UI
+    await tester.scrollUntilVisible(
+      find.text('Switch to Liquid Glass UI'),
+      -250,
+      scrollable: find.descendant(
+        of: find.byType(SettingsScreen),
+        matching: find.byType(Scrollable),
+      ).first,
+    );
+    await tester.pump();
+    await tester.tap(find.text('Switch to Liquid Glass UI'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(StorageService().getSettingsMap()['legacyMode'], isFalse);
+
+    FlutterError.onError = originalOnError;
+    expect(overflows, isEmpty);
   });
 }

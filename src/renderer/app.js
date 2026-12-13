@@ -86,29 +86,51 @@ let audio = curAudio;
 
 // ---------- audio output device selection ----------
 let audioOutputDevices = [];
+let _audioOutputDevicesPromise = null;
+let _audioLabelProbed = false;
+
+function syncAudioOutputSelect(devs = audioOutputDevices) {
+  const sel = $('#settingAudioOutput');
+  if (!sel) return;
+  const list = (devs && devs.length) ? devs : [{ deviceId: 'default', label: 'Default System Output' }];
+  const curDevId = settings().outputDeviceId || 'default';
+  sel.innerHTML = list.map(d => `
+    <option value="${esc(d.deviceId)}" ${curDevId === d.deviceId ? 'selected' : ''}>
+      ${esc(d.label || (d.deviceId === 'default' ? 'Default System Output' : d.deviceId))}
+    </option>
+  `).join('');
+  sel.value = curDevId;
+}
 
 async function getAudioOutputDevices() {
   if (typeof navigator === 'undefined' || !navigator.mediaDevices || !navigator.mediaDevices.enumerateDevices) return [];
-  try {
-    let devs = await navigator.mediaDevices.enumerateDevices();
-    let outputs = devs.filter(d => d.kind === 'audiooutput');
+  if (_audioOutputDevicesPromise) return _audioOutputDevicesPromise;
+  _audioOutputDevicesPromise = (async () => {
+    try {
+      let devs = await navigator.mediaDevices.enumerateDevices();
+      let outputs = devs.filter(d => d.kind === 'audiooutput');
 
-    // If output devices have empty labels, briefly prompt media permission so Chromium reveals real hardware device names
-    if (outputs.length > 0 && outputs.every(d => !d.label)) {
-      try {
-        const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-        stream.getTracks().forEach(t => t.stop());
-        devs = await navigator.mediaDevices.enumerateDevices();
-        outputs = devs.filter(d => d.kind === 'audiooutput');
-      } catch (_) {}
+      // Probe media permission at most once per session so Chromium reveals hardware device names without firing repeated devicechange storms.
+      if (!_audioLabelProbed && outputs.length > 0 && outputs.every(d => !d.label)) {
+        _audioLabelProbed = true;
+        try {
+          const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+          stream.getTracks().forEach(t => t.stop());
+          devs = await navigator.mediaDevices.enumerateDevices();
+          outputs = devs.filter(d => d.kind === 'audiooutput');
+        } catch (_) {}
+      }
+
+      audioOutputDevices = outputs;
+      return audioOutputDevices;
+    } catch (err) {
+      console.warn('[AudioOutput] Error enumerating devices:', err);
+      return [];
+    } finally {
+      _audioOutputDevicesPromise = null;
     }
-
-    audioOutputDevices = outputs;
-    return audioOutputDevices;
-  } catch (err) {
-    console.warn('[AudioOutput] Error enumerating devices:', err);
-    return [];
-  }
+  })();
+  return _audioOutputDevicesPromise;
 }
 
 async function setAudioOutputDevice(deviceId, save = true) {
@@ -258,7 +280,7 @@ function renderDeviceModal() {
       const devId = item.dataset.deviceId;
       await setAudioOutputDevice(devId, true);
       renderDeviceModal();
-      if (S.view === 'settings') renderSettings();
+      if (S.view === 'settings') syncAudioOutputSelect();
       toast('Output device switched');
     });
   });
@@ -349,6 +371,8 @@ const S = {
   fsOpen: false,
   fsTab: 'stage',
   fsSeeking: false,
+  isWindowFullscreen: false,
+  homeQuoteOffset: 0,
   _lastFsLy: -1,
   dynamicStudioOpen: false,
   dynamicLrcDrawerOpen: false,
@@ -398,7 +422,7 @@ async function boot() {
         volume: 0.8, repeat: 'off', shuffle: false, viz: 'bars', radio: true,
         speed: 1.0, pitchLock: true, eq: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0], eqPreset: 'flat',
         wallpaper: '', wallpaperDim: 60, accentHue: 'auto', closeToTray: false, ambientColors: true,
-        lyricsStyle: 'random', lowResourceMode: false, audioQuality: 'auto', preCacheCount: 5
+        lyricsStyle: 'random', lowResourceMode: false, legacyMode: false, audioQuality: 'auto', preCacheCount: 5
       },
       lyricsOffsets: {},
       lastQueue: null,
@@ -424,7 +448,7 @@ async function boot() {
         if ($('#deviceModal') && !$('#deviceModal').classList.contains('hidden')) {
           renderDeviceModal();
         }
-        if (S.view === 'settings') renderSettings();
+        if (S.view === 'settings') syncAudioOutputSelect();
       });
     }
     if (settings().lowResourceMode === undefined) {
@@ -436,6 +460,7 @@ async function boot() {
       settings().lowResourceMode = !!isLowEnd;
     }
     applyLowResourceMode(settings().lowResourceMode);
+    applyUiThemeMode(settings().legacyMode);
     if (settings().ambientColors !== false && (settings().accentHue == null || settings().accentHue === 0)) {
       settings().accentHue = 'auto';
     }
@@ -467,21 +492,24 @@ async function boot() {
           S.user = userPayload.user;
           if (userPayload.sync) S.syncStatus = userPayload.sync;
           updateAuthButtonUi();
-          if (S.view === 'settings') renderSettings();
+          if (S.view === 'settings') updateSettingsAccountUi();
         }
       });
       window.api.on('auth:sync-status', (syncPayload) => {
         if (syncPayload) {
           S.syncStatus = syncPayload;
           updateAuthButtonUi();
-          if (S.view === 'settings') renderSettings();
+          if (S.view === 'settings') updateSettingsAccountUi();
         }
       });
       window.api.on('library:updated', (lib) => {
         if (lib) {
           S.store = lib;
-          if (['liked', 'recent', 'playlists', 'stats', 'settings'].includes(S.view)) {
-            renderView(S.view, false);
+          applyUiThemeMode(settings().legacyMode);
+          if (S.view === 'settings') {
+            syncSettingsFromStore();
+          } else if (['liked', 'recent', 'localpl', 'stats'].includes(S.view)) {
+            rerenderKeepScroll();
           }
           scheduleQueuePreCache();
           renderSidebarPlaylists();
@@ -496,6 +524,10 @@ async function boot() {
           }
         }
       });
+      window.api.on('window:fullscreen-changed', (payload) => {
+        syncFullscreenButtonUi(payload && payload.fullscreen);
+      });
+      call('window:getFullScreen').then(syncFullscreenButtonUi).catch(() => {});
     }
     if (typeof navigator !== 'undefined' && navigator.connection && typeof navigator.connection.addEventListener === 'function') {
       navigator.connection.addEventListener('change', () => {
@@ -583,8 +615,35 @@ function toggleMobileMenu(force) {
 }
 
 function buildLyricsStyleOptionsHtml(selectedVal) {
-  const sel = selectedVal || 'random';
+  const legacy = typeof isLegacyMode === 'function' && isLegacyMode();
+  const sel = (typeof getDisplayLyricsStyleValue === 'function')
+    ? getDisplayLyricsStyleValue(selectedVal || 'random')
+    : (selectedVal || 'random');
   const opt = (val, label) => `<option value="${val}"${sel === val ? ' selected' : ''}>${label}</option>`;
+  const classicGroup = [
+    '<optgroup label="Classic & Cosmic Styles">',
+    opt('cinematic', '✨ Cinematic Story (My Music Cosmic Engine)'),
+    opt('apple-music', '🎵 Apple Music Kinetic Blur'),
+    opt('verci-visual', '✨ Verci Visual (Animated Emojis)'),
+    opt('verci-chat', '💬 Verci iMessage Chat'),
+    opt('verci-notifications', '📱 Verci iOS Notifications'),
+    opt('verci-fisheye', '👁️ Verci 3D Fisheye Lens'),
+    opt('verci-code', '💻 Verci Code Terminal'),
+    opt('verci-constellation', '🌌 Verci Constellation Nodes'),
+    opt('neon-pulse', '⚡ Neon Synthwave Pulse'),
+    opt('vinyl-sleeve', '💿 Editorial Vinyl Liner'),
+    opt('waveform-beat', '📊 Rhythmic Beat Bars'),
+    opt('glass-focus', '🫧 Liquid Glass Spotlight'),
+    opt('karaoke', '🎤 Classic Karaoke'),
+    opt('minimal', '📄 Minimalist Clean'),
+    '</optgroup>'
+  ];
+  if (legacy) {
+    return [
+      opt('random', '🔀 Auto-Randomize per Song'),
+      ...classicGroup
+    ].join('');
+  }
   return [
     opt('random', '🔀 Auto-Randomize per Song'),
     '<optgroup label="Dynamic Lyrics Studio v5 — Multilingual">',
@@ -612,22 +671,7 @@ function buildLyricsStyleOptionsHtml(selectedVal) {
     opt('stl-kangetsu-beat', '⚡ Kangetsu Beat Edit'),
     opt('stl-cyber-terminal', '💻 Cyber Terminal'),
     '</optgroup>',
-    '<optgroup label="Classic & Cosmic Styles">',
-    opt('cinematic', '✨ Cinematic Story (My Music Cosmic Engine)'),
-    opt('apple-music', '🎵 Apple Music Kinetic Blur'),
-    opt('verci-visual', '✨ Verci Visual (Animated Emojis)'),
-    opt('verci-chat', '💬 Verci iMessage Chat'),
-    opt('verci-notifications', '📱 Verci iOS Notifications'),
-    opt('verci-fisheye', '👁️ Verci 3D Fisheye Lens'),
-    opt('verci-code', '💻 Verci Code Terminal'),
-    opt('verci-constellation', '🌌 Verci Constellation Nodes'),
-    opt('neon-pulse', '⚡ Neon Synthwave Pulse'),
-    opt('vinyl-sleeve', '💿 Editorial Vinyl Liner'),
-    opt('waveform-beat', '📊 Rhythmic Beat Bars'),
-    opt('glass-focus', '🫧 Liquid Glass Spotlight'),
-    opt('karaoke', '🎤 Classic Karaoke'),
-    opt('minimal', '📄 Minimalist Clean'),
-    '</optgroup>'
+    ...classicGroup
   ].join('');
 }
 
@@ -820,7 +864,7 @@ function buildShell() {
                   <button id="fs-lyrics-trans-btn" class="ghostbtn ly-trans-btn" title="Translate lyrics to English">
                     ${icon('translate')} <span>Translate</span>
                   </button>
-                  <button id="fs-lyrics-studio-btn" class="ghostbtn fs-studio-toggle-btn" title="Customize Dynamic Lyrics Studio v5 (Multilingual)">
+                  <button id="fs-lyrics-studio-btn" class="ghostbtn fs-studio-toggle-btn ${isLegacyMode() ? 'hidden' : ''}" title="Customize Dynamic Lyrics Studio v5 (Multilingual)">
                     ${icon('sparkles')} <span>Studio v5</span>
                   </button>
                 </div>
@@ -1416,18 +1460,26 @@ function render() {
 }
 
 const content = $('#content');
-function set(html) {
+function set(html, opts = {}) {
   content.innerHTML = html;
-  content.scrollTop = 0;
-  content.classList.remove('view-enter');
-  void content.offsetWidth;
-  content.classList.add('view-enter');
+  if (!opts || opts.keepScroll !== true) content.scrollTop = 0;
+  if (!opts || opts.animate !== false) {
+    content.classList.remove('view-enter');
+    void content.offsetWidth;
+    content.classList.add('view-enter');
+  } else {
+    content.classList.remove('view-enter');
+  }
 }
 
 function rerenderKeepScroll() {
   const st = content.scrollTop;
   const tok = ++S.viewTok;
-  (VIEWS[S.view] || VIEWS.home)(tok);
+  if (S.view === 'settings') {
+    renderSettings(tok, { keepScroll: true, animate: false });
+  } else {
+    (VIEWS[S.view] || VIEWS.home)(tok);
+  }
   content.scrollTop = st;
 }
 
@@ -1598,6 +1650,51 @@ function renderShelfHtml(sh, shelfIdx, seenIds, seenTitles) {
   return html;
 }
 
+const HOME_QUOTES = [
+  { text: 'Where words fail, music speaks.', author: 'Hans Christian Andersen' },
+  { text: 'Without music, life would be a mistake.', author: 'Friedrich Nietzsche' },
+  { text: 'Music is the shorthand of emotion.', author: 'Leo Tolstoy' },
+  { text: 'After silence, that which comes nearest to expressing the inexpressible is music.', author: 'Aldous Huxley' },
+  { text: 'One good thing about music, when it hits you, you feel no pain.', author: 'Bob Marley' },
+  { text: 'Music expresses that which cannot be said and on which it is impossible to be silent.', author: 'Victor Hugo' },
+  { text: 'Music is the universal language of mankind.', author: 'Henry Wadsworth Longfellow' },
+  { text: 'Music washes away from the soul the dust of everyday life.', author: 'Berthold Auerbach' },
+  { text: 'Music can change the world because it can change people.', author: 'Bono' },
+  { text: 'If music be the food of love, play on.', author: 'William Shakespeare' }
+];
+
+function getGreetingText(hour = new Date().getHours()) {
+  return hour < 12 ? 'Good morning' : (hour < 18 ? 'Good afternoon' : 'Good evening');
+}
+
+function getGreetingUserName() {
+  if (!S.user) return '';
+  const raw = String(S.user.name || '').trim();
+  if (raw) return raw;
+  const email = String(S.user.email || '').trim();
+  if (email && email.includes('@')) return email.split('@')[0];
+  return '';
+}
+
+function getDailyHomeQuote(offset = S.homeQuoteOffset || 0) {
+  const dayIndex = Math.floor(Date.now() / 86400000);
+  const idx = Math.abs(dayIndex + (offset | 0)) % HOME_QUOTES.length;
+  return HOME_QUOTES[idx];
+}
+
+function buildHomeHeroTitleHtml() {
+  const greeting = getGreetingText();
+  const userName = getGreetingUserName();
+  return userName
+    ? `${greeting}, <span class="home-hero-name">${esc(userName)}</span>`
+    : greeting;
+}
+
+function updateHomeHeroGreeting() {
+  const titleEl = $('#homeHeroGreeting');
+  if (titleEl) titleEl.innerHTML = buildHomeHeroTitleHtml();
+}
+
 function renderHome() {
   resetHomeInfiniteState();
   const curMood = S.homeInfinite.mood;
@@ -1614,20 +1711,22 @@ function renderHome() {
     .sort((a, b) => (b[1].plays || 0) - (a[1].plays || 0))
     .slice(0, 6);
 
-  const hour = new Date().getHours();
-  const greeting = hour < 12 ? 'Good morning' : (hour < 18 ? 'Good afternoon' : 'Good evening');
+  const quote = getDailyHomeQuote();
+  const eyebrowText = topArtists.length ? 'Made for you' : 'Welcome to My Music';
+  const subHtml = topArtists.length
+    ? `Inspired by <b>${esc(topArtists[0][0])}</b> &amp; your listening history — endless mixes and curated suggestions below.`
+    : `Explore endless music suggestions below, or search any song, album, artist, or playlist above.`;
 
   let html = `<div class="home-top-head"><h1 class="page-title">Home</h1><button class="ghostbtn home-refresh-btn" data-action="home-refresh" title="Refresh song suggestions">${icon('sync')} Refresh Picks</button></div>`;
-  if (topArtists.length) {
-    const name = topArtists[0][0];
-    html += `<div class="home-hero">
-      <div class="home-hero-eyebrow">Made for you</div>
-      <div class="home-hero-title">${greeting}</div>
-      <div class="home-hero-sub">Inspired by <b>${esc(name)}</b> &amp; your listening history — endless mixes and curated suggestions below.</div>
-    </div>`;
-  } else if (!rec.length && !fav.length) {
-    html += `<div class="empty-hero"><b>Welcome to My Music</b><br>Explore endless music suggestions below, or search any song, album, artist, or playlist above.</div>`;
-  }
+  html += `<div class="home-hero">
+    <div class="home-hero-eyebrow">${eyebrowText}</div>
+    <div id="homeHeroGreeting" class="home-hero-title">${buildHomeHeroTitleHtml()}</div>
+    <blockquote class="home-hero-quote">
+      <span class="home-hero-quote-text">“${esc(quote.text)}”</span>
+      <span class="home-hero-quote-author">— ${esc(quote.author)}</span>
+    </blockquote>
+    <div class="home-hero-sub">${subHtml}</div>
+  </div>`;
 
   html += `<div class="home-mood-bar">
     ${HOME_MOODS.map(m => `<button class="home-mood-chip ${curMood === m.id ? 'active' : ''}" data-action="home-mood" data-mood="${m.id}">${m.label}</button>`).join('')}
@@ -2207,37 +2306,102 @@ function renderLocalPl() {
 }
 
 // ---------- playback engine ----------
-async function playContext(tracks, start = 0) {
-  if (!tracks || !tracks.length) return;
-  S.errStreak = 0;
-  S.queue = tracks.slice();
-  if (settings().shuffle) {
-    const rest = [...Array(S.queue.length).keys()].filter(i => i !== start);
+function getAutoplayApi() {
+  if (typeof window !== 'undefined' && window.AutoplayHelper) return window.AutoplayHelper;
+  return null;
+}
+
+function diversifyOrderIndices(indices, queue, prevTrack = null) {
+  const api = getAutoplayApi();
+  if (!api) {
+    const rest = indices.slice();
     for (let i = rest.length - 1; i > 0; i--) {
       const j = Math.floor(Math.random() * (i + 1));
       [rest[i], rest[j]] = [rest[j], rest[i]];
     }
-    S.order = [start, ...rest];
+    return rest;
+  }
+  const wrapped = indices.map(idx => ({ idx, track: queue[idx] }));
+  return api.diversifyItems(wrapped, {
+    prevTrack,
+    getTrack: (w) => w.track
+  }).map(w => w.idx);
+}
+
+async function playContext(tracks, start = 0) {
+  if (!tracks || !tracks.length) return;
+  S.errStreak = 0;
+  radioFailStreak = 0;
+  radioFailCooldownUntil = 0;
+  radioLastSeedKey = '';
+  S.searchPool = null;
+  S.queue = tracks.map(t => {
+    const copy = { ...t };
+    delete copy._playNext;
+    return copy;
+  });
+  const safeStart = Math.max(0, Math.min(start | 0, S.queue.length - 1));
+  if (settings().shuffle) {
+    const rest = [...Array(S.queue.length).keys()].filter(i => i !== safeStart);
+    S.order = [safeStart, ...diversifyOrderIndices(rest, S.queue, S.queue[safeStart])];
     S.oi = 0;
   } else {
     S.order = S.queue.map((_, i) => i);
-    S.oi = Math.min(start, S.queue.length - 1);
+    S.oi = safeStart;
   }
   await playIndex(S.oi);
 }
 
+async function playFromSearch(track, searchPool = []) {
+  if (!track) return;
+  S.errStreak = 0;
+  radioFailStreak = 0;
+  radioFailCooldownUntil = 0;
+  radioLastSeedKey = '';
+  S.searchPool = Array.isArray(searchPool) ? searchPool.map(t => ({ ...t })) : [];
+  const copy = { ...track };
+  delete copy._playNext;
+  S.queue = [copy];
+  S.order = [0];
+  S.oi = 0;
+  await playIndex(0);
+}
+
 function rebuildOrder() {
   const n = S.queue.length;
+  if (!n) { S.order = []; return; }
+  const curIdx = (S.oi >= 0 && S.order[S.oi] != null) ? S.order[S.oi] : 0;
+  const api = getAutoplayApi();
   if (settings().shuffle) {
-    const curIdx = S.order[S.oi] != null ? S.order[S.oi] : 0;
-    const rest = [...Array(n).keys()].filter(i => i !== curIdx);
-    for (let i = rest.length - 1; i > 0; i--) {
-      const j = Math.floor(Math.random() * (i + 1));
-      [rest[i], rest[j]] = [rest[j], rest[i]];
+    const safeOrder = S.order.length ? S.order : S.queue.map((_, i) => i);
+    const safeOi = S.oi >= 0 ? S.oi : 0;
+    if (api) {
+      S.order = api.buildUpcomingOrder({
+        queue: S.queue,
+        order: safeOrder,
+        oi: safeOi,
+        shuffle: true,
+        isPinnedFn: (t) => !!(t && t._playNext)
+      });
+    } else {
+      const head = safeOrder.slice(0, safeOi + 1);
+      const tail = safeOrder.slice(safeOi + 1);
+      const pinned = tail.filter(i => S.queue[i] && S.queue[i]._playNext);
+      const unpinned = tail.filter(i => !S.queue[i] || !S.queue[i]._playNext);
+      S.order = head.concat(pinned, diversifyOrderIndices(unpinned, S.queue, S.queue[curIdx]));
     }
-    S.order = [curIdx, ...rest];
   } else {
-    S.order = S.queue.map((_, i) => i);
+    const upcomingPinned = S.oi >= 0
+      ? S.order.slice(S.oi + 1).filter(i => S.queue[i] && S.queue[i]._playNext)
+      : [];
+    const pinnedSet = new Set(upcomingPinned);
+    const base = S.queue.map((_, i) => i).filter(i => !pinnedSet.has(i));
+    if (upcomingPinned.length) {
+      const curPos = base.indexOf(curIdx);
+      const insertAt = curPos >= 0 ? curPos + 1 : 0;
+      base.splice(insertAt, 0, ...upcomingPinned);
+    }
+    S.order = base;
   }
 }
 
@@ -2439,41 +2603,156 @@ function scheduleQueuePreCache() {
 }
 
 let radioLoading = false;
+let radioInFlight = null;
 let radioFailStreak = 0;
+let radioFailCooldownUntil = 0;
+let radioLastSeedKey = '';
+let radioLastAttemptAt = 0;
 
-async function fetchRadioTracks(seedTrack) {
-  if (!seedTrack || !seedTrack.id || radioLoading) return 0;
-  radioLoading = true;
-  try {
-    const res = await call('ytm:radio', { id: seedTrack.id });
-    if (!res || !Array.isArray(res) || !res.length) {
-      radioFailStreak++;
-      return 0;
-    }
-    const existing = new Set(S.queue.map(t => t.id));
-    const newTracks = res.filter(t => t && t.id && !existing.has(t.id));
-    if (!newTracks.length) {
-      radioFailStreak++;
-      return 0;
-    }
-    radioFailStreak = 0;
-    const toAdd = newTracks.slice(0, 15);
-    const startIdx = S.queue.length;
-    S.queue.push(...toAdd);
-    for (let i = 0; i < toAdd.length; i++) {
-      S.order.push(startIdx + i);
-    }
-    renderQueuePanel();
-    saveLastQueue();
-    scheduleQueuePreCache();
-    return toAdd.length;
-  } catch (e) {
-    console.error('[radio] fetch error:', e);
-    radioFailStreak++;
-    return 0;
-  } finally {
-    radioLoading = false;
+function collectSeedIdsForRadio(seedTrack) {
+  const api = getAutoplayApi();
+  const seedIds = [];
+  const seenArtists = new Set();
+  const seenIds = new Set();
+  const addCandidate = (t) => {
+    if (!t || !t.id || seenIds.has(t.id) || !/^[A-Za-z0-9_-]{11}$/.test(t.id)) return;
+    const aKey = api ? api.primaryArtistKey(t.artist) : String(t.artist || '').trim().toLowerCase();
+    if (aKey && seenArtists.has(aKey) && seedIds.length >= 2) return;
+    seenIds.add(t.id);
+    if (aKey) seenArtists.add(aKey);
+    seedIds.push(t.id);
+  };
+  if (seedTrack) addCandidate(seedTrack);
+  for (let i = S.order.length - 1; i >= 0 && seedIds.length < 6; i--) {
+    addCandidate(S.queue[S.order[i]]);
   }
+  const recent = (S.store && Array.isArray(S.store.recent)) ? S.store.recent : [];
+  for (let i = 0; i < recent.length && seedIds.length < 8; i++) {
+    addCandidate(recent[i]);
+  }
+  return seedIds;
+}
+
+async function fetchRadioTracks(seedTrack, opts = {}) {
+  const force = !!(opts && opts.force);
+  if (!settings().radio) return 0;
+  if (radioInFlight) return await radioInFlight;
+
+  const fallbackSeed = seedTrack || curTrack() || (S.order.length ? S.queue[S.order[S.order.length - 1]] : null);
+  if (!fallbackSeed) return 0;
+
+  const seedKey = `${fallbackSeed.id || fallbackSeed.title || ''}:${S.oi}:${S.order.length}`;
+  const now = Date.now();
+  if (!force) {
+    if (seedKey === radioLastSeedKey && (now - radioLastAttemptAt) < 7000) return 0;
+    if (now < radioFailCooldownUntil) return 0;
+  }
+
+  radioLoading = true;
+  radioLastSeedKey = seedKey;
+  radioLastAttemptAt = now;
+
+  radioInFlight = (async () => {
+    try {
+      const api = getAutoplayApi();
+      const tailIdx = S.order.length ? S.order[S.order.length - 1] : -1;
+      const tailTrack = (tailIdx >= 0 ? S.queue[tailIdx] : null) || fallbackSeed;
+      const existingIds = S.queue.map(t => t && t.id).filter(Boolean);
+      const recentOrderTracks = S.order.slice(Math.max(0, S.order.length - 6)).map(i => S.queue[i]).filter(Boolean);
+      const recentArtists = recentOrderTracks.map(t => t.artist).filter(Boolean);
+      const existingTitleKeys = [];
+      if (api) {
+        for (const t of S.queue.slice(-30)) {
+          if (t && t.title) {
+            const k = api.normalizeTitleKey(t.title);
+            if (k) existingTitleKeys.push(k);
+          }
+        }
+      }
+      const seedIds = collectSeedIdsForRadio(fallbackSeed);
+
+      let res = await call('ytm:radio', {
+        id: fallbackSeed.id || '',
+        title: fallbackSeed.title || '',
+        artist: fallbackSeed.artist || '',
+        excludeIds: existingIds,
+        excludeTitleKeys: existingTitleKeys,
+        recentArtists,
+        seedIds,
+        limit: 25
+      });
+
+      let candidates = Array.isArray(res) ? res : [];
+      if (!candidates.length && Array.isArray(S.searchPool) && S.searchPool.length > 1) {
+        candidates = S.searchPool;
+      }
+
+      const pickDiverse = (pool, idsToExclude, titlesToExclude) => {
+        if (api) {
+          return api.filterAndDiversify(pool, {
+            seedTrack: fallbackSeed,
+            existingIds: idsToExclude,
+            existingTitleKeys: titlesToExclude,
+            prevTrack: tailTrack,
+            recentArtists,
+            limit: 15
+          });
+        }
+        const ex = new Set(idsToExclude);
+        return pool.filter(t => t && t.id && !ex.has(t.id)).slice(0, 15);
+      };
+
+      let toAdd = pickDiverse(candidates, existingIds, existingTitleKeys);
+
+      // Marathon session safety net: relax strict full-queue exclusion to last 15 tracks
+      if (!toAdd.length && candidates.length) {
+        const recentIds = S.order.slice(Math.max(0, S.order.length - 15))
+          .map(i => S.queue[i] && S.queue[i].id)
+          .filter(Boolean);
+        if (tailTrack && tailTrack.id) recentIds.push(tailTrack.id);
+        const seedTitleKey = api && fallbackSeed.title ? [api.normalizeTitleKey(fallbackSeed.title)].filter(Boolean) : [];
+        toAdd = pickDiverse(candidates, recentIds, seedTitleKey);
+      }
+
+      if (!toAdd.length) {
+        radioFailStreak++;
+        if (radioFailStreak >= 3) {
+          radioFailCooldownUntil = Date.now() + 15000;
+        }
+        return 0;
+      }
+
+      radioFailStreak = 0;
+      radioFailCooldownUntil = 0;
+      const startIdx = S.queue.length;
+      const cleanAdded = toAdd.map(t => {
+        const copy = { ...t };
+        delete copy._playNext;
+        return copy;
+      });
+      S.queue.push(...cleanAdded);
+      for (let i = 0; i < cleanAdded.length; i++) {
+        S.order.push(startIdx + i);
+      }
+      renderQueuePanel();
+      if (S.fsOpen && S.fsTab === 'queue') renderFsQueue();
+      saveLastQueue();
+      scheduleQueuePreCache();
+      return cleanAdded.length;
+    } catch (e) {
+      console.error('[radio] fetch error:', e);
+      radioFailStreak++;
+      if (radioFailStreak >= 3) {
+        radioFailCooldownUntil = Date.now() + 15000;
+      }
+      return 0;
+    } finally {
+      radioLoading = false;
+      radioInFlight = null;
+    }
+  })();
+
+  return await radioInFlight;
 }
 
 // ---------- AutoMix & Song Transitions Engine (Apple Music Style) ----------
@@ -2815,6 +3094,7 @@ function finishAutoMix(nextPos, nextTrack) {
     if (foundPos >= 0) resolvedPos = foundPos;
   }
   S.oi = resolvedPos;
+  if (nextTrack && nextTrack._playNext) delete nextTrack._playNext;
   S.curTrack = nextTrack;
   S.playToken++;
   saveLastQueue();
@@ -2846,7 +3126,7 @@ function finishAutoMix(nextPos, nextTrack) {
   automixS.preloadedLyrics = null;
 
   // If nearing the end of the queue, prefetch radio
-  if (settings().repeat === 'off' && settings().radio && S.oi >= S.order.length - 1 && radioFailStreak < 3) {
+  if (settings().repeat === 'off' && settings().radio && S.oi >= S.order.length - 1) {
     fetchRadioTracks(nextTrack).catch(() => {});
   }
 }
@@ -2870,8 +3150,8 @@ function handleAutomixTimeupdate(ct, d) {
   if (nextPos >= S.order.length) {
     if (settings().repeat === 'all') {
       nextPos = 0;
-    } else if (settings().radio && radioFailStreak < 3) {
-      if (remain <= 28 && !radioLoading && t) {
+    } else if (settings().radio) {
+      if (remain <= 35 && t) {
         fetchRadioTracks(t).catch(() => {});
       }
       return;
@@ -2932,6 +3212,7 @@ async function playIndex(pos) {
   if (idx == null || !S.queue[idx]) return;
   S.oi = pos;
   const t = S.queue[idx];
+  if (t._playNext) delete t._playNext;
   const token = ++S.playToken;
   S.curUrls = null; S.curUrlIdx = 0; S.curTrack = t;
 
@@ -2947,7 +3228,7 @@ async function playIndex(pos) {
   }
 
   // Prefetch radio tracks in the background if nearing the queue end
-  if (settings().repeat === 'off' && settings().radio && pos >= S.order.length - 1 && radioFailStreak < 3) {
+  if (settings().repeat === 'off' && settings().radio && pos >= S.order.length - 1) {
     fetchRadioTracks(t).catch(() => {});
   }
 
@@ -3015,6 +3296,10 @@ function togglePlay() {
 
 async function next(auto = false) {
   if (!S.order.length) return;
+  if (!auto) {
+    radioFailStreak = 0;
+    radioFailCooldownUntil = 0;
+  }
   if (!auto && (automixS.mixing || automixS.starting) && automixS.targetPos >= 0) {
     const tPos = automixS.targetPos;
     const swapped = automixS.swappedMeta;
@@ -3038,10 +3323,10 @@ async function next(auto = false) {
   if (pos >= S.order.length) {
     if (settings().repeat === 'all') {
       pos = 0;
-    } else if (settings().radio && radioFailStreak < 3) {
+    } else if (settings().radio) {
       const seed = curTrack() || (S.queue.length ? S.queue[S.order[S.order.length - 1]] : null);
       toast('Finding similar songs…');
-      const added = await fetchRadioTracks(seed);
+      const added = await fetchRadioTracks(seed, { force: true });
       if (added > 0 && pos < S.order.length) {
         if (settings().automix && !auto && S.playing && curAudio.currentTime > 2) {
           startAutoMix(pos, true);
@@ -3089,6 +3374,13 @@ function setShuffle(on) {
   S.oi = Math.max(0, S.order.indexOf(curIdx));
   updateShuffleRepeatBtns();
   renderQueuePanel();
+  if (S.fsOpen && S.fsTab === 'queue') renderFsQueue();
+  if (!automixS.mixing && !automixS.starting) {
+    automixS.preloadedPos = -1;
+    automixS.preloadedId = null;
+    automixS.preloadedUrls = null;
+  }
+  scheduleQueuePreCache();
   saveSettings();
 }
 
@@ -3100,12 +3392,14 @@ function setRepeat(mode) {
 
 function setRadio(on) {
   settings().radio = !!on;
+  radioFailStreak = 0;
+  radioFailCooldownUntil = 0;
   updateShuffleRepeatBtns();
   saveSettings();
   toast('Autoplay ' + (settings().radio ? 'enabled' : 'disabled'));
-  if (settings().radio && S.oi >= S.order.length - 1 && radioFailStreak < 3) {
+  if (settings().radio && S.oi >= S.order.length - 1) {
     const seed = curTrack() || (S.queue.length ? S.queue[S.order[S.order.length - 1]] : null);
-    if (seed) fetchRadioTracks(seed).catch(() => {});
+    if (seed) fetchRadioTracks(seed, { force: true }).catch(() => {});
   }
 }
 
@@ -3434,6 +3728,54 @@ function applyLowResourceMode(enable) {
     if (dynFxCanvas) dynFxCanvas.clear();
   } else {
     if (S.playing && vizS.mode !== 'off') vizStart();
+  }
+}
+
+function isLegacyMode() {
+  return !!(settings() && settings().legacyMode);
+}
+
+function isStudioStyleId(styleId) {
+  return typeof DynamicLyricsEngine !== 'undefined' && DynamicLyricsEngine.isDynamicStudioStyle(styleId);
+}
+
+function getDisplayLyricsStyleValue(rawVal) {
+  const pref = rawVal || 'random';
+  if (isLegacyMode() && isStudioStyleId(pref)) return 'cinematic';
+  return pref;
+}
+
+function applyUiThemeMode(legacy) {
+  const isLeg = !!legacy;
+  if (settings()) settings().legacyMode = isLeg;
+  document.body.classList.toggle('legacy-mode', isLeg);
+  document.body.classList.toggle('liquid-glass-ui', !isLeg);
+
+  if (isLeg) {
+    if (typeof setDynamicStudioOpen === 'function') setDynamicStudioOpen(false);
+    if (typeof dynFxCanvas !== 'undefined' && dynFxCanvas) dynFxCanvas.clear();
+    if (S.trackLyricStyles) S.trackLyricStyles.clear();
+  }
+
+  const studioBtn = $('#fs-lyrics-studio-btn');
+  if (studioBtn) {
+    studioBtn.classList.toggle('hidden', isLeg);
+  }
+
+  const displaySel = getDisplayLyricsStyleValue(settings() && settings().lyricsStyle);
+  const fsSel = $('#fs-lyrics-style-select');
+  if (fsSel) fsSel.innerHTML = buildLyricsStyleOptionsHtml(displaySel);
+  const setSel = $('#settingLyricsStyle');
+  if (setSel) setSel.innerHTML = buildLyricsStyleOptionsHtml(displaySel);
+
+  if (typeof renderQuickLyricPills === 'function') {
+    renderQuickLyricPills(getEffectiveLyricsStyle(curTrack()));
+  }
+  if (S.fsOpen && S.fsTab === 'lyrics' && typeof renderFsLyrics === 'function') {
+    renderFsLyrics(curTrack());
+  }
+  if (S.lyricsOpen && curTrack() && typeof renderLyricsContent === 'function') {
+    renderLyricsContent(curTrack());
   }
 }
 
@@ -4494,6 +4836,21 @@ const LYRIC_STYLE_LABELS = {
   'minimal': 'Minimalist Clean'
 };
 
+const CLASSIC_LYRIC_STYLE_POOL = [
+  'cinematic',
+  'apple-music',
+  'neon-pulse',
+  'vinyl-sleeve',
+  'waveform-beat',
+  'glass-focus',
+  'verci-visual',
+  'verci-chat',
+  'verci-notifications',
+  'verci-fisheye',
+  'verci-code',
+  'verci-constellation'
+];
+
 const QUICK_LYRIC_CHIPS = [
   { id: 'dynamic-stage', label: '🎬 Studio v5' },
   { id: 'stl-spatial-roulette', label: '🎲 Spatial' },
@@ -4502,14 +4859,25 @@ const QUICK_LYRIC_CHIPS = [
   { id: 'apple-music', label: '🎵 Apple Blur' }
 ];
 
+const LEGACY_QUICK_LYRIC_CHIPS = [
+  { id: 'cinematic', label: '✨ Cinematic' },
+  { id: 'apple-music', label: '🎵 Apple Blur' },
+  { id: 'verci-visual', label: '✨ Verci Visual' },
+  { id: 'neon-pulse', label: '⚡ Neon Pulse' },
+  { id: 'minimal', label: '📄 Minimal' }
+];
+
 function getEffectiveLyricsStyle(t) {
   const pref = (settings().lyricsStyle) || 'random';
+  const legacy = isLegacyMode();
+  const poolSource = legacy ? CLASSIC_LYRIC_STYLE_POOL : LYRIC_STYLE_POOL;
   if (pref === 'random') {
     if (!S.trackLyricStyles) S.trackLyricStyles = new Map();
     const trackId = (t && t.id) || (curTrack() && curTrack().id) || 'curr';
-    if (!S.trackLyricStyles.has(trackId)) {
-      const pool = LYRIC_STYLE_POOL.filter(s => s !== S._lastRandomLyricStyle);
-      const chosen = pool[Math.floor(Math.random() * pool.length)] || LYRIC_STYLE_POOL[0];
+    const existing = S.trackLyricStyles.get(trackId);
+    if (!existing || (legacy && isStudioStyleId(existing))) {
+      const pool = poolSource.filter(s => s !== S._lastRandomLyricStyle);
+      const chosen = pool[Math.floor(Math.random() * pool.length)] || poolSource[0];
       S._lastRandomLyricStyle = chosen;
       S.trackLyricStyles.set(trackId, chosen);
       if (S.trackLyricStyles.size > 100) {
@@ -4518,6 +4886,9 @@ function getEffectiveLyricsStyle(t) {
       }
     }
     return S.trackLyricStyles.get(trackId);
+  }
+  if (legacy && isStudioStyleId(pref)) {
+    return 'cinematic';
   }
   return pref;
 }
@@ -4532,7 +4903,8 @@ let dynLastFxTs = 0;
 let dynLastTimelineIdx = -1;
 
 function isDynamicStyle(styleId) {
-  return typeof DynamicLyricsEngine !== 'undefined' && DynamicLyricsEngine.isDynamicStudioStyle(styleId);
+  if (isLegacyMode()) return false;
+  return isStudioStyleId(styleId);
 }
 
 function hslToHexColor(h, s, l) {
@@ -4771,11 +5143,15 @@ function applyDynamicStudioPatch(partial, retriggerEntrance = false, presetName 
 }
 
 function setDynamicStudioOpen(open) {
-  S.dynamicStudioOpen = !!open;
+  const legacy = isLegacyMode();
+  S.dynamicStudioOpen = legacy ? false : !!open;
   const drawer = $('#fs-studio-drawer');
   const btn = $('#fs-lyrics-studio-btn');
   if (drawer) drawer.classList.toggle('hidden', !S.dynamicStudioOpen);
-  if (btn) btn.classList.toggle('active', S.dynamicStudioOpen);
+  if (btn) {
+    btn.classList.toggle('hidden', legacy);
+    btn.classList.toggle('active', S.dynamicStudioOpen);
+  }
   if (dynFxCanvas) setTimeout(() => dynFxCanvas.resize(), 40);
 }
 
@@ -5176,6 +5552,7 @@ function renderFsLyrics(t) {
   const studioBtn = $('#fs-lyrics-studio-btn');
   const isDyn = isDynamicStyle(curStyle);
   if (studioBtn) {
+    studioBtn.classList.toggle('hidden', isLegacyMode());
     studioBtn.classList.toggle('active', S.dynamicStudioOpen && isDyn);
   }
 
@@ -5279,14 +5656,32 @@ function renderFsQueue() {
 
 function shuffleRemaining() {
   if (S.oi >= S.order.length - 1) return;
-  const cur = S.order.slice(0, S.oi + 1);
-  const remaining = S.order.slice(S.oi + 1);
-  for (let i = remaining.length - 1; i > 0; i--) {
-    const j = Math.floor(Math.random() * (i + 1));
-    [remaining[i], remaining[j]] = [remaining[j], remaining[i]];
+  const api = getAutoplayApi();
+  if (api) {
+    S.order = api.buildUpcomingOrder({
+      queue: S.queue,
+      order: S.order,
+      oi: S.oi,
+      shuffle: true,
+      isPinnedFn: (t) => !!(t && t._playNext)
+    });
+  } else {
+    const cur = S.order.slice(0, S.oi + 1);
+    const remaining = S.order.slice(S.oi + 1);
+    const pinned = remaining.filter(i => S.queue[i] && S.queue[i]._playNext);
+    const unpinned = remaining.filter(i => !S.queue[i] || !S.queue[i]._playNext);
+    const anchorIdx = pinned.length ? pinned[pinned.length - 1] : (cur.length ? cur[cur.length - 1] : -1);
+    const anchorTrack = anchorIdx >= 0 ? S.queue[anchorIdx] : null;
+    S.order = cur.concat(pinned, diversifyOrderIndices(unpinned, S.queue, anchorTrack));
   }
-  S.order = cur.concat(remaining);
+  if (!automixS.mixing && !automixS.starting) {
+    automixS.preloadedPos = -1;
+    automixS.preloadedId = null;
+    automixS.preloadedUrls = null;
+  }
   renderQueuePanel();
+  if (S.fsOpen && S.fsTab === 'queue') renderFsQueue();
+  saveLastQueue();
   scheduleQueuePreCache();
 }
 
@@ -5362,6 +5757,46 @@ function switchFsTab(tabName) {
   checkLyricsLoop();
 }
 
+function syncFullscreenButtonUi(isFs) {
+  const active = !!isFs || !!document.fullscreenElement;
+  S.isWindowFullscreen = active;
+  document.body.classList.toggle('is-fullscreen', active);
+  const fsBtn = $('#fs-fullscreen-btn');
+  if (fsBtn) {
+    fsBtn.innerHTML = icon(active ? 'contract' : 'expand');
+    fsBtn.title = active ? 'Exit Fullscreen (F11)' : 'Toggle Fullscreen (F11)';
+    fsBtn.setAttribute('aria-pressed', active ? 'true' : 'false');
+  }
+  if (S.fsOpen) {
+    setTimeout(() => fsVizResize(), 60);
+  }
+}
+
+async function toggleWindowFullscreen(force) {
+  const target = typeof force === 'boolean' ? force : !(S.isWindowFullscreen || !!document.fullscreenElement);
+  try {
+    if (window.api) {
+      const next = await call('window:setFullScreen', typeof force === 'boolean' ? { enable: force } : {});
+      syncFullscreenButtonUi(!!next);
+      return !!next;
+    }
+  } catch (err) {
+    console.warn('[fullscreen] native toggle failed, falling back to DOM fullscreen:', err);
+  }
+  try {
+    if (target && !document.fullscreenElement) {
+      await document.documentElement.requestFullscreen();
+    } else if (!target && document.fullscreenElement) {
+      await document.exitFullscreen();
+    }
+    syncFullscreenButtonUi(!!document.fullscreenElement);
+    return !!document.fullscreenElement;
+  } catch (err) {
+    console.warn('[fullscreen] DOM fullscreen failed:', err);
+    return false;
+  }
+}
+
 function bindNowPlayingOverlayEvents() {
   $('#fs-collapse')?.addEventListener('click', closeNowPlayingOverlay);
 
@@ -5384,6 +5819,7 @@ function bindNowPlayingOverlayEvents() {
 
   // Studio v2 drawer toggle button
   $('#fs-lyrics-studio-btn')?.addEventListener('click', () => {
+    if (isLegacyMode()) return;
     initDynamicLyricsStage();
     const t = curTrack();
     const curStyle = getEffectiveLyricsStyle(t);
@@ -5432,15 +5868,10 @@ function bindNowPlayingOverlayEvents() {
 
   // Fullscreen button
   $('#fs-fullscreen-btn')?.addEventListener('click', () => {
-    if (!document.fullscreenElement) {
-      document.documentElement.requestFullscreen().catch(() => {});
-    } else {
-      document.exitFullscreen().catch(() => {});
-    }
+    toggleWindowFullscreen();
   });
   document.addEventListener('fullscreenchange', () => {
-    const fsBtn = $('#fs-fullscreen-btn');
-    if (fsBtn) fsBtn.innerHTML = icon(document.fullscreenElement ? 'contract' : 'expand');
+    syncFullscreenButtonUi(S.isWindowFullscreen || !!document.fullscreenElement);
   });
 
   // Transport controls
@@ -6473,7 +6904,8 @@ function highlightLyric(time) {
 function renderQuickLyricPills(activeStyle) {
   const wrap = $('#fs-lyrics-quick-pills');
   if (!wrap) return;
-  wrap.innerHTML = QUICK_LYRIC_CHIPS.map(c =>
+  const chips = isLegacyMode() ? LEGACY_QUICK_LYRIC_CHIPS : QUICK_LYRIC_CHIPS;
+  wrap.innerHTML = chips.map(c =>
     `<button class="fs-ly-chip ${activeStyle === c.id ? 'active' : ''}" data-ly-chip="${c.id}">${c.label}</button>`
   ).join('');
   wrap.querySelectorAll('.fs-ly-chip').forEach(btn => {
@@ -6494,6 +6926,10 @@ function setLyricsStyle(style) {
     'verci-fisheye', 'verci-code', 'verci-constellation', 'karaoke', 'minimal'
   ];
   if (!validStyles.includes(style)) return;
+  if (isLegacyMode() && isStudioStyleId(style)) {
+    toast('Turn off Legacy Mode to use Dynamic Lyrics Studio v5');
+    return;
+  }
   settings().lyricsStyle = style;
   mutate({ type: 'settings.set', patch: { lyricsStyle: style } });
 
@@ -6553,16 +6989,31 @@ async function menuAction(m) {
   closeMenu();
   if (!t || !m) return;
   if (m === 'play') {
-    S.queue = [t];
+    S.errStreak = 0;
+    radioFailStreak = 0;
+    radioFailCooldownUntil = 0;
+    radioLastSeedKey = '';
+    S.searchPool = null;
+    const copy = { ...t };
+    delete copy._playNext;
+    S.queue = [copy];
     S.order = [0]; S.oi = 0;
     playIndex(0);
   } else if (m === 'play-next') {
     const qi = S.order[S.oi] != null ? S.order[S.oi] : -1;
-    S.queue.splice(qi + 1, 0, t);
+    const queuedTrack = { ...t, _playNext: true };
+    S.queue.splice(qi + 1, 0, queuedTrack);
     S.order = S.order.map(x => (x > qi ? x + 1 : x));
     S.order.splice(S.oi + 1, 0, qi + 1);
+    if (!automixS.mixing && !automixS.starting) {
+      automixS.preloadedPos = -1;
+      automixS.preloadedId = null;
+      automixS.preloadedUrls = null;
+    }
     renderQueuePanel();
+    if (S.fsOpen && S.fsTab === 'queue') renderFsQueue();
     saveLastQueue();
+    scheduleQueuePreCache();
     toast('Playing next: ' + t.title);
   } else if (m === 'fav') {
     toggleFav(t);
@@ -6992,7 +7443,16 @@ function bindShellEvents() {
     else if (e.code === 'Space' && !typing && !e.target.closest('button')) { e.preventDefault(); togglePlay(); }
     else if (!typing && e.key === 'ArrowRight' && audio.duration) audio.currentTime += 5;
     else if (!typing && e.key === 'ArrowLeft' && audio.duration) audio.currentTime -= 5;
+    else if (e.key === 'F11' && !e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey) {
+      e.preventDefault();
+      toggleWindowFullscreen();
+    }
     else if (e.key === 'Escape') {
+      if (S.isWindowFullscreen || document.fullscreenElement) {
+        if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+        if (S.isWindowFullscreen) toggleWindowFullscreen(false);
+        return;
+      }
       if (S.fsOpen) { closeNowPlayingOverlay(); return; }
       closeMenu();
       sugg.classList.remove('open');
@@ -7140,10 +7600,16 @@ function onClick(e) {
   if (row) {
     const nonPlayInteractive = e.target.closest('.rheart, .rmenu, [data-action="row-fav"], [data-action="row-menu"], [data-action="dl-reveal"], a[data-action="artist"], a[data-action="album"]');
     if (!nonPlayInteractive) {
-      const list = S.lists[row.dataset.list];
+      const listKey = row.dataset.list || '';
+      const list = S.lists[listKey];
       if (list) {
         fastTrackThumbFromRow(row);
-        playContext(list, +row.dataset.idx);
+        const idx = +row.dataset.idx;
+        if (listKey.startsWith('search-') && list[idx]) {
+          playFromSearch(list[idx], list);
+        } else {
+          playContext(list, idx);
+        }
       }
       return;
     }
@@ -7169,7 +7635,7 @@ function onClick(e) {
       settings().wallpaper = el.dataset.url;
       applyWallpaper();
       mutate({ type: 'settings.set', patch: { wallpaper: el.dataset.url } });
-      renderSettings();
+      if (S.view === 'settings') updateSettingsAppearanceUi();
       break;
     }
     case 'set-accent': {
@@ -7186,13 +7652,20 @@ function onClick(e) {
         setHue(hue);
         mutate({ type: 'settings.set', patch: { accentHue: hue, ambientColors: false } });
       }
-      renderSettings();
+      if (S.view === 'settings') updateSettingsAppearanceUi();
       break;
     }
     case 'stats-play': {
       const t = S.lists['top_stats'] && S.lists['top_stats'][+el.dataset.idx];
       if (t) {
-        S.queue = [t]; S.order = [0]; S.oi = 0;
+        S.errStreak = 0;
+        radioFailStreak = 0;
+        radioFailCooldownUntil = 0;
+        radioLastSeedKey = '';
+        S.searchPool = null;
+        const copy = { ...t };
+        delete copy._playNext;
+        S.queue = [copy]; S.order = [0]; S.oi = 0;
         playIndex(0);
       }
       break;
@@ -7221,7 +7694,10 @@ function onClick(e) {
       renderHome();
       break;
     }
-    case 'home-refresh': renderHome(); break;
+    case 'home-refresh':
+      S.homeQuoteOffset = (S.homeQuoteOffset || 0) + 1;
+      renderHome();
+      break;
     case 'home-play-all': {
       const list = S.lists[el.dataset.list];
       if (list && list.length) playContext(list, 0);
@@ -7244,10 +7720,16 @@ function onClick(e) {
      }
     case 'row-play': {
       const row = el.closest('.tcard, .trow');
-      const list = row && S.lists[row.dataset.list];
+      const listKey = (row && row.dataset.list) || '';
+      const list = row && S.lists[listKey];
       if (list) {
         fastTrackThumbFromRow(row);
-        playContext(list, +row.dataset.idx);
+        const idx = +row.dataset.idx;
+        if (listKey.startsWith('search-') && list[idx]) {
+          playFromSearch(list[idx], list);
+        } else {
+          playContext(list, idx);
+        }
       }
       break;
     }
@@ -7487,6 +7969,7 @@ function ensureDspGraph() {
       settings().lowResourceMode = !!isLowEnd;
     }
     applyLowResourceMode(settings().lowResourceMode);
+    applyUiThemeMode(settings().legacyMode);
     return;
   }
   try {
@@ -7533,6 +8016,7 @@ function ensureDspGraph() {
       settings().lowResourceMode = !!isLowEnd;
     }
     applyLowResourceMode(settings().lowResourceMode);
+    applyUiThemeMode(settings().legacyMode);
     console.log('[dsp] Web Audio equalizer & Live DJ Studio graph connected');
   } catch (e) {
     console.log('[dsp] Web Audio graph fallback:', (e && e.message) || e);
@@ -8380,6 +8864,7 @@ function updateAuthButtonUi() {
     nameEl.textContent = 'Sign In';
     btn.title = 'Account & Cloud Sync (Sign In)';
   }
+  if (S.view === 'home') updateHomeHeroGreeting();
 }
 
 window.openAuthModal = openAuthModal;
@@ -9124,7 +9609,7 @@ function renderStats(tok) {
         </div>
       </div>
     </div>
-  `);
+  `, opts);
   loadTopArtistThumbs(topArtistsList);
 }
 
@@ -9160,17 +9645,222 @@ function applyWallpaper() {
   }
 }
 
-function renderSettings(tok) {
+function getSyncStatusUiMeta() {
+  const raw = (S.syncStatus && S.syncStatus.status) || '';
+  if (raw === 'synced') return { label: 'Synchronized with cloud', color: '#10b981' };
+  if (raw === 'syncing') return { label: 'Syncing…', color: '#60a5fa' };
+  if (raw === 'offline') return { label: 'Offline', color: '#f59e0b' };
+  if (raw === 'error') return { label: 'Sync error', color: '#ef4444' };
+  return { label: raw || 'Active', color: '#60a5fa' };
+}
+
+function buildAccountSyncCardInnerHtml() {
+  const syncMeta = getSyncStatusUiMeta();
+  return `
+    <h3>${icon('cloud')} Account & Cloud Sync</h3>
+    ${S.user ? `
+      <div class="settings-row">
+        <div class="settings-label">
+          <span class="settings-title">Signed In as <strong id="settingAccountDisplayName">${esc(S.user.name || S.user.email)}</strong></span>
+          <span class="settings-desc">${esc(S.user.email)} • Status: <strong id="settingSyncStatusBadge" style="color:${syncMeta.color}">${esc(syncMeta.label)}</strong></span>
+        </div>
+        <div style="display:flex;gap:8px">
+          <button class="settings-btn" id="settingSyncNowBtn">${icon('sync')} Sync Now</button>
+          <button class="settings-btn" id="settingManageAccountBtn">${icon('user')} Manage</button>
+        </div>
+      </div>
+    ` : `
+      <div class="settings-row">
+        <div class="settings-label">
+          <span class="settings-title">Guest Mode (Local Library Only)</span>
+          <span class="settings-desc">Playlists, favorites, and settings are currently stored only on this PC. Sign in to synchronize your music library across Linux, Android, and other computers.</span>
+        </div>
+        <button class="settings-btn" id="settingSignInBtn" style="background:var(--accent);color:#fff;border:none;box-shadow:0 2px 10px var(--accent-soft)">${icon('logIn')} Sign In / Create Account</button>
+      </div>
+    `}
+  `;
+}
+
+function wireAccountSyncCardHandlers() {
+  const settingSignInBtn = $('#settingSignInBtn');
+  if (settingSignInBtn) {
+    settingSignInBtn.onclick = () => openAuthModal('signin');
+  }
+  const settingManageAccountBtn = $('#settingManageAccountBtn');
+  if (settingManageAccountBtn) {
+    settingManageAccountBtn.onclick = () => openAuthModal();
+  }
+  const settingSyncNowBtn = $('#settingSyncNowBtn');
+  if (settingSyncNowBtn) {
+    settingSyncNowBtn.onclick = async () => {
+      settingSyncNowBtn.disabled = true;
+      settingSyncNowBtn.textContent = 'Syncing…';
+      try {
+        await call('auth:sync-now');
+        toast('Library synchronized with cloud');
+      } catch (err) {
+        toast('Sync error: ' + err.message);
+      } finally {
+        const curBtn = $('#settingSyncNowBtn');
+        if (curBtn) {
+          curBtn.disabled = false;
+          curBtn.innerHTML = `${icon('sync')} Sync Now`;
+        }
+        updateSettingsAccountUi();
+      }
+    };
+  }
+}
+
+function updateSettingsAccountUi() {
+  if (S.view !== 'settings') return;
+  const card = $('#cardAccountSync');
+  if (!card) return;
+  const signedInStr = String(!!S.user);
+  const emailStr = String((S.user && S.user.email) || '');
+  const badge = $('#settingSyncStatusBadge');
+  if (card.dataset.signedIn === signedInStr && card.dataset.userEmail === emailStr && (!S.user || badge)) {
+    if (S.user && badge) {
+      const syncMeta = getSyncStatusUiMeta();
+      badge.style.color = syncMeta.color;
+      badge.textContent = syncMeta.label;
+      const nameEl = $('#settingAccountDisplayName');
+      if (nameEl) nameEl.textContent = S.user.name || S.user.email;
+    }
+    return;
+  }
+  card.dataset.signedIn = signedInStr;
+  card.dataset.userEmail = emailStr;
+  card.innerHTML = buildAccountSyncCardInnerHtml();
+  wireAccountSyncCardHandlers();
+}
+
+function updateSettingsUiExperienceCard() {
+  if (S.view !== 'settings') return;
+  const legacyMode = isLegacyMode();
+  const badge = $('#uiModeBadge');
+  if (badge) {
+    badge.className = `ui-mode-badge ${legacyMode ? 'is-legacy' : 'is-liquid'}`;
+    badge.textContent = legacyMode ? 'Classic Legacy UI · Old Lyrics' : 'Liquid Glass UI · Dynamic Studio v5';
+  }
+  const desc = $('#uiExperienceDesc');
+  if (desc) {
+    desc.textContent = legacyMode
+      ? 'Legacy Mode is active. Using the classic My Music layout and classic lyrics styles without the Dynamic Lyrics Engine.'
+      : 'Liquid Glass UI is active with translucent glass panels and the Dynamic Lyrics Engine (Studio v5). Enable Legacy Mode anytime if you prefer the classic interface and old lyrics mode.';
+  }
+  const btn = $('#legacyModeBtn');
+  if (btn) {
+    btn.className = legacyMode ? 'settings-btn' : 'ghostbtn';
+    btn.style.background = legacyMode ? 'var(--accent)' : '';
+    btn.style.color = legacyMode ? '#fff' : '';
+    btn.style.border = legacyMode ? 'none' : '';
+    btn.textContent = legacyMode ? 'Switch to Liquid Glass UI' : 'Switch to Legacy Mode';
+  }
+  const tog = $('#legacyModeToggle');
+  if (tog) tog.checked = legacyMode;
+  const lyDesc = $('#settingLyricsStyleDesc');
+  if (lyDesc) {
+    lyDesc.textContent = legacyMode
+      ? 'Legacy Mode active: classic Cosmic Engine, Apple Music blur, Verci styles, and Karaoke are enabled (Dynamic Studio v5 is disabled)'
+      : 'Choose Dynamic Lyrics Studio v5 (Multilingual Indic-safe), AI cinematic canvas, Apple Music blur, Verci styles, or classic karaoke';
+  }
+}
+
+function updateSettingsAppearanceUi() {
+  if (S.view !== 'settings') return;
+  const s = settings();
+  const curWp = s.wallpaper || '';
+  const curHue = s.accentHue != null ? s.accentHue : 'auto';
+  const ambientColors = s.ambientColors !== false;
+
+  const ambientEl = $('#ambientColorsToggle');
+  if (ambientEl) ambientEl.checked = ambientColors;
+
+  $$('.accent-chip').forEach((chip) => {
+    chip.classList.toggle('active', String(curHue) === String(chip.dataset.hue));
+  });
+  $$('.wallpaper-thumb-card').forEach((card) => {
+    card.classList.toggle('active', String(curWp) === String(card.dataset.url || ''));
+  });
+  const wpInp = $('#customWpInput');
+  if (wpInp && document.activeElement !== wpInp) {
+    wpInp.value = curWp;
+  }
+}
+
+function syncSettingsFromStore() {
+  if (S.view !== 'settings' || !$('#cardUiExperience')) return;
+  const s = settings();
+  updateSettingsUiExperienceCard();
+  updateSettingsAccountUi();
+  updateSettingsAppearanceUi();
+
+  const curDim = s.wallpaperDim != null ? s.wallpaperDim : 60;
+  const wpDimInput = $('#wpDimInput');
+  const wpDimVal = $('#wpDimVal');
+  if (wpDimInput && document.activeElement !== wpDimInput) wpDimInput.value = curDim;
+  if (wpDimVal) wpDimVal.textContent = curDim + '%';
+
+  const aq = $('#settingAudioQuality');
+  if (aq && document.activeElement !== aq) aq.value = getAudioQualityPreference();
+  const pc = $('#settingPreCacheCount');
+  if (pc && document.activeElement !== pc) pc.value = String(getNormalizedPreCacheCount());
+  syncAudioOutputSelect();
+
+  const automix = $('#settingAutomix');
+  if (automix) automix.checked = s.automix !== false;
+  const automixDur = $('#settingAutomixDuration');
+  if (automixDur && document.activeElement !== automixDur) {
+    const durVal = s.automixDuration || 'auto';
+    automixDur.value = (durVal === 'auto' || [1, 3, 5, 6, 8, 10, 12, 15].includes(Number(durVal))) ? String(durVal) : 'custom';
+  }
+  const automixSlider = $('#settingAutomixSlider');
+  const automixVal = $('#settingAutomixVal');
+  const automixHint = $('#settingAutomixHint');
+  const automixRow = $('#settingAutomixSliderRow');
+  if (automixSlider && document.activeElement !== automixSlider) {
+    automixSlider.value = (s.automixDuration || 'auto') === 'auto' ? 6 : Number(s.automixDuration);
+  }
+  if (automixVal) automixVal.textContent = (s.automixDuration || 'auto') === 'auto' ? 'Auto' : s.automixDuration + 's';
+  if (automixHint) {
+    automixHint.textContent = (s.automixDuration || 'auto') === 'auto'
+      ? 'Best Mix dynamically tunes transition duration between 4.0s and 8.5s based on track BPM and length'
+      : `Transition length fixed at ${s.automixDuration}s`;
+  }
+  if (automixRow) {
+    automixRow.style.opacity = s.automix === false ? '0.5' : '1';
+    automixRow.style.pointerEvents = s.automix === false ? 'none' : 'auto';
+  }
+
+  const lowRes = $('#lowResourceToggle');
+  if (lowRes) lowRes.checked = !!s.lowResourceMode;
+  const lySel = $('#settingLyricsStyle');
+  if (lySel && document.activeElement !== lySel) {
+    lySel.innerHTML = buildLyricsStyleOptionsHtml(s.lyricsStyle || 'random');
+  }
+  const tray = $('#settingCloseToTray');
+  if (tray) tray.checked = !!s.closeToTray;
+  const dp = $('#settingDiscordPresence');
+  if (dp) dp.checked = s.discordPresence !== false;
+  const dApp = $('#settingDiscordAppId');
+  if (dApp && document.activeElement !== dApp) dApp.value = s.discordAppId || '';
+  const dTs = $('#settingDiscordTimestamps');
+  if (dTs) dTs.checked = s.discordShowTimestamps !== false;
+  const dP = $('#settingDiscordPaused');
+  if (dP) dP.checked = !!s.discordShowWhenPaused;
+  const dBtn = $('#settingDiscordButtons');
+  if (dBtn) dBtn.checked = s.discordShowButtons !== false;
+  const autoUpd = $('#settingAutoUpdate');
+  if (autoUpd) autoUpd.checked = s.autoUpdate !== false;
+  updateNetworkUiStatus();
+}
+
+function renderSettings(tok, opts = {}) {
   if (!audioOutputDevices || audioOutputDevices.length === 0) {
     getAudioOutputDevices().then(devs => {
-      const sel = $('#settingAudioOutput');
-      if (sel && devs && devs.length) {
-        const curDevId = settings().outputDeviceId || 'default';
-        sel.innerHTML = devs.map(d => `
-          <option value="${esc(d.deviceId)}" ${curDevId === d.deviceId ? 'selected' : ''}>
-            ${esc(d.label || (d.deviceId === 'default' ? 'Default System Output' : d.deviceId))}
-          </option>
-        `).join('');
+      if (S.view === 'settings' && devs && devs.length) {
+        syncAudioOutputSelect(devs);
       }
     }).catch(() => {});
   }
@@ -9181,6 +9871,7 @@ function renderSettings(tok) {
   const closeToTray = !!s.closeToTray;
   const autoUpdate = s.autoUpdate !== false;
   const ambientColors = s.ambientColors !== false;
+  const legacyMode = !!s.legacyMode;
 
   const wpCards = WALLPAPER_PRESETS.map(p => `
     <div class="wallpaper-thumb-card ${curWp === p.url ? 'active' : ''}"
@@ -9203,29 +9894,36 @@ function renderSettings(tok) {
         <p class="vh-sub" style="margin:0">Personalize your themes, audio processing, and Windows system preferences</p>
       </div>
 
+      <!-- UI Experience & Legacy Mode Card -->
+      <div class="settings-card" id="cardUiExperience">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap">
+          <h3 style="margin:0">${icon('sparkles')} UI Experience &amp; Legacy Mode</h3>
+          <span id="uiModeBadge" class="ui-mode-badge ${legacyMode ? 'is-legacy' : 'is-liquid'}">
+            ${legacyMode ? 'Classic Legacy UI · Old Lyrics' : 'Liquid Glass UI · Dynamic Studio v5'}
+          </span>
+        </div>
+        <div class="settings-row">
+          <div class="settings-label">
+            <span class="settings-title">Legacy Mode (Classic UI &amp; Old Lyrics)</span>
+            <span id="uiExperienceDesc" class="settings-desc">${legacyMode
+              ? 'Legacy Mode is active. Using the classic My Music layout and classic lyrics styles without the Dynamic Lyrics Engine.'
+              : 'Liquid Glass UI is active with translucent glass panels and the Dynamic Lyrics Engine (Studio v5). Enable Legacy Mode anytime if you prefer the classic interface and old lyrics mode.'}</span>
+          </div>
+          <div style="display:flex;align-items:center;gap:12px;flex-shrink:0">
+            <button id="legacyModeBtn" class="${legacyMode ? 'settings-btn' : 'ghostbtn'}" style="${legacyMode ? 'background:var(--accent);color:#fff;border:none;' : ''}padding:7px 14px;border-radius:10px;font-weight:600;cursor:pointer">
+              ${legacyMode ? 'Switch to Liquid Glass UI' : 'Switch to Legacy Mode'}
+            </button>
+            <label class="toggle-wrap" title="Legacy Mode">
+              <input type="checkbox" id="legacyModeToggle" ${legacyMode ? 'checked' : ''}>
+              <span class="toggle-track"><span class="toggle-thumb"></span></span>
+            </label>
+          </div>
+        </div>
+      </div>
+
       <!-- Account & Cloud Sync Card -->
-      <div class="settings-card">
-        <h3>${icon('cloud')} Account & Cloud Sync</h3>
-        ${S.user ? `
-          <div class="settings-row">
-            <div class="settings-label">
-              <span class="settings-title">Signed In as <strong>${esc(S.user.name || S.user.email)}</strong></span>
-              <span class="settings-desc">${esc(S.user.email)} • Status: <strong style="color:${(S.syncStatus && S.syncStatus.status === 'synced') ? '#10b981' : '#60a5fa'}">${(S.syncStatus && S.syncStatus.status === 'synced') ? 'Synchronized with cloud' : ((S.syncStatus && S.syncStatus.status) || 'Active')}</strong></span>
-            </div>
-            <div style="display:flex;gap:8px">
-              <button class="settings-btn" id="settingSyncNowBtn">${icon('sync')} Sync Now</button>
-              <button class="settings-btn" id="settingManageAccountBtn">${icon('user')} Manage</button>
-            </div>
-          </div>
-        ` : `
-          <div class="settings-row">
-            <div class="settings-label">
-              <span class="settings-title">Guest Mode (Local Library Only)</span>
-              <span class="settings-desc">Playlists, favorites, and settings are currently stored only on this PC. Sign in to synchronize your music library across Linux, Android, and other computers.</span>
-            </div>
-            <button class="settings-btn" id="settingSignInBtn" style="background:var(--accent);color:#fff;border:none;box-shadow:0 2px 10px var(--accent-soft)">${icon('logIn')} Sign In / Create Account</button>
-          </div>
-        `}
+      <div class="settings-card" id="cardAccountSync" data-signed-in="${!!S.user}" data-user-email="${esc((S.user && S.user.email) || '')}">
+        ${buildAccountSyncCardInnerHtml()}
       </div>
 
       <div class="settings-card">
@@ -9403,11 +10101,13 @@ function renderSettings(tok) {
         </div>
       </div>
 <div class="settings-card">
-        <h3>${icon('lyrics')} Lyrics & Visual Animation</h3>
+        <h3>${icon('lyrics')} Lyrics &amp; Visual Animation</h3>
         <div class="settings-row">
           <div class="settings-label">
             <span class="settings-title">Lyrics Animation Style</span>
-            <span class="settings-desc">Choose Dynamic Lyrics Studio v5 (Multilingual Indic-safe), AI cinematic canvas, Apple Music blur, Verci styles, or classic karaoke</span>
+            <span id="settingLyricsStyleDesc" class="settings-desc">${legacyMode
+              ? 'Legacy Mode active: classic Cosmic Engine, Apple Music blur, Verci styles, and Karaoke are enabled (Dynamic Studio v5 is disabled)'
+              : 'Choose Dynamic Lyrics Studio v5 (Multilingual Indic-safe), AI cinematic canvas, Apple Music blur, Verci styles, or classic karaoke'}</span>
           </div>
           <select id="settingLyricsStyle" class="fs-select" style="padding:7px 14px;border-radius:8px;background:var(--bg3);border:1px solid var(--line);color:var(--text);font-weight:600">
             ${buildLyricsStyleOptionsHtml(s.lyricsStyle || 'random')}
@@ -9515,10 +10215,10 @@ function renderSettings(tok) {
         <div style="display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap">
           <div>
             <div style="display:flex;align-items:center;gap:8px;margin-bottom:4px">
-              <span style="background:rgba(139, 92, 246, 0.2);color:#c4b5fd;font-weight:700;font-size:11px;padding:2px 8px;border-radius:999px;border:1px solid rgba(139, 92, 246, 0.4)">v1.3.4 UPDATE</span>
+              <span style="background:rgba(139, 92, 246, 0.2);color:#c4b5fd;font-weight:700;font-size:11px;padding:2px 8px;border-radius:999px;border:1px solid rgba(139, 92, 246, 0.4)">v1.4.0 UPDATE</span>
               <h3 style="margin:0;font-size:15px;font-weight:700">What's New in MyMusic</h3>
             </div>
-            <p class="settings-desc" style="margin:0">Hidara-inspired self-drawing startup loading screen on Desktop and Android, renderer boot syntax fix, plus resilient Next 5/10 pre-caching and stall recovery.</p>
+            <p class="settings-desc" style="margin:0">Refractive Liquid Glass UI across all screens, one-click Legacy Mode (classic layout + old lyrics mode without the dynamic engine), Dynamic Lyrics Studio v5 Multilingual, unlimited search pagination, and Discord Rich Presence.</p>
           </div>
           <button id="relaunchIntroBtn" class="primarybtn" style="background:linear-gradient(135deg,#7c3aed,#06b6d4);color:#fff;font-weight:600;padding:8px 18px;border-radius:999px;border:none;cursor:pointer;display:inline-flex;align-items:center;gap:6px">
             <svg class="ic" viewBox="0 0 24 24" fill="currentColor" style="width:16px;height:16px"><polygon points="5 3 19 12 5 21 5 3"/></svg> Watch Premiere Intro
@@ -9526,7 +10226,7 @@ function renderSettings(tok) {
         </div>
       </div>
     </div>
-  `);
+  `, opts);
 
   const outputSel = $('#settingAudioOutput');
   if (outputSel) {
@@ -9562,30 +10262,7 @@ function renderSettings(tok) {
     };
   }
 
-  const settingSignInBtn = $('#settingSignInBtn');
-  if (settingSignInBtn) {
-    settingSignInBtn.onclick = () => openAuthModal('signin');
-  }
-  const settingManageAccountBtn = $('#settingManageAccountBtn');
-  if (settingManageAccountBtn) {
-    settingManageAccountBtn.onclick = () => openAuthModal();
-  }
-  const settingSyncNowBtn = $('#settingSyncNowBtn');
-  if (settingSyncNowBtn) {
-    settingSyncNowBtn.onclick = async () => {
-      settingSyncNowBtn.disabled = true;
-      settingSyncNowBtn.textContent = 'Syncing…';
-      try {
-        await call('auth:sync-now');
-        toast('Library synchronized with cloud');
-      } catch (err) {
-        toast('Sync error: ' + err.message);
-      } finally {
-        settingSyncNowBtn.disabled = false;
-        renderSettings();
-      }
-    };
-  }
+  wireAccountSyncCardHandlers();
 
   const wpDimInput = $('#wpDimInput');
   const wpDimVal = $('#wpDimVal');
@@ -9623,6 +10300,37 @@ function renderSettings(tok) {
   if (lyricsStyleSel) {
     lyricsStyleSel.addEventListener('change', (e) => {
       setLyricsStyle(e.target.value);
+    });
+  }
+
+  const setLegacyModeState = async (enable) => {
+    const next = !!enable;
+    settings().legacyMode = next;
+    applyUiThemeMode(next);
+    updateSettingsUiExperienceCard();
+    await mutate({ type: 'settings.set', patch: { legacyMode: next } });
+    toast(next ? 'Legacy Mode enabled (Classic UI & Old Lyrics)' : 'Liquid Glass UI & Dynamic Lyrics Studio enabled');
+  };
+  const legacyModeToggle = $('#legacyModeToggle');
+  if (legacyModeToggle) {
+    legacyModeToggle.addEventListener('change', (e) => {
+      setLegacyModeState(e.target.checked);
+    });
+  }
+  const legacyModeBtn = $('#legacyModeBtn');
+  if (legacyModeBtn) {
+    legacyModeBtn.addEventListener('click', () => {
+      setLegacyModeState(!isLegacyMode());
+    });
+  }
+
+  const lowResourceToggle = $('#lowResourceToggle');
+  if (lowResourceToggle) {
+    lowResourceToggle.addEventListener('change', async (e) => {
+      const enabled = !!e.target.checked;
+      applyLowResourceMode(enabled);
+      await mutate({ type: 'settings.set', patch: { lowResourceMode: enabled } });
+      toast('Low Resource Mode ' + (enabled ? 'enabled' : 'disabled'));
     });
   }
 
@@ -9710,7 +10418,7 @@ function renderSettings(tok) {
           ? settings().accentHue : ACC_DEFAULT_HUE;
         setHue(fixedHue === 'auto' ? ACC_DEFAULT_HUE : fixedHue);
       }
-      renderSettings();
+      updateSettingsAppearanceUi();
       toast('Ambient colors ' + (on ? 'on' : 'off'));
     });
   }

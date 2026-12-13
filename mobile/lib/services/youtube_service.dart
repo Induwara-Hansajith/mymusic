@@ -1144,30 +1144,208 @@ class YoutubeService {
 
   static String normalizeTitleKey(String title) {
     var s = title.toLowerCase();
+    s = s.replaceAll(RegExp(r'\s*\|.*$'), '');
     s = s.replaceAll(RegExp(r'\([^)]*\)|\[[^\]]*\]'), ' ');
-    s = s.split(RegExp(r'\s+[-|]\s+')).first;
     s = s.replaceAll(
       RegExp(
-        r'\b(?:feat|ft|official|lyrics?|lyric video|audio|video|remix|slowed|reverb|sped up|nightcore|cover|live|acoustic|version|8d)\b',
+        r'\s+-\s+(?:remix|live|acoustic|slowed.*|reverb.*|sped up.*|cover.*|instrumental.*|karaoke.*|radio edit.*|version.*)$',
         caseSensitive: false,
       ),
       ' ',
     );
-    s = s.replaceAll(RegExp(r'[^a-z0-9\s]'), ' ');
+    s = s.replaceAll(
+      RegExp(
+        r'\b(?:feat|ft|featuring|official|lyrics?|lyric video|audio|video|music video|visualizer|hd|4k|remix|slowed|reverb|sped up|nightcore|cover|live|acoustic|version|edit|radio edit|unplugged|8d|lofi|lo-fi|karaoke|instrumental)\b',
+        caseSensitive: false,
+      ),
+      ' ',
+    );
+    s = s.replaceAll(RegExp(r'[^\p{L}\p{M}\p{N}\s]', unicode: true), ' ');
     return s.replaceAll(RegExp(r'\s+'), ' ').trim();
   }
 
+  static const Set<String> _genericArtists = {
+    '',
+    'unknown',
+    'unknown artist',
+    'various artists',
+    'va',
+    'topic',
+  };
+
+  static Set<String> extractArtistKeys(String artist) {
+    final keys = <String>{};
+    final cleaned = artist.replaceAll(RegExp(r'\s*-\s*topic$', caseSensitive: false), '').trim();
+    if (cleaned.isEmpty) return keys;
+    final lowerFull = cleaned.toLowerCase().replaceAll(RegExp(r'\s+'), ' ');
+    if (!_genericArtists.contains(lowerFull)) {
+      keys.add(lowerFull);
+    }
+    final parts = cleaned.split(
+      RegExp(
+        r'\s*(?:,|;|•|·|\bfeat\.?\b|\bft\.?\b|\bfeaturing\b|\bwith\b|\s+x\s+|\s+&\s+)\s*',
+        caseSensitive: false,
+      ),
+    );
+    for (final raw in parts) {
+      final p = raw.trim().toLowerCase().replaceAll(RegExp(r'\s+'), ' ');
+      if (p.length >= 2 && !_genericArtists.contains(p)) {
+        keys.add(p);
+      }
+    }
+    return keys;
+  }
+
+  static String primaryArtistKey(String artist) {
+    final keys = extractArtistKeys(artist);
+    return keys.isEmpty ? '' : keys.first;
+  }
+
+  static bool sharesArtist(Track? a, Track? b) {
+    if (a == null || b == null) return false;
+    if (a.artistId != null &&
+        a.artistId!.isNotEmpty &&
+        b.artistId != null &&
+        b.artistId!.isNotEmpty &&
+        a.artistId == b.artistId) {
+      return true;
+    }
+    final keysA = extractArtistKeys(a.artist);
+    final keysB = extractArtistKeys(b.artist);
+    if (keysA.isEmpty || keysB.isEmpty) return false;
+    for (final k in keysA) {
+      if (keysB.contains(k)) return true;
+    }
+    return false;
+  }
+
+  static int _findNonCollidingSlot(
+    List<Track> result,
+    Track item,
+    Track? prevTrack,
+    math.Random rng,
+  ) {
+    final validSlots = <int>[];
+    for (int k = 0; k <= result.length; k++) {
+      final left = k == 0 ? prevTrack : result[k - 1];
+      final right = k < result.length ? result[k] : null;
+      if (!sharesArtist(left, item) && !sharesArtist(right, item)) {
+        validSlots.add(k);
+      }
+    }
+    if (validSlots.isEmpty) return -1;
+    return validSlots[rng.nextInt(validSlots.length)];
+  }
+
+  /// Randomizes [tracks] and spaces out artists so consecutive songs never
+  /// share an artist whenever an alternative artist is available.
+  static List<Track> diversifyTracks(
+    List<Track> tracks, {
+    Track? prevTrack,
+    String? prevArtist,
+    List<String> recentArtists = const [],
+    math.Random? random,
+  }) {
+    if (tracks.isEmpty) return const [];
+    final rng = random ?? math.Random();
+    final pool = List<Track>.from(tracks)..shuffle(rng);
+    final anchorTrack = prevTrack ??
+        ((prevArtist != null && prevArtist.trim().isNotEmpty)
+            ? Track(id: '', title: '', artist: prevArtist, durationSec: 0, thumb: '')
+            : null);
+
+    final result = <Track>[];
+    final artistCount = <String, int>{};
+    final lastSeenStep = <String, int>{};
+
+    for (int i = 0; i < recentArtists.length; i++) {
+      for (final k in extractArtistKeys(recentArtists[i])) {
+        lastSeenStep[k] = i - recentArtists.length - 1;
+        artistCount[k] = (artistCount[k] ?? 0) + 1;
+      }
+    }
+    if (anchorTrack != null) {
+      for (final k in extractArtistKeys(anchorTrack.artist)) {
+        lastSeenStep[k] = -1;
+        artistCount[k] = (artistCount[k] ?? 0) + 1;
+      }
+    }
+
+    int step = 0;
+    while (pool.isNotEmpty) {
+      final lastPlaced = result.isNotEmpty ? result.last : anchorTrack;
+      final nonColliding = <int>[];
+      for (int i = 0; i < pool.length; i++) {
+        if (!sharesArtist(lastPlaced, pool[i])) {
+          nonColliding.add(i);
+        }
+      }
+
+      if (nonColliding.isNotEmpty) {
+        int bestScore = 1 << 30;
+        final scored = <({int idx, int score})>[];
+        for (final idx in nonColliding) {
+          final keys = extractArtistKeys(pool[idx].artist);
+          int count = 0;
+          int seen = -999;
+          for (final k in keys) {
+            final c = artistCount[k] ?? 0;
+            if (c > count) count = c;
+            final s = lastSeenStep[k];
+            if (s != null && s > seen) seen = s;
+          }
+          final recencyPenalty = seen > -999 ? math.max(0, 6 - (step - seen)) : 0;
+          final score = count * 10 + recencyPenalty;
+          if (score < bestScore) bestScore = score;
+          scored.add((idx: idx, score: score));
+        }
+
+        final topChoices = scored.where((s) => s.score <= bestScore + 1).toList();
+        final chosen = topChoices[rng.nextInt(topChoices.length)];
+        final picked = pool.removeAt(chosen.idx);
+        result.add(picked);
+
+        for (final k in extractArtistKeys(picked.artist)) {
+          artistCount[k] = (artistCount[k] ?? 0) + 1;
+          lastSeenStep[k] = step;
+        }
+        step++;
+      } else {
+        final nextItem = pool.removeAt(0);
+        final slot = _findNonCollidingSlot(result, nextItem, anchorTrack, rng);
+        if (slot >= 0) {
+          result.insert(slot, nextItem);
+        } else {
+          result.add(nextItem);
+        }
+        for (final k in extractArtistKeys(nextItem.artist)) {
+          artistCount[k] = (artistCount[k] ?? 0) + 1;
+          lastSeenStep[k] = step;
+        }
+        step++;
+      }
+    }
+
+    return result;
+  }
+
   /// Filters out seed/same-title variants and already-excluded IDs, suppresses
-  /// Liked Songs when enough unliked alternatives exist, and shuffles order.
+  /// Liked Songs when enough unliked alternatives exist, randomizes order, and
+  /// prevents same-artist back-to-back playback.
   static List<Track> mixRadioTracks({
     required List<Track> candidates,
     Track? seedTrack,
     String? seedId,
     String? seedTitle,
+    String? seedArtist,
+    Track? prevTrack,
+    List<String> recentArtists = const [],
     Set<String> excludeIds = const {},
+    Set<String> excludeTitleKeys = const {},
     Set<String> likedIds = const {},
     Set<String> likedTitleKeys = const {},
     int limit = 25,
+    int maxDurationSec = 900,
     math.Random? random,
   }) {
     final effectiveSeedId = (seedId ?? seedTrack?.cleanId ?? '').replaceFirst('yt:', '');
@@ -1178,25 +1356,37 @@ class YoutubeService {
       if (effectiveSeedId.isNotEmpty) effectiveSeedId,
       ...excludeIds.map((e) => e.replaceFirst('yt:', '')),
     };
+    final seenTitle = <String>{
+      if (seedTitleKey.isNotEmpty) seedTitleKey,
+      ...excludeTitleKeys.where((k) => k.isNotEmpty),
+    };
     final seenTitleArtist = <String>{};
 
     final fresh = <Track>[];
     final likedFallback = <Track>[];
+    final longFallback = <Track>[];
 
     for (final c in candidates) {
       final cid = c.cleanId;
       if (cid.isEmpty || seenIds.contains(cid)) continue;
 
       final tKey = normalizeTitleKey(c.title);
-      if (seedTitleKey.isNotEmpty && tKey.isNotEmpty && tKey == seedTitleKey) {
+      if (tKey.isNotEmpty && seenTitle.contains(tKey)) {
         continue;
       }
 
-      final pairKey = '${tKey.isNotEmpty ? tKey : c.title.toLowerCase()}::${c.artist.toLowerCase()}';
+      final aKey = primaryArtistKey(c.artist);
+      final pairKey = '${tKey.isNotEmpty ? tKey : c.title.toLowerCase()}::${aKey.isNotEmpty ? aKey : c.artist.toLowerCase()}';
       if (seenTitleArtist.contains(pairKey)) continue;
 
       seenIds.add(cid);
+      if (tKey.isNotEmpty) seenTitle.add(tKey);
       seenTitleArtist.add(pairKey);
+
+      if (c.durationSec > maxDurationSec) {
+        longFallback.add(c);
+        continue;
+      }
 
       final isLiked = likedIds.contains(cid) ||
           likedIds.contains(c.id) ||
@@ -1209,20 +1399,30 @@ class YoutubeService {
     }
 
     final rng = random ?? math.Random();
-    fresh.shuffle(rng);
-    likedFallback.shuffle(rng);
+    final combined = fresh.length >= 5
+        ? fresh
+        : [...fresh, ...likedFallback];
+    final withLong = combined.length >= 5 ? combined : [...combined, ...longFallback];
 
-    if (fresh.length >= 5) {
-      return fresh.take(limit).toList();
-    }
-    return [...fresh, ...likedFallback].take(limit).toList();
+    final diversified = diversifyTracks(
+      withLong,
+      prevTrack: prevTrack ?? seedTrack,
+      prevArtist: prevTrack?.artist ?? seedArtist ?? seedTrack?.artist,
+      recentArtists: recentArtists,
+      random: rng,
+    );
+    return diversified.take(limit).toList();
   }
 
   Future<List<Track>> getRadio(
     String videoId, {
     String? title,
     String? artist,
+    Track? prevTrack,
+    List<String> altSeedIds = const [],
+    List<String> recentArtists = const [],
     Set<String> excludeIds = const {},
+    Set<String> excludeTitleKeys = const {},
     Set<String> likedIds = const {},
     Set<String> likedTitleKeys = const {},
     int limit = 25,
@@ -1230,57 +1430,122 @@ class YoutubeService {
   }) async {
     final cleanId = videoId.replaceFirst('yt:', '');
     final pool = <Track>[];
+    final rng = random ?? math.Random();
 
-    if (!cleanId.startsWith('saavn:')) {
-      try {
-        final ytmMix = await _innertube.getRadioMix(cleanId, limit: 45);
-        pool.addAll(ytmMix);
-      } catch (_) {}
-
-      if (pool.length < 10) {
-        try {
-          final related = await getRelatedTracks(cleanId, limit: limit);
-          pool.addAll(related);
-        } catch (_) {}
+    if (cleanId.isNotEmpty && !cleanId.startsWith('saavn:')) {
+      final initialBatches = await Future.wait([
+        _innertube.getRadioMix(cleanId, limit: 45).catchError((_) => <Track>[]),
+        getRelatedTracks(cleanId, limit: limit).catchError((_) => <Track>[]),
+      ]);
+      for (final b in initialBatches) {
+        pool.addAll(b);
       }
     }
 
-    if (pool.length < 12) {
-      final saavn = SaavnService();
-      final queries = <String>[];
-      final cleanArtist = (artist ?? '').trim();
-      if (cleanArtist.isNotEmpty && cleanArtist.toLowerCase() != 'unknown artist') {
-        queries.add('$cleanArtist popular songs');
+    List<Track> runMix(Set<String> ids, Set<String> titleKeys) => mixRadioTracks(
+          candidates: pool,
+          seedId: cleanId,
+          seedTitle: title,
+          seedArtist: artist,
+          prevTrack: prevTrack,
+          recentArtists: recentArtists,
+          excludeIds: ids,
+          excludeTitleKeys: titleKeys,
+          likedIds: likedIds,
+          likedTitleKeys: likedTitleKeys,
+          limit: limit,
+          random: rng,
+        );
+
+    int countDistinctArtists(List<Track> list) =>
+        list.map((t) => primaryArtistKey(t.artist)).where((k) => k.isNotEmpty).toSet().length;
+
+    var mixed = runMix(excludeIds, excludeTitleKeys);
+
+    // Branch to secondary queue/pool seeds if primary track's mix overlapped queue or lacked artist variety
+    if (mixed.length < math.min(limit, 10) || countDistinctArtists(mixed) < 3) {
+      final branchIds = <String>[];
+      final seenSeeds = <String>{cleanId};
+      for (final sid in altSeedIds) {
+        final c = sid.replaceFirst('yt:', '');
+        if (c.isNotEmpty && !c.startsWith('saavn:') && !seenSeeds.contains(c)) {
+          seenSeeds.add(c);
+          branchIds.add(c);
+          if (branchIds.length >= 2) break;
+        }
       }
+      final seedAnchor = artist != null && artist.isNotEmpty
+          ? Track(id: cleanId, title: title ?? '', artist: artist, durationSec: 0, thumb: '')
+          : null;
+      for (final cand in pool) {
+        if (branchIds.length >= 3) break;
+        final c = cand.cleanId;
+        if (c.isNotEmpty &&
+            !c.startsWith('saavn:') &&
+            !seenSeeds.contains(c) &&
+            !sharesArtist(cand, seedAnchor)) {
+          seenSeeds.add(c);
+          branchIds.add(c);
+        }
+      }
+      if (branchIds.isNotEmpty) {
+        final extraBatches = await Future.wait(
+          branchIds.map(
+            (sid) => _innertube.getRadioMix(sid, limit: 35).catchError((_) => <Track>[]),
+          ),
+        );
+        for (final b in extraBatches) {
+          pool.addAll(b);
+        }
+        mixed = runMix(excludeIds, excludeTitleKeys);
+      }
+    }
+
+    // Broad multi-artist discovery fallback (evaluated AFTER filtering excludeIds)
+    if (mixed.length < math.min(limit, 10) || countDistinctArtists(mixed) < 3) {
+      final saavn = SaavnService();
       const discoveryPool = [
         'top english hits 2026',
         'trending viral pop songs',
         'indie electronic chill mix',
         'midnight synthwave r&b',
+        'feel good pop hits',
+        'late night chill songs',
       ];
-      final rng = random ?? math.Random();
-      queries.add(discoveryPool[rng.nextInt(discoveryPool.length)]);
+      final q1 = discoveryPool[rng.nextInt(discoveryPool.length)];
+      final queries = <String>[q1];
+      final pArtist = primaryArtistKey(artist ?? '');
+      if (pArtist.isNotEmpty && countDistinctArtists(mixed) < 2) {
+        queries.add('$pArtist similar artists mix');
+      } else {
+        final remaining = discoveryPool.where((q) => q != q1).toList();
+        queries.add(remaining[rng.nextInt(remaining.length)]);
+      }
 
       try {
-        final fallbackLists = await Future.wait(
-          queries.map((q) => saavn.search(q, limit: 15)),
-        );
-        for (final list in fallbackLists) {
+        final results = await Future.wait([
+          ...queries.map((q) => saavn.search(q, limit: 15).catchError((_) => <Track>[])),
+          ...queries.map(
+            (q) => _innertube.search(q, 'songs').then((r) => r.songs).catchError((_) => <Track>[]),
+          ),
+        ]);
+        for (final list in results) {
           pool.addAll(list);
         }
       } catch (_) {}
+      mixed = runMix(excludeIds, excludeTitleKeys);
     }
 
-    return mixRadioTracks(
-      candidates: pool,
-      seedId: cleanId,
-      seedTitle: title,
-      excludeIds: excludeIds,
-      likedIds: likedIds,
-      likedTitleKeys: likedTitleKeys,
-      limit: limit,
-      random: random,
-    );
+    // Marathon session fallback: relax long-session excludeIds to most recent 15 tracks
+    if (mixed.isEmpty && pool.isNotEmpty) {
+      final shortExcludes = <String>{
+        if (cleanId.isNotEmpty) cleanId,
+        ...excludeIds.toList().reversed.take(15),
+      };
+      mixed = runMix(shortExcludes, const {});
+    }
+
+    return mixed;
   }
 
   Future<List<Track>> getRelatedTracks(String videoId, {int limit = 15}) async {

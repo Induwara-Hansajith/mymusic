@@ -25,6 +25,7 @@ class ThemeProvider extends ChangeNotifier {
   String _fsViz = 'stardust';
   bool _notifLyrics = true;
   String _notifViz = 'random';
+  bool _legacyMode = false;
 
   ThemeProvider() {
     load();
@@ -42,6 +43,7 @@ class ThemeProvider extends ChangeNotifier {
   String get fsViz => _fsViz;
   bool get notifLyrics => _notifLyrics;
   String get notifViz => _notifViz;
+  bool get legacyMode => _legacyMode;
 
   Color get accent => AppTheme.accentFromHue(_hue);
   Color get accentLight => AppTheme.accentLightFromHue(_hue);
@@ -60,6 +62,7 @@ class ThemeProvider extends ChangeNotifier {
     _fsViz = s['fsViz'] as String? ?? 'stardust';
     _notifLyrics = s['notifLyrics'] != false;
     _notifViz = s['notifViz'] as String? ?? 'random';
+    _legacyMode = s['legacyMode'] == true;
 
     if (_accentHueSetting != 'auto' && _accentHueSetting is num) {
       _hue = (_accentHueSetting as num).toDouble().clamp(0, 360);
@@ -116,6 +119,14 @@ class ThemeProvider extends ChangeNotifier {
         'ambientColors': false,
       });
     }
+    notifyListeners();
+  }
+
+  Future<void> setLegacyMode(bool enabled) async {
+    if (_legacyMode == enabled) return;
+    _legacyMode = enabled;
+    await _storage.patchSettings({'legacyMode': enabled});
+    AuthSyncService().scheduleAutoPush();
     notifyListeners();
   }
 

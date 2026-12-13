@@ -347,6 +347,65 @@ void main() {
     expect(idsA, isNot(contains('liked2')));
     expect(idsA.toSet(), {'f1', 'f2', 'f3', 'f4', 'f5', 'f6'});
     expect(outA.map((t) => t.id).toList(), isNot(equals(outB.map((t) => t.id).toList())));
+    expect(YoutubeService.sharesArtist(seed, outA.first), isFalse);
+    for (int i = 1; i < outA.length; i++) {
+      expect(YoutubeService.sharesArtist(outA[i - 1], outA[i]), isFalse);
+    }
+  });
+
+  test('normalizeTitleKey preserves non-Latin Unicode scripts and diversifies skewed artist pools', () {
+    expect(YoutubeService.normalizeTitleKey('සඳ කිනිති (Cover)'), 'සඳ කිනිති');
+
+    final skewed = [
+      const Track(id: 'a1', title: 'A1', artist: 'Artist A', durationSec: 180, thumb: ''),
+      const Track(id: 'a2', title: 'A2', artist: 'Artist A', durationSec: 180, thumb: ''),
+      const Track(id: 'a3', title: 'A3', artist: 'Artist A, Guest', durationSec: 180, thumb: ''),
+      const Track(id: 'a4', title: 'A4', artist: 'Artist A', durationSec: 180, thumb: ''),
+      const Track(id: 'b1', title: 'B1', artist: 'Artist B', durationSec: 180, thumb: ''),
+      const Track(id: 'c1', title: 'C1', artist: 'Artist C', durationSec: 180, thumb: ''),
+      const Track(id: 'd1', title: 'D1', artist: 'Artist D', durationSec: 180, thumb: ''),
+      const Track(id: 'e1', title: 'E1', artist: 'Artist E', durationSec: 180, thumb: ''),
+    ];
+    final div = YoutubeService.diversifyTracks(
+      skewed,
+      prevArtist: 'Artist A',
+      random: math.Random(17),
+    );
+    expect(div.length, skewed.length);
+    expect(
+      YoutubeService.sharesArtist(
+        const Track(id: 'seed', title: 'S', artist: 'Artist A', durationSec: 180, thumb: ''),
+        div.first,
+      ),
+      isFalse,
+    );
+    for (int i = 1; i < div.length; i++) {
+      expect(YoutubeService.sharesArtist(div[i - 1], div[i]), isFalse);
+    }
+  });
+
+  test('AudioPlayerService.diversifyRemainingQueue preserves Play Next tracks and prevents same-artist streaks', () {
+    final queue = [
+      const Track(id: 'cur', title: 'Current', artist: 'Artist A', durationSec: 180, thumb: ''),
+      const Track(id: 'pin1', title: 'Play Next Same Artist', artist: 'Artist A', durationSec: 180, thumb: ''),
+      const Track(id: 'u1', title: 'Up 1', artist: 'Artist A', durationSec: 180, thumb: ''),
+      const Track(id: 'u2', title: 'Up 2', artist: 'Artist A', durationSec: 180, thumb: ''),
+      const Track(id: 'u3', title: 'Up 3', artist: 'Artist B', durationSec: 180, thumb: ''),
+      const Track(id: 'u4', title: 'Up 4', artist: 'Artist C', durationSec: 180, thumb: ''),
+      const Track(id: 'u5', title: 'Up 5', artist: 'Artist D', durationSec: 180, thumb: ''),
+    ];
+    final nextQueue = AudioPlayerService.diversifyRemainingQueue(
+      queue: queue,
+      currentIndex: 0,
+      pinnedPlayNextCount: 1,
+      random: math.Random(55),
+    );
+    expect(nextQueue[0].id, 'cur');
+    expect(nextQueue[1].id, 'pin1');
+    expect(YoutubeService.sharesArtist(nextQueue[1], nextQueue[2]), isFalse);
+    for (int i = 3; i < nextQueue.length; i++) {
+      expect(YoutubeService.sharesArtist(nextQueue[i - 1], nextQueue[i]), isFalse);
+    }
   });
 
   test('LocalAudioProxy serves direct and bounded byte-range slices over loopback', () async {

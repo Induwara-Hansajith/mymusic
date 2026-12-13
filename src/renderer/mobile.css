@@ -236,4 +236,23 @@
     max-height: 85vh !important;
     margin: 20px auto !important;
   }
+
+  body.liquid-glass-ui:not(.mini-mode) #app {
+    height: calc(100vh - 96px);
+    padding: 8px 8px 4px 8px;
+    gap: 8px;
+  }
+
+  body.liquid-glass-ui:not(.mini-mode) #topbar {
+    border-radius: 18px;
+    padding: 0 12px;
+  }
+
+  body.liquid-glass-ui:not(.mini-mode) #playerbar {
+    left: 8px;
+    right: 8px;
+    bottom: 8px;
+    height: 76px;
+    border-radius: 22px;
+  }
 }

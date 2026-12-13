@@ -45,7 +45,9 @@ class TrackCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final player = context.watch<PlayerProvider>();
     final library = context.watch<LibraryProvider>();
-    final accent = context.watch<ThemeProvider>().accent;
+    final theme = context.watch<ThemeProvider>();
+    final accent = theme.accent;
+    final legacy = theme.legacyMode;
 
     final isPlayingThis = player.currentTrack?.id == track.id;
     final isFav = library.isFavorite(track.id);
@@ -65,24 +67,35 @@ class TrackCard extends StatelessWidget {
       child: Container(
         width: width,
         padding: const EdgeInsets.all(9),
-        decoration: BoxDecoration(
-          color: isPlayingThis
-              ? accent.withValues(alpha: 0.14)
-              : AppTheme.panelCard,
-          borderRadius: BorderRadius.circular(14),
-          border: Border.all(
-            color: isPlayingThis
-                ? accent.withValues(alpha: 0.65)
-                : AppTheme.glassBorder,
-          ),
-          boxShadow: [
-            BoxShadow(
-              color: Colors.black.withValues(alpha: 0.24),
-              blurRadius: 14,
-              offset: const Offset(0, 5),
-            ),
-          ],
-        ),
+        decoration: legacy
+            ? BoxDecoration(
+                color: isPlayingThis
+                    ? accent.withValues(alpha: 0.14)
+                    : AppTheme.panelCard,
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(
+                  color: isPlayingThis
+                      ? accent.withValues(alpha: 0.65)
+                      : AppTheme.glassBorder,
+                ),
+                boxShadow: [
+                  BoxShadow(
+                    color: Colors.black.withValues(alpha: 0.24),
+                    blurRadius: 14,
+                    offset: const Offset(0, 5),
+                  ),
+                ],
+              )
+            : AppTheme.liquidGlassDecoration(
+                borderRadius: 18,
+                tint: isPlayingThis
+                    ? accent.withValues(alpha: 0.22)
+                    : null,
+                borderColor: isPlayingThis
+                    ? accent.withValues(alpha: 0.65)
+                    : null,
+                glowColor: isPlayingThis ? accent : null,
+              ),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           mainAxisSize: MainAxisSize.min,
@@ -93,11 +106,11 @@ class TrackCard extends StatelessWidget {
                 fit: StackFit.expand,
                 children: [
                   ClipRRect(
-                    borderRadius: BorderRadius.circular(10),
+                    borderRadius: BorderRadius.circular(legacy ? 10 : 13),
                     child: ThumbImage(
                       url: track.thumb,
                       size: 160,
-                      borderRadius: 10,
+                      borderRadius: legacy ? 10 : 13,
                       preferMaxRes: true,
                       cropLetterbox: true,
                     ),

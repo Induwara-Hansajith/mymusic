@@ -268,6 +268,23 @@ function createWindow() {
     } catch { /* ignore logging failures */ }
   });
 
+  win.webContents.on('before-input-event', (event, input) => {
+    if (input.type === 'keyDown' && input.key === 'F11' && !input.alt && !input.control && !input.meta && !input.shift) {
+      event.preventDefault();
+      setWindowFullScreen(!win.isFullScreen());
+    }
+  });
+
+  const notifyFullscreenState = () => {
+    if (!win.isDestroyed()) {
+      win.webContents.send('window:fullscreen-changed', { fullscreen: win.isFullScreen() });
+    }
+  };
+  win.on('enter-full-screen', notifyFullscreenState);
+  win.on('leave-full-screen', notifyFullscreenState);
+  win.on('enter-html-full-screen', notifyFullscreenState);
+  win.on('leave-html-full-screen', notifyFullscreenState);
+
   win.webContents.once('did-finish-load', () => {
     presenceManager.refresh(false).then((status) => {
       if (!win.isDestroyed()) {
@@ -999,10 +1016,23 @@ ipcMain.handle('ytm:network-stats', wrap(() => ({
 })));
 ipcMain.handle('ytm:lyrics', wrap((p) => ytm.lyrics(p.track)));
 ipcMain.handle('ytm:translate', wrap((p) => ytm.translate(p.text, p.targetLang)));
-ipcMain.handle('ytm:radio', wrap((p) => ytm.radio(p.id)));
+ipcMain.handle('ytm:radio', wrap((p) => ytm.radio(p && p.id, {
+  title: p && p.title,
+  artist: p && p.artist,
+  excludeIds: p && p.excludeIds,
+  excludeTitleKeys: p && p.excludeTitleKeys,
+  recentArtists: p && p.recentArtists,
+  seedIds: p && p.seedIds,
+  limit: p && p.limit,
+})));
 ipcMain.handle('library:get', wrap(() => store.all()));
 ipcMain.handle('library:mutate', wrap((p) => store.mutate(p)));
 ipcMain.handle('window:setMiniMode', wrap((p) => setMiniMode(p && p.enable)));
+ipcMain.handle('window:setFullScreen', wrap((p) => setWindowFullScreen(p && typeof p.enable === 'boolean' ? p.enable : undefined)));
+ipcMain.handle('window:getFullScreen', wrap(() => {
+  const win = mainWindow && !mainWindow.isDestroyed() ? mainWindow : BrowserWindow.getAllWindows()[0];
+  return !!(win && win.isFullScreen());
+}));
 ipcMain.handle('window:setKeepAwake', wrap((p) => setKeepAwake(p && p.enable)));
 ipcMain.handle('presence:update', wrap((p) => presenceManager.update(p)));
 ipcMain.handle('presence:get-status', wrap(() => presenceManager.getStatus()));
@@ -1083,11 +1113,27 @@ function setKeepAwake(enable) {
   }
 }
 
+function setWindowFullScreen(enable) {
+  const win = mainWindow && !mainWindow.isDestroyed() ? mainWindow : BrowserWindow.getAllWindows()[0];
+  if (!win || win.isDestroyed()) return false;
+  const target = typeof enable === 'boolean' ? enable : !win.isFullScreen();
+  if (target && isMiniMode) {
+    setMiniMode(false);
+  }
+  if (win.isFullScreen() !== target) {
+    win.setFullScreen(target);
+  }
+  return win.isFullScreen();
+}
+
 function setMiniMode(enable) {
   const win = BrowserWindow.getAllWindows()[0];
   if (!win) return false;
   const target = typeof enable === 'boolean' ? enable : !isMiniMode;
   if (target === isMiniMode) return isMiniMode;
+  if (target && win.isFullScreen()) {
+    win.setFullScreen(false);
+  }
   isMiniMode = target;
 
   if (isMiniMode) {
@@ -1129,16 +1175,16 @@ store.onMutation((mutation) => {
 });
 
 app.whenReady().then(() => {
-  // Audio output device & media permissions for Web Audio & setSinkId
+  // Audio output device, media & fullscreen permissions for Web Audio, setSinkId & HTML5 fullscreen
   try {
     session.defaultSession.setPermissionCheckHandler((webContents, permission) => {
-      if (permission === 'speaker-selection' || permission === 'media' || permission === 'audio-capture') {
+      if (permission === 'speaker-selection' || permission === 'media' || permission === 'audio-capture' || permission === 'fullscreen') {
         return true;
       }
       return false;
     });
     session.defaultSession.setPermissionRequestHandler((webContents, permission, callback) => {
-      if (permission === 'speaker-selection' || permission === 'media' || permission === 'audio-capture') {
+      if (permission === 'speaker-selection' || permission === 'media' || permission === 'audio-capture' || permission === 'fullscreen') {
         return callback(true);
       }
       return callback(false);

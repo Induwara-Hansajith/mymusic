@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../../models/track.dart';
 import '../../models/ytm_models.dart';
+import '../../services/auth_sync_service.dart';
 import '../../services/storage_service.dart';
 import '../../services/youtube_service.dart';
 import '../../providers/player_provider.dart';
@@ -33,6 +34,7 @@ class HomeScreen extends StatefulWidget {
 class _HomeScreenState extends State<HomeScreen> {
   final StorageService _storage = StorageService();
   final YoutubeService _yt = YoutubeService();
+  final AuthSyncService _auth = AuthSyncService();
   final ScrollController _scrollCtrl = ScrollController();
 
   List<YtmHomeShelf> _ytmShelves = [];
@@ -47,7 +49,21 @@ class _HomeScreenState extends State<HomeScreen> {
   bool _loadingMore = false;
   String? _homeContinuation;
   int _infinitePage = 0;
+  int _quoteOffset = 0;
   String _selectedMood = 'all';
+
+  static const List<(String, String)> _quotes = [
+    ('Where words fail, music speaks.', 'Hans Christian Andersen'),
+    ('Without music, life would be a mistake.', 'Friedrich Nietzsche'),
+    ('Music is the shorthand of emotion.', 'Leo Tolstoy'),
+    ('After silence, that which comes nearest to expressing the inexpressible is music.', 'Aldous Huxley'),
+    ('One good thing about music, when it hits you, you feel no pain.', 'Bob Marley'),
+    ('Music expresses that which cannot be said and on which it is impossible to be silent.', 'Victor Hugo'),
+    ('Music is the universal language of mankind.', 'Henry Wadsworth Longfellow'),
+    ('Music washes away from the soul the dust of everyday life.', 'Berthold Auerbach'),
+    ('Music can change the world because it can change people.', 'Bono'),
+    ('If music be the food of love, play on.', 'William Shakespeare'),
+  ];
 
   static const List<(String, String)> _moods = [
     ('all', '✨ For You'),
@@ -61,6 +77,7 @@ class _HomeScreenState extends State<HomeScreen> {
   @override
   void initState() {
     super.initState();
+    _auth.addListener(_onAuthChanged);
     _scrollCtrl.addListener(_onScroll);
     final cachedShelves = _storage.getCachedHomeShelves();
     final cachedFeed = _storage.getCachedHomeFeed();
@@ -78,9 +95,39 @@ class _HomeScreenState extends State<HomeScreen> {
 
   @override
   void dispose() {
+    _auth.removeListener(_onAuthChanged);
     _scrollCtrl.removeListener(_onScroll);
     _scrollCtrl.dispose();
     super.dispose();
+  }
+
+  void _onAuthChanged() {
+    if (mounted) setState(() {});
+  }
+
+  void _refreshPicks() {
+    setState(() => _quoteOffset++);
+    unawaited(_loadFeed());
+  }
+
+  String _greetingText() {
+    final hour = DateTime.now().hour;
+    if (hour < 12) return 'Good morning';
+    if (hour < 18) return 'Good afternoon';
+    return 'Good evening';
+  }
+
+  String _greetingUserName() {
+    if (!_auth.isSignedIn) return '';
+    final name = _auth.displayName.trim();
+    if (name.isEmpty || name == 'Guest') return '';
+    return name;
+  }
+
+  (String, String) _dailyQuote() {
+    final dayIndex = DateTime.now().millisecondsSinceEpoch ~/ Duration.millisecondsPerDay;
+    final idx = (dayIndex + _quoteOffset).abs() % _quotes.length;
+    return _quotes[idx];
   }
 
   void _onScroll() {
@@ -315,14 +362,16 @@ class _HomeScreenState extends State<HomeScreen> {
                 ),
                 InkWell(
                   borderRadius: BorderRadius.circular(999),
-                  onTap: _loadFeed,
+                  onTap: _refreshPicks,
                   child: Container(
                     padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 6),
-                    decoration: BoxDecoration(
-                      color: Colors.white.withValues(alpha: 0.06),
-                      borderRadius: BorderRadius.circular(999),
-                      border: Border.all(color: AppTheme.glassBorder),
-                    ),
+                    decoration: theme.legacyMode
+                        ? BoxDecoration(
+                            color: Colors.white.withValues(alpha: 0.06),
+                            borderRadius: BorderRadius.circular(999),
+                            border: Border.all(color: AppTheme.glassBorder),
+                          )
+                        : AppTheme.liquidGlassDecoration(borderRadius: 999),
                     child: const Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
@@ -365,13 +414,20 @@ class _HomeScreenState extends State<HomeScreen> {
                   child: Container(
                     alignment: Alignment.center,
                     padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 6),
-                    decoration: BoxDecoration(
-                      color: active ? theme.accent : Colors.white.withValues(alpha: 0.05),
-                      borderRadius: BorderRadius.circular(999),
-                      border: Border.all(
-                        color: active ? theme.accent : AppTheme.glassBorder,
-                      ),
-                    ),
+                    decoration: theme.legacyMode
+                        ? BoxDecoration(
+                            color: active ? theme.accent : Colors.white.withValues(alpha: 0.05),
+                            borderRadius: BorderRadius.circular(999),
+                            border: Border.all(
+                              color: active ? theme.accent : AppTheme.glassBorder,
+                            ),
+                          )
+                        : AppTheme.liquidGlassDecoration(
+                            borderRadius: 999,
+                            tint: active ? theme.accent.withValues(alpha: 0.55) : null,
+                            borderColor: active ? theme.accentLight : null,
+                            glowColor: active ? theme.accent : null,
+                          ),
                     child: Text(
                       m.$2,
                       maxLines: 1,
@@ -388,77 +444,125 @@ class _HomeScreenState extends State<HomeScreen> {
           ),
           const SizedBox(height: 12),
 
-          // Desktop .home-hero or .empty-hero
-          if (topArtists.isNotEmpty)
-            Container(
-              padding: const EdgeInsets.all(18),
-              margin: const EdgeInsets.only(bottom: 14),
-              decoration: BoxDecoration(
-                borderRadius: BorderRadius.circular(16),
-                border: Border.all(color: AppTheme.glassBorder),
-                gradient: LinearGradient(
-                  begin: Alignment.topLeft,
-                  end: Alignment.bottomRight,
-                  colors: [
-                    theme.accent.withValues(alpha: 0.20),
-                    theme.accent2.withValues(alpha: 0.12),
-                    AppTheme.panelCard,
+          // Unified Welcome Card (greeting + user name + daily music quote)
+          Builder(
+            builder: (context) {
+              final greeting = _greetingText();
+              final userName = _greetingUserName();
+              final quote = _dailyQuote();
+              final hasArtists = topArtists.isNotEmpty;
+              final eyebrow = hasArtists ? 'MADE FOR YOU' : 'WELCOME TO MY MUSIC';
+              final subText = hasArtists
+                  ? 'Inspired by ${topArtists.first.key} — here are mixes, recommendations and more to keep the music going.'
+                  : 'Explore endless music suggestions below, or type in the search bar above to find any song, album, artist or playlist.';
+
+              return Container(
+                padding: const EdgeInsets.all(18),
+                margin: const EdgeInsets.only(bottom: 14),
+                decoration: theme.legacyMode
+                    ? BoxDecoration(
+                        borderRadius: BorderRadius.circular(16),
+                        border: Border.all(color: AppTheme.glassBorder),
+                        gradient: LinearGradient(
+                          begin: Alignment.topLeft,
+                          end: Alignment.bottomRight,
+                          colors: [
+                            theme.accent.withValues(alpha: 0.20),
+                            theme.accent2.withValues(alpha: 0.12),
+                            AppTheme.panelCard,
+                          ],
+                        ),
+                      )
+                    : AppTheme.liquidGlassDecoration(
+                        borderRadius: 24,
+                        tint: theme.accent.withValues(alpha: 0.18),
+                        glowColor: theme.accent,
+                        strong: true,
+                        elevated: true,
+                      ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      eyebrow,
+                      style: TextStyle(
+                        color: theme.accentLight,
+                        fontSize: 10.5,
+                        fontWeight: FontWeight.w800,
+                        letterSpacing: 1.1,
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    Text.rich(
+                      TextSpan(
+                        text: greeting,
+                        style: const TextStyle(
+                          color: AppTheme.text,
+                          fontSize: 21,
+                          fontWeight: FontWeight.w800,
+                          height: 1.2,
+                        ),
+                        children: userName.isNotEmpty
+                            ? [
+                                const TextSpan(text: ', '),
+                                TextSpan(
+                                  text: userName,
+                                  style: TextStyle(color: theme.accentLight),
+                                ),
+                              ]
+                            : const [],
+                      ),
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                    const SizedBox(height: 10),
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                      decoration: BoxDecoration(
+                        color: Colors.white.withValues(alpha: theme.legacyMode ? 0.045 : 0.075),
+                        borderRadius: const BorderRadius.only(
+                          topRight: Radius.circular(10),
+                          bottomRight: Radius.circular(10),
+                        ),
+                        border: Border(
+                          left: BorderSide(color: theme.accent, width: 3),
+                        ),
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            '“${quote.$1}”',
+                            style: TextStyle(
+                              color: AppTheme.text.withValues(alpha: 0.92),
+                              fontSize: 12.5,
+                              fontStyle: FontStyle.italic,
+                              fontWeight: FontWeight.w500,
+                              height: 1.4,
+                            ),
+                          ),
+                          const SizedBox(height: 3),
+                          Text(
+                            '— ${quote.$2}',
+                            style: TextStyle(
+                              color: theme.accentLight,
+                              fontSize: 11,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    Text(
+                      subText,
+                      style: const TextStyle(color: AppTheme.muted, fontSize: 13, height: 1.4),
+                    ),
                   ],
                 ),
-              ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    'MADE FOR YOU',
-                    style: TextStyle(
-                      color: theme.accentLight,
-                      fontSize: 10.5,
-                      fontWeight: FontWeight.w800,
-                      letterSpacing: 1.1,
-                    ),
-                  ),
-                  const SizedBox(height: 6),
-                  const Text(
-                    'Welcome back',
-                    style: TextStyle(
-                      color: AppTheme.text,
-                      fontSize: 21,
-                      fontWeight: FontWeight.w800,
-                    ),
-                  ),
-                  const SizedBox(height: 4),
-                  Text(
-                    'Your top artist is ${topArtists.first.key} — here are mixes, recommendations and more to keep the music going.',
-                    style: const TextStyle(color: AppTheme.muted, fontSize: 13, height: 1.4),
-                  ),
-                ],
-              ),
-            )
-          else if (rec.isEmpty && fav.isEmpty)
-            Container(
-              padding: const EdgeInsets.all(22),
-              margin: const EdgeInsets.only(bottom: 14),
-              decoration: BoxDecoration(
-                borderRadius: BorderRadius.circular(14),
-                border: Border.all(color: AppTheme.glassBorder),
-                color: AppTheme.panelCard,
-              ),
-              child: const Column(
-                children: [
-                  Text(
-                    'Welcome to My Music',
-                    style: TextStyle(color: AppTheme.text, fontSize: 16, fontWeight: FontWeight.bold),
-                  ),
-                  SizedBox(height: 6),
-                  Text(
-                    'Type in the search bar above to find any song, album, artist or playlist from YouTube Music.',
-                    textAlign: TextAlign.center,
-                    style: TextStyle(color: AppTheme.muted, fontSize: 13),
-                  ),
-                ],
-              ),
-            ),
+              );
+            },
+          ),
 
           // Playable discovery songs right at the top of Home
           if (!_loadingFeed && leadFeedEntry != null && _selectedMood == 'all')

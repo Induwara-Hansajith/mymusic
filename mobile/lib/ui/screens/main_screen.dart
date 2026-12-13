@@ -406,7 +406,10 @@ class _MainScreenState extends State<MainScreen> {
   Widget build(BuildContext context) {
     final search = context.watch<SearchProvider>();
     final theme = context.watch<ThemeProvider>();
+    final library = context.watch<LibraryProvider>();
     final accent = theme.accent;
+    final legacy = theme.legacyMode;
+    final lowRes = library.lowResourceMode;
     final overlay = _currentOverlay;
 
     final Color syncDotColor;
@@ -441,207 +444,242 @@ class _MainScreenState extends State<MainScreen> {
               children: [
                 Column(
                   children: [
-                    // Clean Mobile Topbar (Menu/Back + Search Pill + Settings + Account/Sync Pill)
-                    Container(
-                      height: 58,
-                      padding: const EdgeInsets.symmetric(horizontal: 10),
-                      child: Row(
-                        children: [
-                          IconButton(
-                            constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
-                            padding: EdgeInsets.zero,
-                            visualDensity: VisualDensity.compact,
-                            icon: Icon(
-                              _canGoBack
-                                  ? Icons.arrow_back_ios_new_rounded
-                                  : Icons.menu_rounded,
-                              color: AppTheme.text,
-                              size: _canGoBack ? 19 : 22,
+                    // Clean Mobile Topbar (Liquid Glass capsule when !legacy, classic bar in Legacy Mode)
+                    Padding(
+                      padding: legacy
+                          ? EdgeInsets.zero
+                          : const EdgeInsets.fromLTRB(10, 6, 10, 4),
+                      child: (() {
+                        final topRow = Row(
+                          children: [
+                            IconButton(
+                              constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
+                              padding: EdgeInsets.zero,
+                              visualDensity: VisualDensity.compact,
+                              icon: Icon(
+                                _canGoBack
+                                    ? Icons.arrow_back_ios_new_rounded
+                                    : Icons.menu_rounded,
+                                color: AppTheme.text,
+                                size: _canGoBack ? 19 : 22,
+                              ),
+                              tooltip: _canGoBack ? 'Back' : 'Menu',
+                              onPressed: _canGoBack
+                                  ? _navBack
+                                  : () => _scaffoldKey.currentState?.openDrawer(),
                             ),
-                            tooltip: _canGoBack ? 'Back' : 'Menu',
-                            onPressed: _canGoBack
-                                ? _navBack
-                                : () => _scaffoldKey.currentState?.openDrawer(),
-                          ),
-                          const SizedBox(width: 2),
-                          Expanded(
-                            child: TapRegion(
-                              groupId: 'mobileSearch',
-                              onTapOutside: (_) {
-                                if (_showSuggestions || _searchFocus.hasFocus) {
-                                  setState(() => _showSuggestions = false);
-                                  _searchFocus.unfocus();
-                                }
-                              },
-                              child: Container(
-                                height: 39,
-                                decoration: BoxDecoration(
-                                  color: Colors.white.withValues(alpha: 0.06),
-                                  borderRadius: BorderRadius.circular(999),
-                                  border: Border.all(
-                                    color: _searchFocus.hasFocus ? accent : AppTheme.glassBorder,
-                                  ),
-                                ),
-                                child: Row(
-                                  children: [
-                                    Expanded(
-                                      child: TextField(
-                                        controller: _searchCtrl,
-                                        focusNode: _searchFocus,
-                                        style: const TextStyle(color: AppTheme.text, fontSize: 13.5),
-                                        textInputAction: TextInputAction.search,
-                                        onChanged: (v) {
-                                          search.onQueryChanged(v);
-                                          _liveSearchTimer?.cancel();
-                                          final trimmed = v.trim();
-                                          if (_activeTab == _tabSearch && trimmed.length >= 2) {
-                                            _liveSearchTimer = Timer(
-                                              const Duration(milliseconds: 450),
-                                              () {
-                                                if (!mounted) return;
-                                                if (_searchCtrl.text.trim() == trimmed) {
-                                                  search.executeSearch(trimmed);
-                                                }
-                                              },
-                                            );
-                                          }
-                                          setState(() => _showSuggestions = trimmed.isNotEmpty);
-                                        },
-                                        onSubmitted: _submitSearch,
-                                        decoration: const InputDecoration(
-                                          hintText: 'Search songs, albums, artists…',
-                                          hintStyle: TextStyle(color: AppTheme.muted, fontSize: 13),
-                                          border: InputBorder.none,
-                                          isDense: true,
-                                          contentPadding:
-                                              EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                            const SizedBox(width: 2),
+                            Expanded(
+                              child: TapRegion(
+                                groupId: 'mobileSearch',
+                                onTapOutside: (_) {
+                                  if (_showSuggestions || _searchFocus.hasFocus) {
+                                    setState(() => _showSuggestions = false);
+                                    _searchFocus.unfocus();
+                                  }
+                                },
+                                child: Container(
+                                  height: 39,
+                                  decoration: legacy
+                                      ? BoxDecoration(
+                                          color: Colors.white.withValues(alpha: 0.06),
+                                          borderRadius: BorderRadius.circular(999),
+                                          border: Border.all(
+                                            color: _searchFocus.hasFocus ? accent : AppTheme.glassBorder,
+                                          ),
+                                        )
+                                      : AppTheme.liquidGlassDecoration(
+                                          borderRadius: 999,
+                                          tint: Colors.white.withValues(alpha: 0.06),
+                                          borderColor: _searchFocus.hasFocus
+                                              ? accent.withValues(alpha: 0.85)
+                                              : Colors.white.withValues(alpha: 0.22),
+                                        ),
+                                  child: Row(
+                                    children: [
+                                      Expanded(
+                                        child: TextField(
+                                          controller: _searchCtrl,
+                                          focusNode: _searchFocus,
+                                          style: const TextStyle(color: AppTheme.text, fontSize: 13.5),
+                                          textInputAction: TextInputAction.search,
+                                          onChanged: (v) {
+                                            search.onQueryChanged(v);
+                                            _liveSearchTimer?.cancel();
+                                            final trimmed = v.trim();
+                                            if (_activeTab == _tabSearch && trimmed.length >= 2) {
+                                              _liveSearchTimer = Timer(
+                                                const Duration(milliseconds: 450),
+                                                () {
+                                                  if (!mounted) return;
+                                                  if (_searchCtrl.text.trim() == trimmed) {
+                                                    search.executeSearch(trimmed);
+                                                  }
+                                                },
+                                              );
+                                            }
+                                            setState(() => _showSuggestions = trimmed.isNotEmpty);
+                                          },
+                                          onSubmitted: _submitSearch,
+                                          decoration: const InputDecoration(
+                                            hintText: 'Search songs, albums, artists…',
+                                            hintStyle: TextStyle(color: AppTheme.muted, fontSize: 13),
+                                            border: InputBorder.none,
+                                            isDense: true,
+                                            contentPadding:
+                                                EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                                          ),
                                         ),
                                       ),
-                                    ),
-                                    if (_searchCtrl.text.isNotEmpty)
+                                      if (_searchCtrl.text.isNotEmpty)
+                                        IconButton(
+                                          constraints:
+                                              const BoxConstraints(minWidth: 28, minHeight: 28),
+                                          padding: EdgeInsets.zero,
+                                          tooltip: 'Clear search',
+                                          icon: const Icon(Icons.close_rounded,
+                                              color: AppTheme.muted, size: 17),
+                                          onPressed: () {
+                                            _liveSearchTimer?.cancel();
+                                            _searchCtrl.clear();
+                                            search.clear();
+                                            setState(() => _showSuggestions = false);
+                                          },
+                                        ),
                                       IconButton(
                                         constraints:
-                                            const BoxConstraints(minWidth: 28, minHeight: 28),
+                                            const BoxConstraints(minWidth: 30, minHeight: 30),
                                         padding: EdgeInsets.zero,
-                                        tooltip: 'Clear search',
-                                        icon: const Icon(Icons.close_rounded,
-                                            color: AppTheme.muted, size: 17),
-                                        onPressed: () {
-                                          _liveSearchTimer?.cancel();
-                                          _searchCtrl.clear();
-                                          search.clear();
-                                          setState(() => _showSuggestions = false);
-                                        },
+                                        visualDensity: VisualDensity.compact,
+                                        tooltip: 'Search',
+                                        icon: const Icon(Icons.search_rounded,
+                                            color: AppTheme.muted, size: 19),
+                                        onPressed: () => _submitSearch(_searchCtrl.text),
                                       ),
-                                    IconButton(
-                                      constraints:
-                                          const BoxConstraints(minWidth: 30, minHeight: 30),
-                                      padding: EdgeInsets.zero,
-                                      visualDensity: VisualDensity.compact,
-                                      tooltip: 'Search',
-                                      icon: const Icon(Icons.search_rounded,
-                                          color: AppTheme.muted, size: 19),
-                                      onPressed: () => _submitSearch(_searchCtrl.text),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 6),
+                            Builder(
+                              builder: (ctx) {
+                                final p = ctx.watch<PlayerProvider>();
+                                final is8d = p.dj8DMode != 'off';
+                                final isBass = p.djBassPunch || p.djBassBoost > 0.05;
+                                final isDj = is8d || isBass || p.djFilter.abs() > 0.05 || p.djReverbPreset != 'off';
+                                final tag = is8d ? '8D' : (isBass ? 'BASS' : null);
+                                return InkWell(
+                                  borderRadius: BorderRadius.circular(999),
+                                  onTap: () {
+                                    HapticFeedback.lightImpact();
+                                    Navigator.of(ctx).push(
+                                      MaterialPageRoute(builder: (_) => const EqualizerScreen(initialTab: 0)),
+                                    );
+                                  },
+                                  child: Container(
+                                    height: 34,
+                                    padding: EdgeInsets.symmetric(horizontal: tag != null ? 8 : 7),
+                                    decoration: legacy
+                                        ? BoxDecoration(
+                                            color: isDj
+                                                ? accent.withValues(alpha: 0.24)
+                                                : Colors.white.withValues(alpha: 0.06),
+                                            borderRadius: BorderRadius.circular(999),
+                                            border: Border.all(
+                                              color: isDj ? accent : AppTheme.glassBorder,
+                                            ),
+                                          )
+                                        : AppTheme.liquidGlassDecoration(
+                                            borderRadius: 999,
+                                            tint: isDj ? accent.withValues(alpha: 0.28) : null,
+                                            borderColor: isDj ? accent : null,
+                                          ),
+                                    child: Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        Icon(
+                                          Icons.headphones_rounded,
+                                          size: 16,
+                                          color: isDj ? theme.accentLight : AppTheme.text,
+                                        ),
+                                        if (tag != null) ...[
+                                          const SizedBox(width: 4),
+                                          Text(
+                                            tag,
+                                            style: TextStyle(
+                                              color: theme.accentLight,
+                                              fontSize: 10.5,
+                                              fontWeight: FontWeight.w800,
+                                            ),
+                                          ),
+                                        ],
+                                      ],
+                                    ),
+                                  ),
+                                );
+                              },
+                            ),
+                            const SizedBox(width: 6),
+                            GestureDetector(
+                              onTap: () => showDesktopAuthModal(context),
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 5),
+                                decoration: legacy
+                                    ? BoxDecoration(
+                                        color: Colors.white.withValues(alpha: 0.06),
+                                        borderRadius: BorderRadius.circular(999),
+                                        border: Border.all(color: AppTheme.glassBorder),
+                                      )
+                                    : AppTheme.liquidGlassDecoration(borderRadius: 999),
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    CircleAvatar(
+                                      radius: 12,
+                                      backgroundColor: accent.withValues(alpha: 0.28),
+                                      backgroundImage: _auth.avatarUrl.isNotEmpty
+                                          ? NetworkImage(_auth.avatarUrl)
+                                          : null,
+                                      onBackgroundImageError:
+                                          _auth.avatarUrl.isNotEmpty ? (_, _) {} : null,
+                                      child: _auth.avatarUrl.isEmpty
+                                          ? const Icon(Icons.person_outline_rounded,
+                                              size: 15, color: AppTheme.text)
+                                          : null,
+                                    ),
+                                    const SizedBox(width: 5),
+                                    Container(
+                                      width: 7,
+                                      height: 7,
+                                      decoration: BoxDecoration(
+                                        color: syncDotColor,
+                                        shape: BoxShape.circle,
+                                      ),
                                     ),
                                   ],
                                 ),
                               ),
                             ),
-                          ),
-                          const SizedBox(width: 6),
-                          Builder(
-                            builder: (ctx) {
-                              final p = ctx.watch<PlayerProvider>();
-                              final is8d = p.dj8DMode != 'off';
-                              final isBass = p.djBassPunch || p.djBassBoost > 0.05;
-                              final isDj = is8d || isBass || p.djFilter.abs() > 0.05 || p.djReverbPreset != 'off';
-                              final tag = is8d ? '8D' : (isBass ? 'BASS' : null);
-                              return InkWell(
-                                borderRadius: BorderRadius.circular(999),
-                                onTap: () {
-                                  HapticFeedback.lightImpact();
-                                  Navigator.of(ctx).push(
-                                    MaterialPageRoute(builder: (_) => const EqualizerScreen(initialTab: 0)),
-                                  );
-                                },
-                                child: Container(
-                                  height: 34,
-                                  padding: EdgeInsets.symmetric(horizontal: tag != null ? 8 : 7),
-                                  decoration: BoxDecoration(
-                                    color: isDj
-                                        ? accent.withValues(alpha: 0.24)
-                                        : Colors.white.withValues(alpha: 0.06),
-                                    borderRadius: BorderRadius.circular(999),
-                                    border: Border.all(
-                                      color: isDj ? accent : AppTheme.glassBorder,
-                                    ),
-                                  ),
-                                  child: Row(
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [
-                                      Icon(
-                                        Icons.headphones_rounded,
-                                        size: 16,
-                                        color: isDj ? theme.accentLight : AppTheme.text,
-                                      ),
-                                      if (tag != null) ...[
-                                        const SizedBox(width: 4),
-                                        Text(
-                                          tag,
-                                          style: TextStyle(
-                                            color: theme.accentLight,
-                                            fontSize: 10.5,
-                                            fontWeight: FontWeight.w800,
-                                          ),
-                                        ),
-                                      ],
-                                    ],
-                                  ),
-                                ),
-                              );
-                            },
-                          ),
-                          const SizedBox(width: 6),
-                          GestureDetector(
-                            onTap: () => showDesktopAuthModal(context),
-                            child: Container(
-                              padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 5),
-                              decoration: BoxDecoration(
-                                color: Colors.white.withValues(alpha: 0.06),
-                                borderRadius: BorderRadius.circular(999),
-                                border: Border.all(color: AppTheme.glassBorder),
-                              ),
-                              child: Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  CircleAvatar(
-                                    radius: 12,
-                                    backgroundColor: accent.withValues(alpha: 0.28),
-                                    backgroundImage: _auth.avatarUrl.isNotEmpty
-                                        ? NetworkImage(_auth.avatarUrl)
-                                        : null,
-                                    onBackgroundImageError:
-                                        _auth.avatarUrl.isNotEmpty ? (_, _) {} : null,
-                                    child: _auth.avatarUrl.isEmpty
-                                        ? const Icon(Icons.person_outline_rounded,
-                                            size: 15, color: AppTheme.text)
-                                        : null,
-                                  ),
-                                  const SizedBox(width: 5),
-                                  Container(
-                                    width: 7,
-                                    height: 7,
-                                    decoration: BoxDecoration(
-                                      color: syncDotColor,
-                                      shape: BoxShape.circle,
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
+                          ],
+                        );
+                        if (legacy) {
+                          return Container(
+                            height: 58,
+                            padding: const EdgeInsets.symmetric(horizontal: 10),
+                            child: topRow,
+                          );
+                        }
+                        return AppTheme.liquidGlassSurface(
+                          borderRadius: 24,
+                          strong: true,
+                          tint: AppTheme.panelCard.withValues(alpha: 0.65),
+                          enableBlur: !lowRes,
+                          blurSigma: 20,
+                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+                          child: topRow,
+                        );
+                      })(),
                     ),
 
                     // Main Content Area (preserves scroll/state across root tabs)
@@ -688,9 +726,9 @@ class _MainScreenState extends State<MainScreen> {
                       ),
                     ),
 
-                    // Docked Player Bar + Bottom Navigation Bar
+                    // Docked / Floating Player Bar + Bottom Navigation Bar
                     const MiniPlayer(includeBottomSafeArea: false),
-                    _buildBottomNavBar(accent, theme.accentLight),
+                    _buildBottomNavBar(accent, theme.accentLight, legacy, lowRes),
                   ],
                 ),
 
@@ -755,7 +793,12 @@ class _MainScreenState extends State<MainScreen> {
     );
   }
 
-  Widget _buildBottomNavBar(Color accent, Color accentLight) {
+  Widget _buildBottomNavBar(
+    Color accent,
+    Color accentLight,
+    bool legacy,
+    bool lowRes,
+  ) {
     final hasOverlay = _currentOverlay != null;
     final items = <(int, IconData, IconData, String)>[
       (_tabHome, Icons.home_outlined, Icons.home_rounded, 'Home'),
@@ -765,73 +808,104 @@ class _MainScreenState extends State<MainScreen> {
       (_tabSettings, Icons.settings_outlined, Icons.settings_rounded, 'Settings'),
     ];
 
-    return Container(
-      decoration: BoxDecoration(
-        gradient: LinearGradient(
-          begin: Alignment.topCenter,
-          end: Alignment.bottomCenter,
-          colors: [
-            AppTheme.playerbarBg.withValues(alpha: 0.94),
-            const Color(0xFF07090E),
-          ],
-        ),
-        border: const Border(top: BorderSide(color: AppTheme.glassBorder)),
-      ),
-      child: SafeArea(
-        top: false,
-        child: SizedBox(
-          height: 60,
-          child: Row(
-            children: items.map((item) {
-              final idx = item.$1;
-              final active = !hasOverlay && _activeTab == idx;
-              return Expanded(
-                child: InkWell(
-                  onTap: () => _selectTab(idx),
-                  child: Column(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      AnimatedContainer(
-                        duration: const Duration(milliseconds: 200),
-                        curve: Curves.easeOutCubic,
-                        padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 4),
-                        decoration: BoxDecoration(
-                          gradient: active
-                              ? LinearGradient(
-                                  colors: [
-                                    accent.withValues(alpha: 0.28),
-                                    accent.withValues(alpha: 0.12),
-                                  ],
-                                )
-                              : null,
-                          borderRadius: BorderRadius.circular(999),
-                          border: active
-                              ? Border.all(color: accent.withValues(alpha: 0.35))
-                              : null,
-                        ),
-                        child: Icon(
-                          active ? item.$3 : item.$2,
-                          color: active ? accentLight : AppTheme.muted,
-                          size: 20,
-                        ),
-                      ),
-                      const SizedBox(height: 2),
-                      Text(
-                        item.$4,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          color: active ? Colors.white : AppTheme.muted,
-                          fontSize: 10.5,
-                          fontWeight: active ? FontWeight.w700 : FontWeight.w500,
-                        ),
-                      ),
-                    ],
+    final navRow = SizedBox(
+      height: legacy ? 60 : 58,
+      child: Row(
+        children: items.map((item) {
+          final idx = item.$1;
+          final active = !hasOverlay && _activeTab == idx;
+          return Expanded(
+            child: InkWell(
+              borderRadius: BorderRadius.circular(24),
+              onTap: () => _selectTab(idx),
+              child: Column(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  AnimatedContainer(
+                    duration: const Duration(milliseconds: 200),
+                    curve: Curves.easeOutCubic,
+                    padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 4),
+                    decoration: BoxDecoration(
+                      gradient: active
+                          ? LinearGradient(
+                              colors: [
+                                (legacy ? accent : Colors.white)
+                                    .withValues(alpha: legacy ? 0.28 : 0.24),
+                                accent.withValues(alpha: legacy ? 0.12 : 0.18),
+                              ],
+                            )
+                          : null,
+                      borderRadius: BorderRadius.circular(999),
+                      border: active
+                          ? Border.all(
+                              color: (legacy ? accent : Colors.white)
+                                  .withValues(alpha: 0.36),
+                            )
+                          : null,
+                      boxShadow: (!legacy && active)
+                          ? [
+                              BoxShadow(
+                                color: accent.withValues(alpha: 0.30),
+                                blurRadius: 12,
+                              ),
+                            ]
+                          : null,
+                    ),
+                    child: Icon(
+                      active ? item.$3 : item.$2,
+                      color: active ? accentLight : AppTheme.muted,
+                      size: 20,
+                    ),
                   ),
-                ),
-              );
-            }).toList(),
+                  const SizedBox(height: 2),
+                  Text(
+                    item.$4,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      color: active ? Colors.white : AppTheme.muted,
+                      fontSize: 10.5,
+                      fontWeight: active ? FontWeight.w700 : FontWeight.w500,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          );
+        }).toList(),
+      ),
+    );
+
+    if (legacy) {
+      return Container(
+        decoration: BoxDecoration(
+          gradient: LinearGradient(
+            begin: Alignment.topCenter,
+            end: Alignment.bottomCenter,
+            colors: [
+              AppTheme.playerbarBg.withValues(alpha: 0.94),
+              const Color(0xFF07090E),
+            ],
           ),
+          border: const Border(top: BorderSide(color: AppTheme.glassBorder)),
+        ),
+        child: SafeArea(top: false, child: navRow),
+      );
+    }
+
+    return SafeArea(
+      top: false,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(10, 2, 10, 8),
+        child: AppTheme.liquidGlassSurface(
+          borderRadius: 28,
+          strong: true,
+          elevated: true,
+          tint: AppTheme.playerbarBg.withValues(alpha: 0.72),
+          glowColor: accent,
+          enableBlur: !lowRes,
+          blurSigma: 24,
+          child: navRow,
         ),
       ),
     );

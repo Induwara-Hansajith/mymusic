@@ -101,6 +101,7 @@ class PlayerProvider extends ChangeNotifier {
 
   void _init() {
     _playerService.init();
+    _shuffleEnabled = _playerService.shuffleEnabled;
     final restored = _playerService.restoreLastSession();
     if (restored != null) {
       _currentTrack = restored.track;
@@ -130,6 +131,7 @@ class PlayerProvider extends ChangeNotifier {
     _queueSub = _playerService.queueStream.listen((_) => notifyListeners());
     _dspSub = _playerService.dspStateStream.listen((_) {
       _isLoading = _computeIsLoading();
+      _shuffleEnabled = _playerService.shuffleEnabled;
       notifyListeners();
     });
     NetworkQualityService.instance.addListener(_onNetworkOrCacheChanged);
@@ -184,6 +186,7 @@ class PlayerProvider extends ChangeNotifier {
 
   void reloadSyncedSettings() {
     _playerService.reloadFromSyncedSettings();
+    _shuffleEnabled = _playerService.shuffleEnabled;
     if (_currentTrack != null) {
       _lyricOffsetMs = _storage.getLyricOffsetMs(_currentTrack!.id);
     }
@@ -298,7 +301,7 @@ class PlayerProvider extends ChangeNotifier {
 
   Future<void> toggleShuffle() async {
     await _playerService.toggleShuffle();
-    _shuffleEnabled = _playerService.player.shuffleModeEnabled;
+    _shuffleEnabled = _playerService.shuffleEnabled;
     notifyListeners();
   }
 

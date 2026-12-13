@@ -431,6 +431,7 @@ class StorageService {
       'djReverbPreset': map['djReverbPreset'] as String? ?? 'off',
       'lowResourceMode': map['lowResourceMode'] as bool? ??
           (prefs.getBool('setting_low_resource') ?? false),
+      'legacyMode': map['legacyMode'] as bool? ?? false,
       'discordPresence': map['discordPresence'] as bool? ?? true,
       'discordAppId': DynamicLyricsConfig.sanitizeDiscordAppId(map['discordAppId']),
       'discordShowTimestamps': map['discordShowTimestamps'] as bool? ?? true,
@@ -446,6 +447,9 @@ class StorageService {
   Future<void> patchSettings(Map<String, dynamic> patch) async {
     final cur = getSettingsMap();
     final safePatch = Map<String, dynamic>.from(patch);
+    if (safePatch.containsKey('legacyMode')) {
+      safePatch['legacyMode'] = safePatch['legacyMode'] == true;
+    }
     if (safePatch.containsKey('lyricsStyle')) {
       final st = safePatch['lyricsStyle']?.toString() ?? '';
       if (!DynamicLyricsConfig.allValidLyricStyles.contains(st)) {

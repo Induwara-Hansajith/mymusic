@@ -194,6 +194,11 @@ class AudioPlayerService {
   dynamic _autoMixDuration = 'auto'; // 'auto' | int (1..15)
   int _crossfadeDuration = 6;
   bool _radioEnabled = true;
+  bool _shuffleEnabled = false;
+  int _pinnedPlayNextCount = 0;
+  Future<bool>? _radioFetchFuture;
+  String _lastRadioFetchKey = '';
+  DateTime _lastRadioFetchAt = DateTime.fromMillisecondsSinceEpoch(0);
   bool _isMixing = false;
   bool _autoMixTriggeredForTrack = false;
   int _mixGeneration = 0;
@@ -295,6 +300,7 @@ class AudioPlayerService {
   dynamic get autoMixDuration => _autoMixDuration;
   int get crossfadeDuration => _crossfadeDuration;
   bool get radioEnabled => _radioEnabled;
+  bool get shuffleEnabled => _shuffleEnabled;
   bool get isMixing => _isMixing;
   double get speed => _speed;
   bool get pitchLock => _pitchLock;
@@ -338,9 +344,14 @@ class AudioPlayerService {
     };
     MediaNotificationBridge.onSetShuffleMode = (mode) async {
       final enabled = mode != AudioServiceShuffleMode.none;
+      _shuffleEnabled = enabled;
       await _player.setShuffleModeEnabled(enabled);
       await _storage.patchSettings({'shuffle': enabled});
+      if (enabled) {
+        shuffleRemaining();
+      }
       _syncNotificationState();
+      _dspStateController.add(null);
     };
 
     try {
@@ -767,7 +778,7 @@ class AudioPlayerService {
       bufferedPosition: _player.bufferedPosition,
       speed: _speed,
       loopMode: _player.loopMode,
-      shuffleEnabled: _player.shuffleModeEnabled,
+      shuffleEnabled: _shuffleEnabled || _player.shuffleModeEnabled,
       queueIndex: _currentIndex >= 0 ? _currentIndex : null,
       forceIdle: forceIdle,
       isLiked: isLiked,
@@ -857,6 +868,7 @@ class AudioPlayerService {
       _autoMixDuration = s['automixDuration'] ?? 'auto';
       _crossfadeDuration = (s['crossfadeDuration'] as num?)?.toInt() ?? 6;
       _radioEnabled = s['radio'] != false;
+      _shuffleEnabled = s['shuffle'] == true;
       _speed = (s['speed'] as num?)?.toDouble().clamp(0.5, 2.0) ?? 1.0;
       _pitchLock = s['pitchLock'] != false;
       final eqList = s['eq'] as List?;
@@ -932,7 +944,7 @@ class AudioPlayerService {
           ? _currentIndex + 1
           : (_player.loopMode == LoopMode.all ? 0 : -1);
 
-      if (nextIdx == -1 && _radioEnabled && remaining <= 30000 && remaining > 5000) {
+      if (nextIdx == -1 && _radioEnabled && remaining <= 35000 && remaining > 0) {
         unawaited(_prefetchRadioIfNeeded());
       }
 
@@ -966,37 +978,129 @@ class AudioPlayerService {
     }
   }
 
-  bool _prefetchingRadio = false;
-  Future<void> _prefetchRadioIfNeeded() async {
-    if (_prefetchingRadio || _currentTrack == null) return;
-    _prefetchingRadio = true;
+  List<String> _collectAltSeedIds(Track seed) {
+    final seeds = <String>[];
+    final seenIds = <String>{seed.cleanId};
+    final seenArtists = <String>{};
+    final seedArtistKey = YoutubeService.primaryArtistKey(seed.artist);
+    if (seedArtistKey.isNotEmpty) seenArtists.add(seedArtistKey);
+
+    void consider(Track t) {
+      final cid = t.cleanId;
+      if (cid.isEmpty || cid.startsWith('saavn:') || seenIds.contains(cid)) return;
+      final aKey = YoutubeService.primaryArtistKey(t.artist);
+      if (aKey.isNotEmpty && seenArtists.contains(aKey) && seeds.length >= 2) return;
+      seenIds.add(cid);
+      if (aKey.isNotEmpty) seenArtists.add(aKey);
+      seeds.add(cid);
+    }
+
+    for (int i = _queue.length - 1; i >= 0 && seeds.length < 5; i--) {
+      consider(_queue[i]);
+    }
     try {
-      final excludeIds = <String>{
-        ..._recentAutoPlayedIds,
-        ..._queue.map((q) => q.cleanId),
-        _currentTrack!.cleanId,
-      };
-      final radioTracks = await _yt.getRadio(
-        _currentTrack!.cleanId,
-        title: _currentTrack!.title,
-        artist: _currentTrack!.artist,
-        excludeIds: excludeIds,
-        likedIds: _likedTrackIds(),
-        likedTitleKeys: _likedTitleKeys(),
-        limit: 25,
-      );
-      final newTracks = radioTracks
-          .where((r) => !_queue.any((q) => q.cleanId == r.cleanId))
-          .toList();
-      if (newTracks.isNotEmpty) {
-        _queue.addAll(newTracks);
+      for (final fav in _storage.getFavorites()) {
+        if (seeds.length >= 6) break;
+        consider(fav);
+      }
+    } catch (_) {}
+    return seeds;
+  }
+
+  Future<bool> _prefetchRadioIfNeeded({bool force = false}) async {
+    final seed = _currentTrack ?? (_queue.isNotEmpty ? _queue.last : null);
+    if (seed == null || !_radioEnabled) return false;
+    if (_radioFetchFuture != null) return await _radioFetchFuture!;
+
+    final fetchKey = '${seed.cleanId}:$_currentIndex:${_queue.length}';
+    final now = DateTime.now();
+    if (!force &&
+        fetchKey == _lastRadioFetchKey &&
+        now.difference(_lastRadioFetchAt).inSeconds < 7) {
+      return false;
+    }
+
+    _lastRadioFetchKey = fetchKey;
+    _lastRadioFetchAt = now;
+
+    final future = () async {
+      try {
+        final tailTrack = _queue.isNotEmpty ? _queue.last : seed;
+        final excludeIds = <String>{
+          ..._recentAutoPlayedIds,
+          ..._queue.map((q) => q.cleanId),
+          seed.cleanId,
+        };
+        final excludeTitleKeys = _queue
+            .skip(math.max(0, _queue.length - 25))
+            .map((q) => YoutubeService.normalizeTitleKey(q.title))
+            .where((k) => k.isNotEmpty)
+            .toSet();
+        final recentArtists = _queue
+            .skip(math.max(0, _queue.length - 6))
+            .map((q) => q.artist)
+            .where((a) => a.isNotEmpty)
+            .toList();
+        final altSeedIds = _collectAltSeedIds(seed);
+
+        final radioTracks = await _yt.getRadio(
+          seed.cleanId,
+          title: seed.title,
+          artist: seed.artist,
+          prevTrack: tailTrack,
+          altSeedIds: altSeedIds,
+          recentArtists: recentArtists,
+          excludeIds: excludeIds,
+          excludeTitleKeys: excludeTitleKeys,
+          likedIds: _likedTrackIds(),
+          likedTitleKeys: _likedTitleKeys(),
+          limit: 25,
+        );
+
+        var newTracks = radioTracks
+            .where((r) => !_queue.any((q) => q.cleanId == r.cleanId))
+            .toList();
+
+        // Marathon relaxation if every candidate matched an earlier queue item
+        if (newTracks.isEmpty && radioTracks.isNotEmpty) {
+          final tailIds = _queue
+              .skip(math.max(0, _queue.length - 15))
+              .map((q) => q.cleanId)
+              .toSet();
+          newTracks = radioTracks
+              .where((r) => !tailIds.contains(r.cleanId))
+              .toList();
+        }
+
+        if (newTracks.isEmpty) return false;
+
+        final diversified = YoutubeService.diversifyTracks(
+          newTracks,
+          prevTrack: tailTrack,
+          recentArtists: recentArtists,
+        );
+        _queue.addAll(diversified);
         _queueChangeController.add(_queue);
         _scheduleQueuePreCache();
+        if (_currentTrack != null) {
+          MediaNotificationBridge.updateNowPlaying(
+            track: _currentTrack!,
+            contextTitle: _contextTitle,
+            queue: _queue,
+            currentIndex: _currentIndex >= 0 ? _currentIndex : 0,
+            duration: _player.duration,
+          );
+        }
+        return true;
+      } catch (_) {
+        return false;
+      } finally {
+        _radioFetchFuture = null;
       }
-    } catch (_) {
-    } finally {
-      _prefetchingRadio = false;
-    }
+    }();
+
+    _radioFetchFuture = future;
+    return await future;
   }
 
   static bool _isAudioOnlyUrl(String url) {
@@ -1334,7 +1438,9 @@ class AudioPlayerService {
 
         if (!swappedMeta && t >= 0.5) {
           swappedMeta = true;
+          final prevIdx = _currentIndex;
           _usingDeckA = !_usingDeckA;
+          _advancePinnedWindow(prevIdx, nextIdx);
           _currentIndex = nextIdx;
           _currentTrack = nextTrack;
           _lastNotifiedDuration = null;
@@ -1359,6 +1465,11 @@ class AudioPlayerService {
           _storage.addRecent(nextTrack).catchError((_) {});
           unawaited(saveSessionNow());
           _scheduleQueuePreCache();
+          if (_currentIndex >= _queue.length - 1 &&
+              _radioEnabled &&
+              _player.loopMode == LoopMode.off) {
+            unawaited(_prefetchRadioIfNeeded());
+          }
         }
 
         if (step >= totalSteps) {
@@ -1552,6 +1663,9 @@ class AudioPlayerService {
     _radioEnabled = enabled;
     await _storage.patchSettings({'radio': enabled});
     _dspStateController.add(null);
+    if (enabled && _currentIndex >= _queue.length - 1 && _currentTrack != null) {
+      unawaited(_prefetchRadioIfNeeded(force: true));
+    }
   }
 
   Future<void> setPlaybackSpeed(double speed) async {
@@ -1968,19 +2082,49 @@ class AudioPlayerService {
     }
 
     if (newQueue != null && newQueue.isNotEmpty) {
-      _queue = List.from(newQueue);
-      _currentIndex = index ?? _queue.indexOf(track);
-      if (_currentIndex == -1) {
-        _queue.insert(0, track);
+      _pinnedPlayNextCount = 0;
+      if (_shuffleEnabled && !isAutoAdvance && !isRecovery && newQueue.length > 2) {
+        final chosenIdx = index != null && index >= 0 && index < newQueue.length
+            ? index
+            : math.max(0, newQueue.indexOf(track));
+        final chosen = newQueue[chosenIdx];
+        final rest = <Track>[
+          for (int i = 0; i < newQueue.length; i++)
+            if (i != chosenIdx) newQueue[i],
+        ];
+        _queue = [
+          chosen,
+          ...YoutubeService.diversifyTracks(rest, prevTrack: chosen),
+        ];
         _currentIndex = 0;
+      } else {
+        _queue = List.from(newQueue);
+        _currentIndex = index ?? _queue.indexOf(track);
+        if (_currentIndex == -1) {
+          _queue.insert(0, track);
+          _currentIndex = 0;
+        }
       }
       _queueChangeController.add(_queue);
     } else if (!_queue.contains(track)) {
+      _pinnedPlayNextCount = 0;
       _queue.add(track);
       _currentIndex = _queue.length - 1;
       _queueChangeController.add(_queue);
     } else {
-      _currentIndex = index ?? _queue.indexOf(track);
+      final targetIdx = index ?? _queue.indexOf(track);
+      _advancePinnedWindow(_currentIndex, targetIdx);
+      _currentIndex = targetIdx;
+    }
+
+    if (!isAutoAdvance &&
+        !isRecovery &&
+        _radioEnabled &&
+        _player.loopMode == LoopMode.off &&
+        _queue.length == 1 &&
+        _currentIndex >= _queue.length - 1 &&
+        !_isFromSearch) {
+      unawaited(_prefetchRadioIfNeeded(force: true));
     }
 
     _currentTrack = track;
@@ -2137,10 +2281,35 @@ class AudioPlayerService {
       _lastError = 'Could not play "${track.title}". Check network or try another track.';
       _errorController.add(_lastError);
       _syncNotificationState(forceIdle: true);
+      if (isAutoAdvance &&
+          _consecutiveErrors < 3 &&
+          (_currentIndex + 1 < _queue.length || _radioEnabled)) {
+        Future<void>.delayed(const Duration(milliseconds: 450), () {
+          if (reqId == _playRequestId) {
+            unawaited(next(auto: true));
+          }
+        });
+      }
     } finally {
       if (reqId == _playRequestId) {
         _tryingPlaybackCandidates = false;
       }
+    }
+  }
+
+  bool _isFromSearch = false;
+
+  void _advancePinnedWindow(int prevIdx, int targetIdx) {
+    if (_pinnedPlayNextCount <= 0) return;
+    if (prevIdx < 0) {
+      _pinnedPlayNextCount = 0;
+      return;
+    }
+    final windowEnd = prevIdx + _pinnedPlayNextCount;
+    if (targetIdx > prevIdx && targetIdx <= windowEnd) {
+      _pinnedPlayNextCount = math.max(0, windowEnd - targetIdx);
+    } else {
+      _pinnedPlayNextCount = 0;
     }
   }
 
@@ -2155,12 +2324,14 @@ class AudioPlayerService {
     final likedTitles = _likedTitleKeys();
     final exclude = <String>{..._recentAutoPlayedIds, track.cleanId};
 
+    _isFromSearch = true;
     final playFuture = playTrack(
       track,
       newQueue: [track],
       index: 0,
       contextTitle: contextTitle ?? 'Search',
     );
+    _isFromSearch = false;
     final reqId = _playRequestId;
 
     unawaited(() async {
@@ -2169,6 +2340,7 @@ class AudioPlayerService {
           track.cleanId,
           title: track.title,
           artist: track.artist,
+          prevTrack: track,
           excludeIds: exclude,
           likedIds: likedIds,
           likedTitleKeys: likedTitles,
@@ -2178,6 +2350,7 @@ class AudioPlayerService {
           radio = YoutubeService.mixRadioTracks(
             candidates: searchPool,
             seedTrack: track,
+            prevTrack: track,
             excludeIds: exclude,
             likedIds: likedIds,
             likedTitleKeys: likedTitles,
@@ -2193,7 +2366,9 @@ class AudioPlayerService {
             .where((r) => !_queue.any((q) => q.cleanId == r.cleanId))
             .toList();
         if (toAdd.isEmpty) return;
-        _queue.addAll(toAdd);
+        final tailAnchor = _queue.isNotEmpty ? _queue.last : track;
+        final diversified = YoutubeService.diversifyTracks(toAdd, prevTrack: tailAnchor);
+        _queue.addAll(diversified);
         _queueChangeController.add(_queue);
         _scheduleQueuePreCache();
         MediaNotificationBridge.updateNowPlaying(
@@ -2210,8 +2385,35 @@ class AudioPlayerService {
     await playFuture;
   }
 
+  @visibleForTesting
+  static List<Track> diversifyRemainingQueue({
+    required List<Track> queue,
+    required int currentIndex,
+    int pinnedPlayNextCount = 0,
+    math.Random? random,
+  }) {
+    if (queue.isEmpty || currentIndex < 0 || currentIndex >= queue.length - 1) {
+      return List<Track>.from(queue);
+    }
+    final safePinned = pinnedPlayNextCount.clamp(0, queue.length - 1 - currentIndex);
+    final splitAt = currentIndex + 1 + safePinned;
+    final headAndPinned = queue.sublist(0, splitAt);
+    final unpinnedTail = queue.sublist(splitAt);
+    if (unpinnedTail.length <= 1) {
+      return List<Track>.from(queue);
+    }
+    final anchorTrack = headAndPinned.isNotEmpty ? headAndPinned.last : null;
+    final diversifiedTail = YoutubeService.diversifyTracks(
+      unpinnedTail,
+      prevTrack: anchorTrack,
+      random: random,
+    );
+    return [...headAndPinned, ...diversifiedTail];
+  }
+
   void playNextInQueue(Track track) {
     if (_queue.isEmpty) {
+      _pinnedPlayNextCount = 0;
       _queue = [track];
       _currentIndex = 0;
       _queueChangeController.add(_queue);
@@ -2220,17 +2422,44 @@ class AudioPlayerService {
     }
     final insertAt = (_currentIndex + 1).clamp(0, _queue.length);
     _queue.insert(insertAt, track);
+    _pinnedPlayNextCount++;
+    if (!_isMixing) {
+      _standbyTrack = null;
+    }
     _queueChangeController.add(_queue);
     _scheduleQueuePreCache();
+    if (_currentTrack != null) {
+      MediaNotificationBridge.updateNowPlaying(
+        track: _currentTrack!,
+        contextTitle: _contextTitle,
+        queue: _queue,
+        currentIndex: _currentIndex >= 0 ? _currentIndex : 0,
+        duration: _player.duration,
+      );
+    }
   }
 
   void shuffleRemaining() {
     if (_currentIndex >= _queue.length - 1) return;
-    final head = _queue.sublist(0, _currentIndex + 1);
-    final tail = _queue.sublist(_currentIndex + 1)..shuffle();
-    _queue = [...head, ...tail];
+    _queue = diversifyRemainingQueue(
+      queue: _queue,
+      currentIndex: _currentIndex,
+      pinnedPlayNextCount: _pinnedPlayNextCount,
+    );
+    if (!_isMixing) {
+      _standbyTrack = null;
+    }
     _queueChangeController.add(_queue);
     _scheduleQueuePreCache();
+    if (_currentTrack != null) {
+      MediaNotificationBridge.updateNowPlaying(
+        track: _currentTrack!,
+        contextTitle: _contextTitle,
+        queue: _queue,
+        currentIndex: _currentIndex >= 0 ? _currentIndex : 0,
+        duration: _player.duration,
+      );
+    }
   }
 
   Future<void> cycleLoopMode() async {
@@ -2245,9 +2474,15 @@ class AudioPlayerService {
   }
 
   Future<void> toggleShuffle() async {
-    final next = !_player.shuffleModeEnabled;
+    final next = !_shuffleEnabled;
+    _shuffleEnabled = next;
     await _player.setShuffleModeEnabled(next);
     await _storage.patchSettings({'shuffle': next});
+    if (next) {
+      shuffleRemaining();
+    }
+    _syncNotificationState();
+    _dspStateController.add(null);
   }
 
   Future<void> _resumeFromInterruption() async {
@@ -2364,30 +2599,8 @@ class AudioPlayerService {
     }
     int nextIdx = _currentIndex + 1;
     if (nextIdx >= _queue.length) {
-      if (_radioEnabled && _currentTrack != null) {
-        try {
-          final excludeIds = <String>{
-            ..._recentAutoPlayedIds,
-            ..._queue.map((q) => q.cleanId),
-            _currentTrack!.cleanId,
-          };
-          final radioTracks = await _yt.getRadio(
-            _currentTrack!.cleanId,
-            title: _currentTrack!.title,
-            artist: _currentTrack!.artist,
-            excludeIds: excludeIds,
-            likedIds: _likedTrackIds(),
-            likedTitleKeys: _likedTitleKeys(),
-            limit: 25,
-          );
-          final newTracks = radioTracks
-              .where((r) => !_queue.any((q) => q.cleanId == r.cleanId))
-              .toList();
-          if (newTracks.isNotEmpty) {
-            _queue.addAll(newTracks);
-            _queueChangeController.add(_queue);
-          }
-        } catch (_) {}
+      if (_radioEnabled && (_currentTrack != null || _queue.isNotEmpty)) {
+        await _prefetchRadioIfNeeded(force: true);
       }
       if (nextIdx >= _queue.length) {
         if (auto && _player.loopMode == LoopMode.off) {
@@ -2433,6 +2646,11 @@ class AudioPlayerService {
 
   void removeFromQueue(int index) {
     if (index < 0 || index >= _queue.length) return;
+    if (_pinnedPlayNextCount > 0 &&
+        index > _currentIndex &&
+        index <= _currentIndex + _pinnedPlayNextCount) {
+      _pinnedPlayNextCount--;
+    }
     _queue.removeAt(index);
     if (_currentTrack != null) {
       _currentIndex = _queue.indexOf(_currentTrack!);
@@ -2444,6 +2662,7 @@ class AudioPlayerService {
   void clearQueue() {
     _preCacheDebounce?.cancel();
     AudioPreCacheService.instance.cancelScheduled();
+    _pinnedPlayNextCount = 0;
     _queue.clear();
     _currentIndex = -1;
     _queueChangeController.add(_queue);

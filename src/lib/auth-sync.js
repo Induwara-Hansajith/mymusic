@@ -10,7 +10,7 @@ const getClientVersion = () => {
   try {
     if (app && typeof app.getVersion === 'function') return app.getVersion();
   } catch {}
-  return '1.4.0-beta.1';
+  return '1.4.0';
 };
 
 class AuthSyncEngine extends EventEmitter {

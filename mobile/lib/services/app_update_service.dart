@@ -51,8 +51,8 @@ class AppUpdateService extends ChangeNotifier {
   final http.Client _http = http.Client();
   final StorageService _storage = StorageService();
 
-  String _currentVersion = '1.4.0-beta.1';
-  int _currentVersionCode = 140;
+  String _currentVersion = '1.4.0';
+  int _currentVersionCode = 141;
   UpdateStatus _status = UpdateStatus.idle;
   AndroidReleaseInfo? _availableRelease;
   double _progress = 0.0;

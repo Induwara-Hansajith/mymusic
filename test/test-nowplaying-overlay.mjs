@@ -244,6 +244,59 @@ async function run() {
     }
     console.log('PASS: Transport scrubber and hero buttons verified');
 
+    console.log('\n--- Test 5b: Native Fullscreen Toggle & F11/Escape ---');
+    await client.eval(`document.getElementById('fs-fullscreen-btn').click()`);
+    await sleep(450);
+    const fsEnterCheck = await client.eval(`(async () => {
+      const apiState = await window.api.invoke('window:getFullScreen');
+      const btn = document.getElementById('fs-fullscreen-btn');
+      return {
+        apiFs: !!(apiState && apiState.data),
+        bodyClass: document.body.classList.contains('is-fullscreen'),
+        pressed: btn?.getAttribute('aria-pressed'),
+        innerW: window.innerWidth,
+        screenW: screen.width
+      };
+    })()`);
+    console.log('Fullscreen enter check:', fsEnterCheck);
+    if (!fsEnterCheck.apiFs || !fsEnterCheck.bodyClass || fsEnterCheck.pressed !== 'true') {
+      throw new Error('Fullscreen button failed to enter native fullscreen');
+    }
+
+    await client.eval(`document.getElementById('fs-fullscreen-btn').click()`);
+    await sleep(450);
+    const fsExitCheck = await client.eval(`(async () => {
+      const apiState = await window.api.invoke('window:getFullScreen');
+      const btn = document.getElementById('fs-fullscreen-btn');
+      return {
+        apiFs: !!(apiState && apiState.data),
+        bodyClass: document.body.classList.contains('is-fullscreen'),
+        pressed: btn?.getAttribute('aria-pressed')
+      };
+    })()`);
+    console.log('Fullscreen exit check:', fsExitCheck);
+    if (fsExitCheck.apiFs || fsExitCheck.bodyClass || fsExitCheck.pressed !== 'false') {
+      throw new Error('Fullscreen button failed to exit native fullscreen');
+    }
+
+    // F11 toggles fullscreen, Escape exits fullscreen first then second Escape closes overlay
+    await client.eval(`document.dispatchEvent(new KeyboardEvent('keydown', { key: 'F11', bubbles: true }))`);
+    await sleep(450);
+    const f11Check = await client.eval(`(async () => ({ apiFs: (await window.api.invoke('window:getFullScreen'))?.data }))()`);
+    if (!f11Check.apiFs) throw new Error('F11 failed to enter fullscreen');
+
+    await client.eval(`document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`);
+    await sleep(450);
+    const escExitFs = await client.eval(`(async () => ({
+      apiFs: (await window.api.invoke('window:getFullScreen'))?.data,
+      overlayOpen: !document.getElementById('nowPlayingOverlay').classList.contains('hidden')
+    }))()`);
+    console.log('Escape exit fullscreen check:', escExitFs);
+    if (escExitFs.apiFs || !escExitFs.overlayOpen) {
+      throw new Error('Escape should exit native fullscreen before collapsing overlay');
+    }
+    console.log('PASS: Fullscreen button, F11, and Escape verified');
+
     console.log('\n--- Test 6: Collapse Overlay via Button ---');
     const collapseCheck = await client.eval(`
       (async () => {

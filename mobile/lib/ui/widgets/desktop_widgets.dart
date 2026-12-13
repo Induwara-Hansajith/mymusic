@@ -1,3 +1,4 @@
+import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../../models/track.dart';
@@ -15,6 +16,7 @@ class GlassContainer extends StatelessWidget {
   final double borderRadius;
   final Color? borderColor;
   final Color? backgroundColor;
+  final bool blur;
 
   const GlassContainer({
     super.key,
@@ -23,24 +25,43 @@ class GlassContainer extends StatelessWidget {
     this.borderRadius = 14,
     this.borderColor,
     this.backgroundColor,
+    this.blur = true,
   });
 
   @override
   Widget build(BuildContext context) {
-    return Container(
+    final legacy = AppTheme.isLegacyMode(context);
+    final lowRes = AppTheme.isLowResourceMode(context);
+    if (legacy) {
+      return Container(
+        padding: padding,
+        decoration: BoxDecoration(
+          color: backgroundColor ?? AppTheme.panelCard,
+          borderRadius: BorderRadius.circular(borderRadius),
+          border: Border.all(color: borderColor ?? AppTheme.glassBorder),
+          boxShadow: [
+            BoxShadow(
+              color: Colors.black.withValues(alpha: 0.24),
+              blurRadius: 18,
+              offset: const Offset(0, 6),
+            ),
+          ],
+        ),
+        child: Material(
+          type: MaterialType.transparency,
+          child: child,
+        ),
+      );
+    }
+
+    final rad = borderRadius < 18 ? 20.0 : borderRadius;
+    return AppTheme.liquidGlassSurface(
+      borderRadius: rad,
+      tint: backgroundColor,
+      borderColor: borderColor,
+      enableBlur: blur && !lowRes,
+      blurSigma: 18,
       padding: padding,
-      decoration: BoxDecoration(
-        color: backgroundColor ?? AppTheme.panelCard,
-        borderRadius: BorderRadius.circular(borderRadius),
-        border: Border.all(color: borderColor ?? AppTheme.glassBorder),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withValues(alpha: 0.24),
-            blurRadius: 18,
-            offset: const Offset(0, 6),
-          ),
-        ],
-      ),
       child: Material(
         type: MaterialType.transparency,
         child: child,
@@ -189,30 +210,33 @@ class DesktopMediaCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final legacy = AppTheme.isLegacyMode(context);
     return GestureDetector(
       onTap: onTap,
       child: Container(
         width: 146,
         padding: const EdgeInsets.all(10),
-        decoration: BoxDecoration(
-          color: AppTheme.panelCard,
-          borderRadius: BorderRadius.circular(14),
-          border: Border.all(color: AppTheme.glassBorder),
-          boxShadow: [
-            BoxShadow(
-              color: Colors.black.withValues(alpha: 0.22),
-              blurRadius: 16,
-              offset: const Offset(0, 6),
-            ),
-          ],
-        ),
+        decoration: legacy
+            ? BoxDecoration(
+                color: AppTheme.panelCard,
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(color: AppTheme.glassBorder),
+                boxShadow: [
+                  BoxShadow(
+                    color: Colors.black.withValues(alpha: 0.22),
+                    blurRadius: 16,
+                    offset: const Offset(0, 6),
+                  ),
+                ],
+              )
+            : AppTheme.liquidGlassDecoration(borderRadius: 20),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             AspectRatio(
               aspectRatio: 1,
               child: ClipRRect(
-                borderRadius: BorderRadius.circular(round ? 90 : 9),
+                borderRadius: BorderRadius.circular(round ? 90 : (legacy ? 9 : 14)),
                 child: thumb.isNotEmpty
                     ? ThumbImage(
                         url: thumb,
@@ -278,6 +302,8 @@ Future<void> showTrackContextSheet(
   final player = context.read<PlayerProvider>();
   final library = context.read<LibraryProvider>();
   final accent = context.read<ThemeProvider>().accent;
+  final legacy = context.read<ThemeProvider>().legacyMode;
+  final lowRes = library.lowResourceMode;
   final isFav = library.isFavorite(track.id);
   final isDl = library.isDownloaded(track.id);
 
@@ -285,17 +311,34 @@ Future<void> showTrackContextSheet(
     context: context,
     backgroundColor: Colors.transparent,
     isScrollControlled: true,
-    builder: (ctx) => Container(
-      constraints: BoxConstraints(
-        maxHeight: MediaQuery.of(ctx).size.height * 0.78,
-      ),
-      padding: const EdgeInsets.fromLTRB(16, 12, 16, 20),
-      decoration: const BoxDecoration(
-        color: Color(0xFF101420),
-        borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
-        border: Border(top: BorderSide(color: AppTheme.glassBorder)),
-      ),
-      child: SingleChildScrollView(
+    builder: (ctx) {
+      final sheet = Container(
+        constraints: BoxConstraints(
+          maxHeight: MediaQuery.of(ctx).size.height * 0.78,
+        ),
+        padding: const EdgeInsets.fromLTRB(16, 12, 16, 20),
+        decoration: legacy
+            ? const BoxDecoration(
+                color: Color(0xFF101420),
+                borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
+                border: Border(top: BorderSide(color: AppTheme.glassBorder)),
+              )
+            : BoxDecoration(
+                color: const Color(0xCC111626),
+                borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
+                gradient: LinearGradient(
+                  begin: Alignment.topCenter,
+                  end: Alignment.bottomCenter,
+                  colors: [
+                    Colors.white.withValues(alpha: 0.16),
+                    Colors.white.withValues(alpha: 0.03),
+                  ],
+                ),
+                border: Border(
+                  top: BorderSide(color: Colors.white.withValues(alpha: 0.28)),
+                ),
+              ),
+        child: SingleChildScrollView(
         child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -457,7 +500,16 @@ Future<void> showTrackContextSheet(
           ],
         ),
       ),
-    ),
+      );
+      if (legacy || lowRes) return sheet;
+      return ClipRRect(
+        borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
+        child: BackdropFilter(
+          filter: ui.ImageFilter.blur(sigmaX: 24, sigmaY: 24),
+          child: sheet,
+        ),
+      );
+    },
   );
 }
 

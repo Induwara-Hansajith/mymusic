@@ -92,12 +92,22 @@ test('Store: settings.lyricsStyle, v5 dynamicLyricsConfig, and Discord settings 
     // Reject malformed discordAppId
     await store.mutate({ type: 'settings.set', patch: { discordAppId: 'not-a-snowflake' } });
     assert.equal(store.all().settings.discordAppId, '123456789012345678');
+
+    // Validate legacyMode boolean toggle & preservation of dynamicLyricsConfig/lyricsStyle
+    const origLegacy = initial.settings.legacyMode;
+    assert.equal(typeof origLegacy, 'boolean');
+    await store.mutate({ type: 'settings.set', patch: { legacyMode: true, lyricsStyle: 'stl-spatial-roulette' } });
+    assert.equal(store.all().settings.legacyMode, true);
+    assert.equal(store.all().settings.lyricsStyle, 'stl-spatial-roulette');
+    await store.mutate({ type: 'settings.set', patch: { legacyMode: 0 } });
+    assert.equal(store.all().settings.legacyMode, false);
   } finally {
     await store.mutate({
       type: 'settings.set',
       patch: {
         lyricsStyle: origStyle || 'random',
         dynamicLyricsConfig: origDyn,
+        legacyMode: !!initial.settings.legacyMode,
         ...origDiscord
       }
     });

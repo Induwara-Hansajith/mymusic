@@ -73,6 +73,21 @@ class _NowPlayingSheetState extends State<NowPlayingSheet>
     'verci-constellation',
   ];
 
+  static const List<String> _classicRandomStylePool = [
+    'cinematic',
+    'apple-music',
+    'neon-pulse',
+    'vinyl-sleeve',
+    'waveform-beat',
+    'glass-focus',
+    'verci-visual',
+    'verci-chat',
+    'verci-notifications',
+    'verci-fisheye',
+    'verci-code',
+    'verci-constellation',
+  ];
+
   static const List<(String, String)> _quickStyleChips = [
     ('dynamic-stage', '✨ Studio v5'),
     ('stl-spatial-roulette', '🎲 Roulette'),
@@ -87,6 +102,18 @@ class _NowPlayingSheetState extends State<NowPlayingSheet>
     ('glass-focus', '🫧 Glass'),
     ('verci-fisheye', '👁️ 3D'),
     ('karaoke', '🎤 Karaoke'),
+  ];
+
+  static const List<(String, String)> _legacyQuickStyleChips = [
+    ('cinematic', '✨ Cosmic'),
+    ('apple-music', '🎵 Blur'),
+    ('neon-pulse', '⚡ Neon'),
+    ('vinyl-sleeve', '💿 Vinyl'),
+    ('waveform-beat', '📊 Beats'),
+    ('glass-focus', '🫧 Glass'),
+    ('verci-fisheye', '👁️ 3D'),
+    ('karaoke', '🎤 Karaoke'),
+    ('minimal', '📄 Minimal'),
   ];
 
   static const List<Map<String, String>> _fsVizOptions = [
@@ -230,7 +257,9 @@ class _NowPlayingSheetState extends State<NowPlayingSheet>
     if (lowRes && _animCtrl.isAnimating) _animCtrl.stop();
     if (!lowRes && !_animCtrl.isAnimating) _animCtrl.repeat();
 
-    final isDynamicLyricsTab = _tab == 1 &&
+    final legacy = theme.legacyMode;
+    final isDynamicLyricsTab = !legacy &&
+        _tab == 1 &&
         DynamicLyricsConfig.isDynamicStudioStyle(theme.lyricsStyle);
 
     return Container(
@@ -240,7 +269,7 @@ class _NowPlayingSheetState extends State<NowPlayingSheet>
         color: AppTheme.bg,
         borderRadius: isDynamicLyricsTab
             ? BorderRadius.zero
-            : const BorderRadius.vertical(top: Radius.circular(24)),
+            : BorderRadius.vertical(top: Radius.circular(legacy ? 24 : 30)),
       ),
       clipBehavior: Clip.antiAlias,
       child: Stack(
@@ -349,11 +378,13 @@ class _NowPlayingSheetState extends State<NowPlayingSheet>
                 Container(
                   margin: const EdgeInsets.symmetric(horizontal: 20, vertical: 4),
                   padding: const EdgeInsets.all(4),
-                  decoration: BoxDecoration(
-                    color: Colors.white.withValues(alpha: 0.06),
-                    borderRadius: BorderRadius.circular(999),
-                    border: Border.all(color: AppTheme.glassBorder),
-                  ),
+                  decoration: theme.legacyMode
+                      ? BoxDecoration(
+                          color: Colors.white.withValues(alpha: 0.06),
+                          borderRadius: BorderRadius.circular(999),
+                          border: Border.all(color: AppTheme.glassBorder),
+                        )
+                      : AppTheme.liquidGlassDecoration(borderRadius: 999, strong: true),
                   child: Row(
                     children: [
                       _fsTabBtn(0, 'Now Playing', accent),
@@ -792,16 +823,21 @@ class _NowPlayingSheetState extends State<NowPlayingSheet>
     Track track,
   ) {
     final accent = theme.accent;
+    final legacy = theme.legacyMode;
     final synced = player.lyrics.synced;
     final activeIdx = player.currentLyricIndex;
-    final safePrefStyle = _validLyricsStyles.contains(theme.lyricsStyle)
+    final rawPrefStyle = _validLyricsStyles.contains(theme.lyricsStyle)
         ? theme.lyricsStyle
         : 'random';
+    final safePrefStyle = (legacy && DynamicLyricsConfig.isDynamicStudioStyle(rawPrefStyle))
+        ? 'cinematic'
+        : rawPrefStyle;
+    final randomPool = legacy ? _classicRandomStylePool : _randomStylePool;
     final style = safePrefStyle == 'random'
-        ? _randomStylePool[track.id.hashCode.abs() % _randomStylePool.length]
+        ? randomPool[track.id.hashCode.abs() % randomPool.length]
         : safePrefStyle;
 
-    final isDynamicStyle = DynamicLyricsConfig.isDynamicStudioStyle(style);
+    final isDynamicStyle = !legacy && DynamicLyricsConfig.isDynamicStudioStyle(style);
     final DynamicLyricsConfig activeDynConfig = () {
       final preset = DynamicLyricsConfig.getPresetByStyleId(style);
       if (preset != null) {
@@ -876,20 +912,22 @@ class _NowPlayingSheetState extends State<NowPlayingSheet>
                   ),
                   items: [
                     const DropdownMenuItem(value: 'random', child: Text('🔀 Auto-Randomize')),
-                    const DropdownMenuItem(
-                        value: 'dynamic-stage', child: Text('✨ Dynamic Studio v5 (Custom)')),
-                    ...DynamicLyricsConfig.v5Presets.map(
-                      (p) => DropdownMenuItem(
-                        value: p.styleId,
-                        child: Text('✨ ${p.name}'),
+                    if (!legacy) ...[
+                      const DropdownMenuItem(
+                          value: 'dynamic-stage', child: Text('✨ Dynamic Studio v5 (Custom)')),
+                      ...DynamicLyricsConfig.v5Presets.map(
+                        (p) => DropdownMenuItem(
+                          value: p.styleId,
+                          child: Text('✨ ${p.name}'),
+                        ),
                       ),
-                    ),
-                    ...DynamicLyricsConfig.legacyPresets.map(
-                      (p) => DropdownMenuItem(
-                        value: p.styleId,
-                        child: Text('🎨 ${p.name}'),
+                      ...DynamicLyricsConfig.legacyPresets.map(
+                        (p) => DropdownMenuItem(
+                          value: p.styleId,
+                          child: Text('🎨 ${p.name}'),
+                        ),
                       ),
-                    ),
+                    ],
                     const DropdownMenuItem(
                         value: 'cinematic', child: Text('✨ My Music Cosmic Engine')),
                     const DropdownMenuItem(value: 'apple-music', child: Text('🎵 Apple Music Blur')),
@@ -929,94 +967,121 @@ class _NowPlayingSheetState extends State<NowPlayingSheet>
                     style: const TextStyle(color: AppTheme.text, fontSize: 11.5)),
                 onPressed: _translating ? null : () => _toggleTranslate(player, track),
               ),
-              const SizedBox(width: 6),
-              OutlinedButton(
-                style: OutlinedButton.styleFrom(
-                  backgroundColor: isDynamicStyle ? accent.withValues(alpha: 0.22) : AppTheme.bg3,
-                  side: BorderSide(color: isDynamicStyle ? accent : AppTheme.glassBorder),
-                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
+              if (!legacy) ...[
+                const SizedBox(width: 6),
+                OutlinedButton(
+                  style: OutlinedButton.styleFrom(
+                    backgroundColor: isDynamicStyle ? accent.withValues(alpha: 0.22) : AppTheme.bg3,
+                    side: BorderSide(color: isDynamicStyle ? accent : AppTheme.glassBorder),
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
+                  ),
+                  onPressed: () => showDynamicStudioCustomizerSheet(
+                    context,
+                    initialConfig: activeDynConfig,
+                    albumAccent: accent,
+                    onApply: (next, {styleId}) =>
+                        theme.setDynamicLyricsConfig(next, styleId: styleId ?? 'dynamic-stage'),
+                  ),
+                  child: const Text('Studio v5',
+                      style: TextStyle(color: AppTheme.text, fontSize: 11.5, fontWeight: FontWeight.w700)),
                 ),
-                onPressed: () => showDynamicStudioCustomizerSheet(
-                  context,
-                  initialConfig: activeDynConfig,
-                  albumAccent: accent,
-                  onApply: (next, {styleId}) =>
-                      theme.setDynamicLyricsConfig(next, styleId: styleId ?? 'dynamic-stage'),
-                ),
-                child: const Text('Studio v5',
-                    style: TextStyle(color: AppTheme.text, fontSize: 11.5, fontWeight: FontWeight.w700)),
-              ),
+              ],
             ],
           ),
 
           const SizedBox(height: 8),
 
           // Quick Style Chips Bar
-          SizedBox(
-            height: 30,
-            child: ListView.separated(
-              scrollDirection: Axis.horizontal,
-              itemCount: _quickStyleChips.length,
-              separatorBuilder: (_, _) => const SizedBox(width: 6),
-              itemBuilder: (_, idx) {
-                final c = _quickStyleChips[idx];
-                final active = style == c.$1;
-                return InkWell(
-                  borderRadius: BorderRadius.circular(999),
-                  onTap: () => theme.setLyricsStyle(c.$1),
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-                    decoration: BoxDecoration(
-                      color: active ? accent : Colors.white.withValues(alpha: 0.06),
-                      borderRadius: BorderRadius.circular(999),
-                      border: Border.all(
-                        color: active ? accent : AppTheme.glassBorder,
+          (() {
+            final chips = legacy ? _legacyQuickStyleChips : _quickStyleChips;
+            return SizedBox(
+              height: 30,
+              child: ListView.separated(
+                scrollDirection: Axis.horizontal,
+                itemCount: chips.length,
+                separatorBuilder: (_, _) => const SizedBox(width: 6),
+                itemBuilder: (_, idx) {
+                  final c = chips[idx];
+                  final active = style == c.$1;
+                  return InkWell(
+                    borderRadius: BorderRadius.circular(999),
+                    onTap: () => theme.setLyricsStyle(c.$1),
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                      decoration: legacy
+                          ? BoxDecoration(
+                              color: active ? accent : Colors.white.withValues(alpha: 0.06),
+                              borderRadius: BorderRadius.circular(999),
+                              border: Border.all(
+                                color: active ? accent : AppTheme.glassBorder,
+                              ),
+                            )
+                          : AppTheme.liquidGlassDecoration(
+                              borderRadius: 999,
+                              tint: active ? accent.withValues(alpha: 0.45) : null,
+                              borderColor: active ? accent : null,
+                            ),
+                      child: Text(
+                        c.$2,
+                        style: TextStyle(
+                          color: active ? Colors.white : AppTheme.muted,
+                          fontSize: 11,
+                          fontWeight: FontWeight.w600,
+                        ),
                       ),
                     ),
-                    child: Text(
-                      c.$2,
-                      style: TextStyle(
-                        color: active ? Colors.white : AppTheme.muted,
-                        fontSize: 11,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                  ),
-                );
-              },
-            ),
-          ),
+                  );
+                },
+              ),
+            );
+          })(),
 
           const SizedBox(height: 8),
 
           // Sync Offset Bar (-0.25s, +0.25s, Reset)
           Container(
+            width: double.infinity,
             padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-            decoration: BoxDecoration(
-              color: AppTheme.bg3,
-              borderRadius: BorderRadius.circular(10),
-              border: Border.all(color: AppTheme.glassBorder),
-            ),
-            child: Row(
-              children: [
-                const Text('Sync', style: TextStyle(color: AppTheme.muted, fontSize: 12, fontWeight: FontWeight.w600)),
-                const SizedBox(width: 10),
-                _offsetBtn('-0.25s', () => player.adjustLyricOffset(-250)),
-                const SizedBox(width: 6),
-                Text(
-                  '${player.lyricOffsetMs >= 0 ? '+' : ''}${(player.lyricOffsetMs / 1000).toStringAsFixed(2)}s',
-                  style: TextStyle(color: accent, fontWeight: FontWeight.bold, fontSize: 12),
-                ),
-                const SizedBox(width: 6),
-                _offsetBtn('+0.25s', () => player.adjustLyricOffset(250)),
-                const Spacer(),
-                if (player.lyricOffsetMs != 0)
-                  TextButton(
-                    style: TextButton.styleFrom(padding: EdgeInsets.zero, minimumSize: const Size(40, 24)),
-                    onPressed: () => player.resetLyricOffset(),
-                    child: const Text('Reset', style: TextStyle(color: AppTheme.muted, fontSize: 11.5)),
+            decoration: legacy
+                ? BoxDecoration(
+                    color: AppTheme.bg3,
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(color: AppTheme.glassBorder),
+                  )
+                : AppTheme.liquidGlassDecoration(borderRadius: 16),
+            child: LayoutBuilder(
+              builder: (_, constraints) => SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                child: ConstrainedBox(
+                  constraints: BoxConstraints(minWidth: constraints.maxWidth),
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          const Text('Sync', style: TextStyle(color: AppTheme.muted, fontSize: 12, fontWeight: FontWeight.w600)),
+                          const SizedBox(width: 8),
+                          _offsetBtn('-0.25s', () => player.adjustLyricOffset(-250)),
+                          const SizedBox(width: 6),
+                          Text(
+                            '${player.lyricOffsetMs >= 0 ? '+' : ''}${(player.lyricOffsetMs / 1000).toStringAsFixed(2)}s',
+                            style: TextStyle(color: accent, fontWeight: FontWeight.bold, fontSize: 12),
+                          ),
+                          const SizedBox(width: 6),
+                          _offsetBtn('+0.25s', () => player.adjustLyricOffset(250)),
+                        ],
+                      ),
+                      if (player.lyricOffsetMs != 0)
+                        TextButton(
+                          style: TextButton.styleFrom(padding: const EdgeInsets.only(left: 8), minimumSize: const Size(40, 24)),
+                          onPressed: () => player.resetLyricOffset(),
+                          child: const Text('Reset', style: TextStyle(color: AppTheme.muted, fontSize: 11.5)),
+                        ),
+                    ],
                   ),
-              ],
+                ),
+              ),
             ),
           ),
 

@@ -100,6 +100,7 @@ const DEFAULTS = () => ({
     autoUpdate: true,
     outputDeviceId: 'default',
     lowResourceMode: false,
+    legacyMode: false,
     updateDeferredVersion: '',
     dj8DMode: 'off',
     dj8DIntensity: 1.0,
@@ -367,6 +368,7 @@ function mutate(p) {
       if ('autoUpdate' in patch) d.settings.autoUpdate = !!patch.autoUpdate;
       if ('outputDeviceId' in patch) d.settings.outputDeviceId = patch.outputDeviceId ? String(patch.outputDeviceId).slice(0, 200) : 'default';
       if ('lowResourceMode' in patch) d.settings.lowResourceMode = !!patch.lowResourceMode;
+      if ('legacyMode' in patch) d.settings.legacyMode = !!patch.legacyMode;
       if ('updateDeferredVersion' in patch && typeof patch.updateDeferredVersion === 'string') d.settings.updateDeferredVersion = patch.updateDeferredVersion.slice(0, 32);
       if ('dj8DMode' in patch && ['off', 'ear2ear', 'slow', 'club', 'fast', 'manual'].includes(patch.dj8DMode)) d.settings.dj8DMode = patch.dj8DMode;
       if ('dj8DIntensity' in patch) d.settings.dj8DIntensity = Math.max(0.4, Math.min(1.6, Number(patch.dj8DIntensity) || 1.0));

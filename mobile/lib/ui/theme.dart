@@ -1,4 +1,8 @@
+import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
+import '../providers/library_provider.dart';
+import '../providers/theme_provider.dart';
 
 class AppTheme {
   // Desktop CSS root variables matched 1:1
@@ -113,4 +117,98 @@ class AppTheme {
   }
 
   static ThemeData get darkTheme => buildTheme(258);
+
+  static bool isLegacyMode(BuildContext context) {
+    try {
+      return Provider.of<ThemeProvider>(context).legacyMode;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  static bool isLowResourceMode(BuildContext context) {
+    try {
+      return Provider.of<LibraryProvider>(context).lowResourceMode;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  static BoxDecoration liquidGlassDecoration({
+    double borderRadius = 20,
+    Color? tint,
+    Color? borderColor,
+    Color? glowColor,
+    bool elevated = false,
+    bool strong = false,
+  }) {
+    final baseTint = tint ?? const Color(0x8E101524);
+    return BoxDecoration(
+      borderRadius: BorderRadius.circular(borderRadius),
+      color: baseTint,
+      gradient: LinearGradient(
+        begin: Alignment.topLeft,
+        end: Alignment.bottomRight,
+        colors: [
+          Colors.white.withValues(alpha: strong ? 0.22 : 0.14),
+          Colors.white.withValues(alpha: strong ? 0.045 : 0.025),
+          Colors.white.withValues(alpha: strong ? 0.11 : 0.07),
+        ],
+        stops: const [0.0, 0.46, 1.0],
+      ),
+      border: Border.all(
+        color: borderColor ??
+            Colors.white.withValues(alpha: strong ? 0.28 : 0.18),
+        width: 1.05,
+      ),
+      boxShadow: [
+        BoxShadow(
+          color: Colors.black.withValues(alpha: elevated ? 0.42 : 0.26),
+          blurRadius: elevated ? 26 : 16,
+          offset: Offset(0, elevated ? 10 : 6),
+        ),
+        if (glowColor != null)
+          BoxShadow(
+            color: glowColor.withValues(alpha: 0.24),
+            blurRadius: 20,
+            spreadRadius: -2,
+          ),
+      ],
+    );
+  }
+
+  static Widget liquidGlassSurface({
+    required Widget child,
+    double borderRadius = 20,
+    Color? tint,
+    Color? borderColor,
+    Color? glowColor,
+    double blurSigma = 18,
+    bool enableBlur = true,
+    bool elevated = false,
+    bool strong = false,
+    EdgeInsetsGeometry? padding,
+  }) {
+    final radius = BorderRadius.circular(borderRadius);
+    final box = Container(
+      padding: padding,
+      decoration: liquidGlassDecoration(
+        borderRadius: borderRadius,
+        tint: tint,
+        borderColor: borderColor,
+        glowColor: glowColor,
+        elevated: elevated,
+        strong: strong,
+      ),
+      child: child,
+    );
+    if (!enableBlur || blurSigma <= 0) return box;
+    return ClipRRect(
+      borderRadius: radius,
+      child: BackdropFilter(
+        filter: ui.ImageFilter.blur(sigmaX: blurSigma, sigmaY: blurSigma),
+        child: box,
+      ),
+    );
+  }
 }

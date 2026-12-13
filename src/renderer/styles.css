@@ -1754,6 +1754,40 @@ body.mini-mode #pb-mini {
 .home-hero-title {
   font-size: 26px; font-weight: 800; letter-spacing: -0.4px; margin-bottom: 6px;
 }
+.home-hero-name {
+  background: linear-gradient(120deg, #ffffff 15%, var(--playing, #a78bfa) 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+body.legacy-mode .home-hero-name {
+  background: none;
+  color: var(--playing, var(--accent));
+}
+.home-hero-quote {
+  margin: 8px 0 10px;
+  padding: 8px 14px;
+  border-left: 3px solid var(--accent);
+  border-radius: 0 10px 10px 0;
+  background: rgba(255, 255, 255, 0.045);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 8px;
+  line-height: 1.45;
+}
+.home-hero-quote-text {
+  font-size: 13.5px;
+  font-style: italic;
+  color: rgba(248, 250, 252, 0.92);
+  font-weight: 500;
+}
+.home-hero-quote-author {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--playing, var(--accent));
+  letter-spacing: 0.2px;
+}
 .home-hero-sub { color: var(--muted); font-size: 13.5px; line-height: 1.5; }
 .home-hero-sub b { color: var(--text); }
 .artist-avatar {
@@ -6112,3 +6146,400 @@ select optgroup, .fs-select optgroup {
   font-weight: 700;
 }
 .fs-dynamic-stage.hidden { display: none !important; }
+
+/* ==========================================================================
+   V1.4 LIQUID GLASS DESIGN SYSTEM (active when !legacyMode -> body.liquid-glass-ui)
+   Classic pre-update look & layout remain intact under body.legacy-mode
+   ========================================================================== */
+
+.ui-mode-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 11px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.4px;
+}
+.ui-mode-badge.is-liquid {
+  background: linear-gradient(135deg, rgba(255, 255, 255, 0.16), var(--accent-soft, rgba(139, 92, 246, 0.24)));
+  border: 1px solid rgba(255, 255, 255, 0.24);
+  color: #f8fafc;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.28), 0 4px 14px var(--accent-soft, rgba(139, 92, 246, 0.25));
+}
+.ui-mode-badge.is-legacy {
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid var(--line);
+  color: var(--muted);
+}
+
+body.liquid-glass-ui {
+  --glass-brd: rgba(255, 255, 255, 0.16);
+  --glass-brd-hover: rgba(255, 255, 255, 0.30);
+  --lg-rim: rgba(255, 255, 255, 0.28);
+  --lg-sheen: linear-gradient(145deg, rgba(255, 255, 255, 0.15) 0%, rgba(255, 255, 255, 0.03) 48%, rgba(255, 255, 255, 0.07) 100%);
+  --lg-surface-shadow: inset 0 1px 1px rgba(255, 255, 255, 0.26), inset 0 -1px 0 rgba(255, 255, 255, 0.06), 0 18px 46px rgba(0, 0, 0, 0.46);
+}
+
+body.liquid-glass-ui:not(.mini-mode) #app {
+  height: calc(100vh - 106px);
+  padding: 12px 14px 4px 14px;
+  gap: 12px;
+}
+
+body.liquid-glass-ui #main {
+  gap: 10px;
+}
+
+body.liquid-glass-ui #content {
+  padding: 6px 8px 34px;
+}
+
+/* Floating Refractive Sidebar */
+body.liquid-glass-ui #sidebar {
+  border-radius: 24px;
+  border: 1px solid rgba(255, 255, 255, 0.17);
+  border-top-color: rgba(255, 255, 255, 0.30);
+  background:
+    linear-gradient(170deg, rgba(255, 255, 255, 0.14) 0%, rgba(255, 255, 255, 0.025) 38%, rgba(255, 255, 255, 0.06) 100%),
+    var(--sidebar-bg, rgba(11, 14, 22, 0.56));
+  backdrop-filter: blur(46px) saturate(220%) brightness(1.06);
+  -webkit-backdrop-filter: blur(46px) saturate(220%) brightness(1.06);
+  box-shadow: var(--lg-surface-shadow);
+  padding: 16px 12px 12px;
+}
+
+body.liquid-glass-ui #sidebar .navbtn,
+body.liquid-glass-ui #sidebar .plbtn {
+  border-radius: 14px;
+  border: 1px solid transparent;
+  transition: background 0.18s ease, border-color 0.18s ease, box-shadow 0.2s ease, transform 0.16s ease, color 0.16s ease;
+}
+
+body.liquid-glass-ui #sidebar .navbtn:hover,
+body.liquid-glass-ui #sidebar .plbtn:hover {
+  background: rgba(255, 255, 255, 0.09);
+  border-color: rgba(255, 255, 255, 0.14);
+}
+
+body.liquid-glass-ui #sidebar .navbtn.on,
+body.liquid-glass-ui #sidebar .plbtn.on {
+  background: linear-gradient(135deg, rgba(255, 255, 255, 0.20), rgba(255, 255, 255, 0.06));
+  border-color: rgba(255, 255, 255, 0.24);
+  box-shadow: inset 0 1px 1px rgba(255, 255, 255, 0.34), 0 8px 20px var(--accent-soft);
+}
+
+body.liquid-glass-ui #sidebar .brand .logo {
+  border-radius: 12px;
+  box-shadow: inset 0 1px 1px rgba(255, 255, 255, 0.45), 0 6px 16px var(--accent-soft);
+}
+
+/* Floating Top Search & Action Capsule */
+body.liquid-glass-ui:not(.mini-mode) #topbar {
+  height: 58px;
+  padding: 0 16px;
+  border-radius: 22px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-top-color: rgba(255, 255, 255, 0.28);
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.13) 0%, rgba(255, 255, 255, 0.025) 100%),
+    var(--panel-card, rgba(14, 18, 28, 0.48));
+  backdrop-filter: blur(42px) saturate(215%);
+  -webkit-backdrop-filter: blur(42px) saturate(215%);
+  box-shadow: inset 0 1px 1px rgba(255, 255, 255, 0.26), 0 12px 30px rgba(0, 0, 0, 0.30);
+}
+
+body.liquid-glass-ui #searchInput {
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.13) 0%, rgba(255, 255, 255, 0.04) 100%);
+  border: 1px solid rgba(255, 255, 255, 0.20);
+  backdrop-filter: blur(24px) saturate(180%);
+  -webkit-backdrop-filter: blur(24px) saturate(180%);
+  box-shadow: inset 0 1px 1px rgba(255, 255, 255, 0.28), inset 0 -1px 2px rgba(0, 0, 0, 0.22);
+}
+
+body.liquid-glass-ui #searchInput:focus {
+  border-color: rgba(255, 255, 255, 0.42);
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.17) 0%, rgba(255, 255, 255, 0.06) 100%);
+  box-shadow: inset 0 1px 1px rgba(255, 255, 255, 0.36), 0 0 24px var(--accent-soft);
+}
+
+body.liquid-glass-ui .topbar-auth-btn,
+body.liquid-glass-ui .topbar-breadcrumb,
+body.liquid-glass-ui .nav-btns .iconbtn,
+body.liquid-glass-ui #sidebarToggleBtn {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.12), rgba(255, 255, 255, 0.03));
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.24), 0 4px 12px rgba(0, 0, 0, 0.22);
+  backdrop-filter: blur(20px);
+  -webkit-backdrop-filter: blur(20px);
+}
+
+/* Floating Side Panels (Queue & Lyrics) */
+body.liquid-glass-ui .sidepanel {
+  border-radius: 24px;
+  border: 1px solid rgba(255, 255, 255, 0.17);
+  border-top-color: rgba(255, 255, 255, 0.30);
+  background:
+    linear-gradient(165deg, rgba(255, 255, 255, 0.13) 0%, rgba(255, 255, 255, 0.02) 45%, rgba(255, 255, 255, 0.06) 100%),
+    var(--panel-opaque, rgba(11, 14, 22, 0.62));
+  backdrop-filter: blur(46px) saturate(215%) brightness(1.06);
+  -webkit-backdrop-filter: blur(46px) saturate(215%) brightness(1.06);
+  box-shadow: var(--lg-surface-shadow);
+}
+
+/* Floating Liquid Glass Bottom Player Dock */
+body.liquid-glass-ui:not(.mini-mode) #playerbar {
+  left: 14px;
+  right: 14px;
+  bottom: 12px;
+  height: 82px;
+  border-radius: 28px;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  border-top-color: rgba(255, 255, 255, 0.36);
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.18) 0%, rgba(255, 255, 255, 0.04) 42%, rgba(255, 255, 255, 0.09) 100%),
+    var(--playerbar-bg, rgba(10, 13, 20, 0.60));
+  backdrop-filter: blur(48px) saturate(230%) brightness(1.08);
+  -webkit-backdrop-filter: blur(48px) saturate(230%) brightness(1.08);
+  box-shadow:
+    inset 0 1.5px 1px rgba(255, 255, 255, 0.38),
+    inset 0 -1px 1px rgba(255, 255, 255, 0.08),
+    0 20px 50px rgba(0, 0, 0, 0.56),
+    0 0 calc(18px + var(--bass, 0) * 44px) var(--accent-soft);
+}
+
+body.liquid-glass-ui:not(.mini-mode) #pb-liquid-canvas {
+  border-radius: 28px;
+}
+
+body.liquid-glass-ui:not(.mini-mode) #viz {
+  bottom: 100px;
+}
+
+body.liquid-glass-ui #toast {
+  bottom: 112px;
+  border: 1px solid rgba(255, 255, 255, 0.26);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.34), 0 14px 34px rgba(0, 0, 0, 0.45);
+  backdrop-filter: blur(22px) saturate(190%);
+  -webkit-backdrop-filter: blur(22px) saturate(190%);
+}
+
+/* Refractive Cards, Tiles, Rows, Hero & Settings Surfaces */
+body.liquid-glass-ui .card,
+body.liquid-glass-ui .tcard,
+body.liquid-glass-ui .settings-card,
+body.liquid-glass-ui .stat-card {
+  border-radius: 20px;
+  background:
+    var(--lg-sheen),
+    var(--panel-card, rgba(14, 18, 28, 0.46));
+  border: 1px solid rgba(255, 255, 255, 0.15);
+  border-top-color: rgba(255, 255, 255, 0.26);
+  backdrop-filter: blur(30px) saturate(200%);
+  -webkit-backdrop-filter: blur(30px) saturate(200%);
+  box-shadow: inset 0 1px 1px rgba(255, 255, 255, 0.24), 0 12px 30px rgba(0, 0, 0, 0.30);
+}
+
+body.liquid-glass-ui .card:hover,
+body.liquid-glass-ui .tcard:hover,
+body.liquid-glass-ui .stat-card:hover {
+  border-color: rgba(255, 255, 255, 0.30);
+  border-top-color: rgba(255, 255, 255, 0.44);
+  transform: translateY(-3px);
+  box-shadow:
+    inset 0 1px 1px rgba(255, 255, 255, 0.36),
+    0 18px 40px rgba(0, 0, 0, 0.42),
+    0 0 22px var(--accent-soft);
+}
+
+body.liquid-glass-ui .qp-tile {
+  border-radius: 16px;
+  background:
+    linear-gradient(145deg, rgba(255, 255, 255, 0.12) 0%, rgba(255, 255, 255, 0.03) 100%),
+    rgba(255, 255, 255, 0.03);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-top-color: rgba(255, 255, 255, 0.24);
+  backdrop-filter: blur(22px) saturate(185%);
+  -webkit-backdrop-filter: blur(22px) saturate(185%);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.20), 0 6px 18px rgba(0, 0, 0, 0.22);
+}
+
+body.liquid-glass-ui .qp-tile:hover {
+  background: linear-gradient(145deg, rgba(255, 255, 255, 0.18) 0%, rgba(255, 255, 255, 0.06) 100%);
+  border-color: rgba(255, 255, 255, 0.28);
+  box-shadow: inset 0 1px 1px rgba(255, 255, 255, 0.32), 0 10px 26px rgba(0, 0, 0, 0.32);
+}
+
+body.liquid-glass-ui .home-hero {
+  border-radius: 26px;
+  background:
+    linear-gradient(135deg, rgba(255, 255, 255, 0.14) 0%, rgba(255, 255, 255, 0.025) 55%),
+    linear-gradient(135deg, var(--accent-soft, rgba(139, 92, 246, 0.28)), rgba(236, 72, 153, 0.14));
+  border: 1px solid rgba(255, 255, 255, 0.20);
+  border-top-color: rgba(255, 255, 255, 0.34);
+  backdrop-filter: blur(34px) saturate(210%);
+  -webkit-backdrop-filter: blur(34px) saturate(210%);
+  box-shadow: inset 0 1px 1px rgba(255, 255, 255, 0.30), 0 18px 42px rgba(0, 0, 0, 0.34);
+}
+body.liquid-glass-ui .home-hero-quote {
+  background: linear-gradient(135deg, rgba(255, 255, 255, 0.09), rgba(255, 255, 255, 0.025));
+  border-top: 1px solid rgba(255, 255, 255, 0.12);
+  border-right: 1px solid rgba(255, 255, 255, 0.08);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+}
+body.is-fullscreen #fs-fullscreen-btn {
+  background: rgba(255, 255, 255, 0.18);
+  border-color: var(--accent);
+}
+
+body.liquid-glass-ui .trow {
+  border-radius: 12px;
+  transition: background 0.15s ease, box-shadow 0.15s ease;
+}
+body.liquid-glass-ui .trow:hover {
+  background: linear-gradient(90deg, rgba(255, 255, 255, 0.10), rgba(255, 255, 255, 0.04));
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14);
+}
+
+/* Refractive Popups, Menus, Pills & Controls */
+body.liquid-glass-ui .modal-box,
+body.liquid-glass-ui #ctxmenu,
+body.liquid-glass-ui #sugg {
+  border-radius: 22px;
+  background:
+    linear-gradient(160deg, rgba(255, 255, 255, 0.15) 0%, rgba(255, 255, 255, 0.03) 45%),
+    var(--panel-opaque, rgba(15, 19, 31, 0.78));
+  border: 1px solid rgba(255, 255, 255, 0.20);
+  border-top-color: rgba(255, 255, 255, 0.34);
+  backdrop-filter: blur(44px) saturate(220%);
+  -webkit-backdrop-filter: blur(44px) saturate(220%);
+  box-shadow: inset 0 1px 1px rgba(255, 255, 255, 0.30), 0 24px 64px rgba(0, 0, 0, 0.62);
+}
+
+body.liquid-glass-ui .ghostbtn,
+body.liquid-glass-ui .settings-btn {
+  border-radius: 12px;
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.11), rgba(255, 255, 255, 0.035));
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+}
+
+body.liquid-glass-ui .primarybtn {
+  border-radius: 999px;
+  box-shadow: inset 0 1px 1px rgba(255, 255, 255, 0.40), 0 8px 22px var(--accent-soft);
+}
+
+body.liquid-glass-ui .fs-view-tabs,
+body.liquid-glass-ui .fs-viz-picker,
+body.liquid-glass-ui .fs-lyrics-style-picker {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.14), rgba(255, 255, 255, 0.04));
+  border: 1px solid rgba(255, 255, 255, 0.20);
+  box-shadow: inset 0 1px 1px rgba(255, 255, 255, 0.28), 0 8px 22px rgba(0, 0, 0, 0.26);
+  backdrop-filter: blur(26px) saturate(200%);
+  -webkit-backdrop-filter: blur(26px) saturate(200%);
+}
+
+body.liquid-glass-ui .fs-tab-btn.active {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.30), rgba(255, 255, 255, 0.12));
+  box-shadow: inset 0 1px 1px rgba(255, 255, 255, 0.42), 0 4px 14px rgba(0, 0, 0, 0.28);
+}
+
+body.liquid-glass-ui .fs-studio-drawer {
+  border-radius: 22px;
+  background:
+    linear-gradient(165deg, rgba(255, 255, 255, 0.14) 0%, rgba(255, 255, 255, 0.03) 50%),
+    rgba(14, 18, 30, 0.72);
+  border: 1px solid rgba(255, 255, 255, 0.20);
+  backdrop-filter: blur(38px) saturate(215%);
+  -webkit-backdrop-filter: blur(38px) saturate(215%);
+  box-shadow: inset 0 1px 1px rgba(255, 255, 255, 0.28), 0 18px 46px rgba(0, 0, 0, 0.48);
+}
+
+body.liquid-glass-ui .vibe-chip,
+body.liquid-glass-ui .fs-ly-chip {
+  border-radius: 999px;
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.12), rgba(255, 255, 255, 0.03));
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.24);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+}
+
+/* Settings Toggle Switch (.toggle-wrap + .toggle-track + .toggle-thumb) */
+.toggle-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  width: 44px;
+  height: 24px;
+  flex: none;
+  cursor: pointer;
+}
+.toggle-wrap input[type="checkbox"] {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+  z-index: 2;
+}
+.toggle-track {
+  position: relative;
+  width: 44px;
+  height: 24px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.12);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  transition: background 0.2s ease, border-color 0.2s ease, box-shadow 0.2s ease;
+}
+.toggle-thumb {
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: #f8fafc;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.45);
+  transition: transform 0.2s cubic-bezier(0.22, 1, 0.36, 1);
+}
+.toggle-wrap input:checked + .toggle-track {
+  background: var(--accent);
+  border-color: var(--accent);
+  box-shadow: 0 0 14px var(--accent-soft);
+}
+.toggle-wrap input:checked + .toggle-track .toggle-thumb {
+  transform: translateX(20px);
+}
+body.liquid-glass-ui .toggle-track {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.14), rgba(255, 255, 255, 0.05));
+  border-color: rgba(255, 255, 255, 0.24);
+  box-shadow: inset 0 1px 1px rgba(255, 255, 255, 0.22), inset 0 -1px 2px rgba(0, 0, 0, 0.28);
+}
+body.liquid-glass-ui .toggle-wrap input:checked + .toggle-track {
+  background: linear-gradient(135deg, var(--accent), var(--accent-2, var(--accent)));
+  border-color: rgba(255, 255, 255, 0.42);
+  box-shadow: inset 0 1px 1px rgba(255, 255, 255, 0.42), 0 4px 16px var(--accent-soft);
+}
+
+/* Ensure low-resource-mode keeps heavy blurs disabled even with Liquid Glass UI */
+body.liquid-glass-ui.low-resource-mode #sidebar,
+body.liquid-glass-ui.low-resource-mode #topbar,
+body.liquid-glass-ui.low-resource-mode #playerbar,
+body.liquid-glass-ui.low-resource-mode .sidepanel,
+body.liquid-glass-ui.low-resource-mode .modal-box,
+body.liquid-glass-ui.low-resource-mode .card,
+body.liquid-glass-ui.low-resource-mode .tcard,
+body.liquid-glass-ui.low-resource-mode .qp-tile,
+body.liquid-glass-ui.low-resource-mode .settings-card,
+body.liquid-glass-ui.low-resource-mode .home-hero,
+body.liquid-glass-ui.low-resource-mode .fs-studio-drawer {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}

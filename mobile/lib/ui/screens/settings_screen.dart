@@ -28,6 +28,7 @@ class SettingsScreen extends StatefulWidget {
 
 class _SettingsScreenState extends State<SettingsScreen> {
   final AuthSyncService _auth = AuthSyncService();
+  final ScrollController _scrollCtrl = ScrollController();
   final TextEditingController _customWpCtrl = TextEditingController();
   final TextEditingController _discordAppIdCtrl = TextEditingController();
   late String _selectedOutputName;
@@ -59,6 +60,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   @override
   void dispose() {
     _auth.removeListener(_onAuthChanged);
+    _scrollCtrl.dispose();
     _customWpCtrl.dispose();
     _discordAppIdCtrl.dispose();
     super.dispose();
@@ -77,12 +79,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final player = context.watch<PlayerProvider>();
     final library = context.watch<LibraryProvider>();
     final theme = context.watch<ThemeProvider>();
     final isSignedIn = _auth.isSignedIn;
 
     return ListView(
+      controller: _scrollCtrl,
+      primary: false,
       padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
       children: [
         const Padding(
@@ -171,6 +174,115 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     child: Text(isSignedIn ? 'Manage' : 'Sign In'),
                   ),
                 ],
+              ),
+            ],
+          ),
+        ),
+
+        const SizedBox(height: 14),
+
+        // 1b. UI Experience & Legacy Mode Card
+        GlassContainer(
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Icon(Icons.auto_awesome_rounded, color: theme.accentLight, size: 20),
+                  const SizedBox(width: 8),
+                  const Expanded(
+                    child: Text(
+                      'UI Experience & Legacy Mode',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(color: AppTheme.text, fontSize: 16, fontWeight: FontWeight.bold),
+                    ),
+                  ),
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3),
+                    decoration: BoxDecoration(
+                      color: theme.legacyMode
+                          ? Colors.white.withValues(alpha: 0.08)
+                          : theme.accent.withValues(alpha: 0.22),
+                      borderRadius: BorderRadius.circular(999),
+                      border: Border.all(
+                        color: theme.legacyMode ? AppTheme.glassBorder : theme.accent,
+                      ),
+                    ),
+                    child: Text(
+                      theme.legacyMode ? 'Legacy UI' : 'Liquid Glass',
+                      style: TextStyle(
+                        color: theme.legacyMode ? AppTheme.muted : theme.accentLight,
+                        fontSize: 11,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 6),
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                title: const Text(
+                  'Legacy Mode (Classic UI & Old Lyrics)',
+                  style: TextStyle(color: AppTheme.text, fontSize: 14, fontWeight: FontWeight.w600),
+                ),
+                subtitle: Text(
+                  theme.legacyMode
+                      ? 'Classic interface & old lyrics styles active (Dynamic Lyrics Engine disabled)'
+                      : 'Liquid Glass UI & Dynamic Lyrics Studio v5 active. Turn on for the classic UI and old lyrics mode.',
+                  style: const TextStyle(color: AppTheme.muted, fontSize: 12),
+                ),
+                value: theme.legacyMode,
+                activeThumbColor: Colors.white,
+                activeTrackColor: theme.accent,
+                onChanged: (v) async {
+                  await theme.setLegacyMode(v);
+                  if (!context.mounted) return;
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    SnackBar(
+                      content: Text(
+                        v
+                            ? 'Legacy Mode enabled (Classic UI & Old Lyrics)'
+                            : 'Liquid Glass UI & Dynamic Lyrics Studio v5 enabled',
+                      ),
+                    ),
+                  );
+                },
+              ),
+              const SizedBox(height: 8),
+              SizedBox(
+                width: double.infinity,
+                child: OutlinedButton.icon(
+                  style: OutlinedButton.styleFrom(
+                    side: BorderSide(color: theme.accent.withValues(alpha: 0.55)),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                  ),
+                  icon: Icon(
+                    theme.legacyMode ? Icons.water_drop_rounded : Icons.history_rounded,
+                    size: 17,
+                    color: theme.accentLight,
+                  ),
+                  label: Text(
+                    theme.legacyMode ? 'Switch to Liquid Glass UI' : 'Switch to Legacy Mode',
+                    style: const TextStyle(color: AppTheme.text, fontWeight: FontWeight.w600),
+                  ),
+                  onPressed: () async {
+                    final next = !theme.legacyMode;
+                    await theme.setLegacyMode(next);
+                    if (!context.mounted) return;
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      SnackBar(
+                        content: Text(
+                          next
+                              ? 'Legacy Mode enabled (Classic UI & Old Lyrics)'
+                              : 'Liquid Glass UI & Dynamic Lyrics Studio v5 enabled',
+                        ),
+                      ),
+                    );
+                  },
+                ),
               ),
             ],
           ),
@@ -471,7 +583,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 activeTrackColor: theme.accent,
                 onChanged: (v) {
                   theme.setAmbientColors(v);
-                  if (v) theme.applyAccentFromThumb(player.currentTrack?.thumb);
+                  if (v) theme.applyAccentFromThumb(context.read<PlayerProvider>().currentTrack?.thumb);
                 },
               ),
               const SizedBox(height: 6),
@@ -495,7 +607,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     onSelected: (_) {
                       theme.setAccentHue(p['hue']);
                       if (p['hue'] == 'auto') {
-                        theme.applyAccentFromThumb(player.currentTrack?.thumb);
+                        theme.applyAccentFromThumb(context.read<PlayerProvider>().currentTrack?.thumb);
                       }
                     },
                   );
@@ -518,204 +630,217 @@ class _SettingsScreenState extends State<SettingsScreen> {
         const SizedBox(height: 14),
 
         // 5b. Bandwidth, Audio Quality & Pre-Cache Card
-        GlassContainer(
-          padding: const EdgeInsets.all(16),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                children: [
-                  Icon(Icons.network_check_rounded, color: theme.accentLight, size: 20),
-                  const SizedBox(width: 8),
-                  const Expanded(
-                    child: Text(
-                      'Bandwidth, Quality & Pre-Cache',
-                      style: TextStyle(color: AppTheme.text, fontSize: 16, fontWeight: FontWeight.bold),
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 6),
-              Builder(
-                builder: (_) {
-                  final eff = player.effectiveAudioQuality;
-                  final effLabel = eff == 'low'
-                      ? 'Low (<=96 kbps)'
-                      : (eff == 'medium' ? 'Medium (160 kbps)' : 'High (Best)');
-                  final mode = player.audioQualityPreference == 'auto' ? 'Auto' : 'Fixed';
-                  return Text(
-                    '${player.networkConnectionLabel} · $mode active: $effLabel',
-                    style: const TextStyle(color: AppTheme.muted, fontSize: 12),
-                  );
-                },
-              ),
-              const SizedBox(height: 12),
-              const Text(
-                'Streaming Audio Quality',
-                style: TextStyle(color: AppTheme.text, fontSize: 13, fontWeight: FontWeight.w600),
-              ),
-              const SizedBox(height: 8),
-              Wrap(
-                spacing: 8,
-                runSpacing: 8,
-                children: const [
-                  ('auto', 'Auto (Adaptive)'),
-                  ('low', 'Low (Data Saver)'),
-                  ('medium', 'Medium (Balanced)'),
-                  ('high', 'High (Best)'),
-                ].map((opt) {
-                  final isSel = player.audioQualityPreference == opt.$1;
-                  return ChoiceChip(
-                    label: Text(opt.$2),
-                    selected: isSel,
-                    selectedColor: theme.accent.withValues(alpha: 0.25),
-                    backgroundColor: AppTheme.bg3,
-                    labelStyle: TextStyle(
-                      color: isSel ? AppTheme.text : AppTheme.muted,
-                      fontSize: 12,
-                      fontWeight: FontWeight.w600,
-                    ),
-                    onSelected: (_) => player.setAudioQuality(opt.$1),
-                  );
-                }).toList(),
-              ),
-              const Divider(color: AppTheme.line, height: 22),
-              const Text(
-                'Pre-Cache Upcoming Songs',
-                style: TextStyle(color: AppTheme.text, fontSize: 13, fontWeight: FontWeight.w600),
-              ),
-              const SizedBox(height: 4),
-              const Text(
-                'Warm upcoming queue tracks ahead of time for zero-stutter skips',
-                style: TextStyle(color: AppTheme.muted, fontSize: 12),
-              ),
-              const SizedBox(height: 8),
-              Wrap(
-                spacing: 8,
-                runSpacing: 8,
-                children: const [
-                  (0, 'Off'),
-                  (5, 'Next 5'),
-                  (10, 'Next 10'),
-                ].map((opt) {
-                  final isSel = player.preCacheCount == opt.$1;
-                  return ChoiceChip(
-                    label: Text(opt.$2),
-                    selected: isSel,
-                    selectedColor: theme.accent.withValues(alpha: 0.25),
-                    backgroundColor: AppTheme.bg3,
-                    labelStyle: TextStyle(
-                      color: isSel ? AppTheme.text : AppTheme.muted,
-                      fontSize: 12,
-                      fontWeight: FontWeight.w600,
-                    ),
-                    onSelected: (_) => player.setPreCacheCount(opt.$1),
-                  );
-                }).toList(),
-              ),
-              const SizedBox(height: 10),
-              Row(
-                children: [
-                  Expanded(
-                    child: Builder(
-                      builder: (_) {
-                        final mb = (player.preCachedBytes / (1024 * 1024)).toStringAsFixed(1);
-                        final cnt = player.preCachedTrackCount;
-                        final caching = player.isPreCaching ? ' · caching…' : '';
-                        return Text(
-                          'Pre-cached: $cnt track${cnt == 1 ? '' : 's'} ($mb MB)$caching',
-                          style: const TextStyle(color: AppTheme.muted, fontSize: 12),
-                        );
-                      },
-                    ),
-                  ),
-                  TextButton(
-                    onPressed: player.preCachedTrackCount == 0
-                        ? null
-                        : () => player.clearPreCache(),
-                    child: const Text('Clear Cache'),
-                  ),
-                ],
-              ),
-            ],
+        Selector<PlayerProvider, (String, String, String, int, int, int, bool)>(
+          selector: (_, p) => (
+            p.effectiveAudioQuality,
+            p.audioQualityPreference,
+            p.networkConnectionLabel,
+            p.preCacheCount,
+            p.preCachedBytes,
+            p.preCachedTrackCount,
+            p.isPreCaching,
           ),
+          builder: (ctx, state, _) {
+            final player = ctx.read<PlayerProvider>();
+            final (eff, pref, netLabel, preCacheCnt, cachedBytes, cachedCnt, isCaching) = state;
+            final effLabel = eff == 'low'
+                ? 'Low (<=96 kbps)'
+                : (eff == 'medium' ? 'Medium (160 kbps)' : 'High (Best)');
+            final mode = pref == 'auto' ? 'Auto' : 'Fixed';
+            final mb = (cachedBytes / (1024 * 1024)).toStringAsFixed(1);
+            final caching = isCaching ? ' · caching…' : '';
+
+            return GlassContainer(
+              padding: const EdgeInsets.all(16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Icon(Icons.network_check_rounded, color: theme.accentLight, size: 20),
+                      const SizedBox(width: 8),
+                      const Expanded(
+                        child: Text(
+                          'Bandwidth, Quality & Pre-Cache',
+                          style: TextStyle(color: AppTheme.text, fontSize: 16, fontWeight: FontWeight.bold),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 6),
+                  Text(
+                    '$netLabel · $mode active: $effLabel',
+                    style: const TextStyle(color: AppTheme.muted, fontSize: 12),
+                  ),
+                  const SizedBox(height: 12),
+                  const Text(
+                    'Streaming Audio Quality',
+                    style: TextStyle(color: AppTheme.text, fontSize: 13, fontWeight: FontWeight.w600),
+                  ),
+                  const SizedBox(height: 8),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: const [
+                      ('auto', 'Auto (Adaptive)'),
+                      ('low', 'Low (Data Saver)'),
+                      ('medium', 'Medium (Balanced)'),
+                      ('high', 'High (Best)'),
+                    ].map((opt) {
+                      final isSel = pref == opt.$1;
+                      return ChoiceChip(
+                        label: Text(opt.$2),
+                        selected: isSel,
+                        selectedColor: theme.accent.withValues(alpha: 0.25),
+                        backgroundColor: AppTheme.bg3,
+                        labelStyle: TextStyle(
+                          color: isSel ? AppTheme.text : AppTheme.muted,
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                        ),
+                        onSelected: (_) => player.setAudioQuality(opt.$1),
+                      );
+                    }).toList(),
+                  ),
+                  const Divider(color: AppTheme.line, height: 22),
+                  const Text(
+                    'Pre-Cache Upcoming Songs',
+                    style: TextStyle(color: AppTheme.text, fontSize: 13, fontWeight: FontWeight.w600),
+                  ),
+                  const SizedBox(height: 4),
+                  const Text(
+                    'Warm upcoming queue tracks ahead of time for zero-stutter skips',
+                    style: TextStyle(color: AppTheme.muted, fontSize: 12),
+                  ),
+                  const SizedBox(height: 8),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: const [
+                      (0, 'Off'),
+                      (5, 'Next 5'),
+                      (10, 'Next 10'),
+                    ].map((opt) {
+                      final isSel = preCacheCnt == opt.$1;
+                      return ChoiceChip(
+                        label: Text(opt.$2),
+                        selected: isSel,
+                        selectedColor: theme.accent.withValues(alpha: 0.25),
+                        backgroundColor: AppTheme.bg3,
+                        labelStyle: TextStyle(
+                          color: isSel ? AppTheme.text : AppTheme.muted,
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                        ),
+                        onSelected: (_) => player.setPreCacheCount(opt.$1),
+                      );
+                    }).toList(),
+                  ),
+                  const SizedBox(height: 10),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          'Pre-cached: $cachedCnt track${cachedCnt == 1 ? '' : 's'} ($mb MB)$caching',
+                          style: const TextStyle(color: AppTheme.muted, fontSize: 12),
+                        ),
+                      ),
+                      TextButton(
+                        onPressed: cachedCnt == 0
+                            ? null
+                            : () => player.clearPreCache(),
+                        child: const Text('Clear Cache'),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            );
+          },
         ),
 
         const SizedBox(height: 14),
 
         // 6. AutoMix & Transitions Card
-        GlassContainer(
-          padding: const EdgeInsets.all(16),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
+        Selector<PlayerProvider, (bool, dynamic, int)>(
+          selector: (_, p) => (p.autoMixEnabled, p.autoMixDuration, p.crossfadeDuration),
+          builder: (ctx, state, _) {
+            final player = ctx.read<PlayerProvider>();
+            final (autoMixEnabled, autoMixDuration, crossfadeDuration) = state;
+            return GlassContainer(
+              padding: const EdgeInsets.all(16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Icon(Icons.auto_awesome_rounded, color: theme.accentLight, size: 20),
-                  const SizedBox(width: 8),
-                  const Expanded(
-                    child: Text(
-                      'AutoMix & Song Transitions',
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(color: AppTheme.text, fontSize: 16, fontWeight: FontWeight.bold),
-                    ),
+                  Row(
+                    children: [
+                      Icon(Icons.auto_awesome_rounded, color: theme.accentLight, size: 20),
+                      const SizedBox(width: 8),
+                      const Expanded(
+                        child: Text(
+                          'AutoMix & Song Transitions',
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(color: AppTheme.text, fontSize: 16, fontWeight: FontWeight.bold),
+                        ),
+                      ),
+                    ],
                   ),
-                ],
-              ),
-              SwitchListTile(
-                contentPadding: EdgeInsets.zero,
-                title: const Text('Enable AutoMix', style: TextStyle(color: AppTheme.text, fontSize: 14, fontWeight: FontWeight.w600)),
-                subtitle: const Text('Smooth Apple Music-style transitions between songs', style: TextStyle(color: AppTheme.muted, fontSize: 12)),
-                value: player.autoMixEnabled,
-                activeThumbColor: Colors.white,
-                activeTrackColor: theme.accent,
-                onChanged: (v) => player.setAutoMixConfig(enabled: v),
-              ),
-              if (player.autoMixEnabled) ...[
-                const SizedBox(height: 4),
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    const Expanded(
-                      child: Text(
-                        'Transition Duration',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(color: AppTheme.text, fontSize: 13.5),
+                  SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: const Text('Enable AutoMix', style: TextStyle(color: AppTheme.text, fontSize: 14, fontWeight: FontWeight.w600)),
+                    subtitle: const Text('Smooth Apple Music-style transitions between songs', style: TextStyle(color: AppTheme.muted, fontSize: 12)),
+                    value: autoMixEnabled,
+                    activeThumbColor: Colors.white,
+                    activeTrackColor: theme.accent,
+                    onChanged: (v) => player.setAutoMixConfig(enabled: v),
+                  ),
+                  if (autoMixEnabled) ...[
+                    const SizedBox(height: 4),
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        const Expanded(
+                          child: Text(
+                            'Transition Duration',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(color: AppTheme.text, fontSize: 13.5),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Text(
+                          autoMixDuration == 'auto'
+                              ? 'Auto (Best Mix)'
+                              : '${crossfadeDuration}s',
+                          style: TextStyle(color: theme.accentLight, fontWeight: FontWeight.bold, fontSize: 12.5),
+                        ),
+                      ],
+                    ),
+                    Slider(
+                      value: (autoMixDuration == 'auto' ? 6 : crossfadeDuration).toDouble().clamp(1, 15),
+                      min: 1,
+                      max: 15,
+                      divisions: 14,
+                      activeColor: theme.accent,
+                      inactiveColor: AppTheme.line,
+                      onChanged: (v) => player.setAutoMixConfig(
+                        duration: v.round(),
+                        crossfadeDuration: v.round(),
                       ),
                     ),
-                    const SizedBox(width: 8),
-                    Text(
-                      player.autoMixDuration == 'auto'
-                          ? 'Auto (Best Mix)'
-                          : '${player.crossfadeDuration}s',
-                      style: TextStyle(color: theme.accentLight, fontWeight: FontWeight.bold, fontSize: 12.5),
+                    Align(
+                      alignment: Alignment.centerRight,
+                      child: TextButton(
+                        onPressed: () => player.setAutoMixConfig(duration: 'auto'),
+                        child: Text('Reset to Auto (Best Mix)', style: TextStyle(color: theme.accentLight, fontSize: 12)),
+                      ),
                     ),
                   ],
-                ),
-                Slider(
-                  value: (player.autoMixDuration == 'auto' ? 6 : player.crossfadeDuration).toDouble().clamp(1, 15),
-                  min: 1,
-                  max: 15,
-                  divisions: 14,
-                  activeColor: theme.accent,
-                  inactiveColor: AppTheme.line,
-                  onChanged: (v) => player.setAutoMixConfig(
-                    duration: v.round(),
-                    crossfadeDuration: v.round(),
-                  ),
-                ),
-                Align(
-                  alignment: Alignment.centerRight,
-                  child: TextButton(
-                    onPressed: () => player.setAutoMixConfig(duration: 'auto'),
-                    child: Text('Reset to Auto (Best Mix)', style: TextStyle(color: theme.accentLight, fontSize: 12)),
-                  ),
-                ),
-              ],
-            ],
-          ),
+                ],
+              ),
+            );
+          },
         ),
 
         const SizedBox(height: 14),
@@ -741,85 +866,107 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 ],
               ),
               const SizedBox(height: 10),
-              DropdownButtonFormField<String>(
-                key: ValueKey('settings_lyrics_${_validLyricsStyles.contains(theme.lyricsStyle) ? theme.lyricsStyle : 'random'}'),
-                initialValue: _validLyricsStyles.contains(theme.lyricsStyle) ? theme.lyricsStyle : 'random',
-                isExpanded: true,
-                dropdownColor: const Color(0xFF101420),
-                style: const TextStyle(color: AppTheme.text, fontSize: 13.5),
-                decoration: InputDecoration(
-                  filled: true,
-                  fillColor: AppTheme.bg3,
-                  contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-                  border: OutlineInputBorder(
-                    borderRadius: BorderRadius.circular(10),
-                    borderSide: const BorderSide(color: AppTheme.glassBorder),
-                  ),
-                ),
-                items: [
-                  const DropdownMenuItem(value: 'random', child: Text('🔀 Auto-Randomize per Song')),
-                  const DropdownMenuItem(
-                      value: 'dynamic-stage', child: Text('✨ Dynamic Studio v5 (Multilingual Custom)')),
-                  ...DynamicLyricsConfig.v5Presets.map(
-                    (p) => DropdownMenuItem(value: p.styleId, child: Text('✨ ${p.name}')),
-                  ),
-                  ...DynamicLyricsConfig.legacyPresets.map(
-                    (p) => DropdownMenuItem(value: p.styleId, child: Text('🎨 ${p.name}')),
-                  ),
-                  const DropdownMenuItem(
-                      value: 'cinematic', child: Text('✨ Cinematic Story (My Music Cosmic Engine)')),
-                  const DropdownMenuItem(
-                      value: 'apple-music', child: Text('🎵 Apple Music Kinetic Blur')),
-                  const DropdownMenuItem(
-                      value: 'verci-visual', child: Text('✨ Verci Visual (Animated Emojis)')),
-                  const DropdownMenuItem(
-                      value: 'verci-chat', child: Text('💬 Verci iMessage Chat Bubbles')),
-                  const DropdownMenuItem(
-                      value: 'verci-notifications',
-                      child: Text('📱 Verci Lock-Screen Notifications')),
-                  const DropdownMenuItem(
-                      value: 'verci-fisheye', child: Text('👁️ Verci 3D Fisheye Stack')),
-                  const DropdownMenuItem(value: 'verci-code', child: Text('💻 Verci Code Terminal')),
-                  const DropdownMenuItem(
-                      value: 'verci-constellation', child: Text('🌌 Verci Constellation Stars')),
-                  const DropdownMenuItem(
-                      value: 'neon-pulse', child: Text('⚡ Neon Synthwave Pulse')),
-                  const DropdownMenuItem(
-                      value: 'vinyl-sleeve', child: Text('💿 Editorial Vinyl Liner')),
-                  const DropdownMenuItem(value: 'waveform-beat', child: Text('📊 Rhythmic Beat Bars')),
-                  const DropdownMenuItem(
-                      value: 'glass-focus', child: Text('🫧 Liquid Glass Spotlight')),
-                  const DropdownMenuItem(value: 'karaoke', child: Text('🎤 Classic Karaoke')),
-                  const DropdownMenuItem(value: 'minimal', child: Text('📄 Minimalist Clean')),
-                ],
-                onChanged: (v) {
-                  if (v != null) theme.setLyricsStyle(v);
-                },
-              ),
-              const SizedBox(height: 10),
-              SizedBox(
-                width: double.infinity,
-                child: OutlinedButton.icon(
-                  style: OutlinedButton.styleFrom(
-                    side: BorderSide(color: theme.accent.withValues(alpha: 0.55)),
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-                  ),
-                  icon: Icon(Icons.auto_awesome_rounded, size: 17, color: theme.accentLight),
-                  label: const Text(
-                    'Customize Dynamic Lyrics Studio v5',
-                    style: TextStyle(color: AppTheme.text, fontWeight: FontWeight.w600),
-                  ),
-                  onPressed: () => showDynamicStudioCustomizerSheet(
-                    context,
-                    initialConfig: theme.dynamicLyricsConfig,
-                    albumAccent: theme.accent,
-                    onApply: (next, {styleId}) => theme.setDynamicLyricsConfig(
-                      next,
-                      styleId: styleId ?? 'dynamic-stage',
+              (() {
+                final legacy = theme.legacyMode;
+                final rawStyle = _validLyricsStyles.contains(theme.lyricsStyle)
+                    ? theme.lyricsStyle
+                    : 'random';
+                final effectiveVal = (legacy && DynamicLyricsConfig.isDynamicStudioStyle(rawStyle))
+                    ? 'cinematic'
+                    : rawStyle;
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    DropdownButtonFormField<String>(
+                      key: ValueKey('settings_lyrics_${legacy ? 'legacy' : 'liquid'}_$effectiveVal'),
+                      initialValue: effectiveVal,
+                      isExpanded: true,
+                      dropdownColor: const Color(0xFF101420),
+                      style: const TextStyle(color: AppTheme.text, fontSize: 13.5),
+                      decoration: InputDecoration(
+                        filled: true,
+                        fillColor: AppTheme.bg3,
+                        contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                        border: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(legacy ? 10 : 14),
+                          borderSide: const BorderSide(color: AppTheme.glassBorder),
+                        ),
+                      ),
+                      items: [
+                        const DropdownMenuItem(value: 'random', child: Text('🔀 Auto-Randomize per Song')),
+                        if (!legacy) ...[
+                          const DropdownMenuItem(
+                              value: 'dynamic-stage', child: Text('✨ Dynamic Studio v5 (Multilingual Custom)')),
+                          ...DynamicLyricsConfig.v5Presets.map(
+                            (p) => DropdownMenuItem(value: p.styleId, child: Text('✨ ${p.name}')),
+                          ),
+                          ...DynamicLyricsConfig.legacyPresets.map(
+                            (p) => DropdownMenuItem(value: p.styleId, child: Text('🎨 ${p.name}')),
+                          ),
+                        ],
+                        const DropdownMenuItem(
+                            value: 'cinematic', child: Text('✨ Cinematic Story (My Music Cosmic Engine)')),
+                        const DropdownMenuItem(
+                            value: 'apple-music', child: Text('🎵 Apple Music Kinetic Blur')),
+                        const DropdownMenuItem(
+                            value: 'verci-visual', child: Text('✨ Verci Visual (Animated Emojis)')),
+                        const DropdownMenuItem(
+                            value: 'verci-chat', child: Text('💬 Verci iMessage Chat Bubbles')),
+                        const DropdownMenuItem(
+                            value: 'verci-notifications',
+                            child: Text('📱 Verci Lock-Screen Notifications')),
+                        const DropdownMenuItem(
+                            value: 'verci-fisheye', child: Text('👁️ Verci 3D Fisheye Stack')),
+                        const DropdownMenuItem(value: 'verci-code', child: Text('💻 Verci Code Terminal')),
+                        const DropdownMenuItem(
+                            value: 'verci-constellation', child: Text('🌌 Verci Constellation Stars')),
+                        const DropdownMenuItem(
+                            value: 'neon-pulse', child: Text('⚡ Neon Synthwave Pulse')),
+                        const DropdownMenuItem(
+                            value: 'vinyl-sleeve', child: Text('💿 Editorial Vinyl Liner')),
+                        const DropdownMenuItem(value: 'waveform-beat', child: Text('📊 Rhythmic Beat Bars')),
+                        const DropdownMenuItem(
+                            value: 'glass-focus', child: Text('🫧 Liquid Glass Spotlight')),
+                        const DropdownMenuItem(value: 'karaoke', child: Text('🎤 Classic Karaoke')),
+                        const DropdownMenuItem(value: 'minimal', child: Text('📄 Minimalist Clean')),
+                      ],
+                      onChanged: (v) {
+                        if (v != null) theme.setLyricsStyle(v);
+                      },
                     ),
-                  ),
-                ),
-              ),
+                    const SizedBox(height: 10),
+                    if (!legacy)
+                      SizedBox(
+                        width: double.infinity,
+                        child: OutlinedButton.icon(
+                          style: OutlinedButton.styleFrom(
+                            side: BorderSide(color: theme.accent.withValues(alpha: 0.55)),
+                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                          ),
+                          icon: Icon(Icons.auto_awesome_rounded, size: 17, color: theme.accentLight),
+                          label: const Text(
+                            'Customize Dynamic Lyrics Studio v5',
+                            style: TextStyle(color: AppTheme.text, fontWeight: FontWeight.w600),
+                          ),
+                          onPressed: () => showDynamicStudioCustomizerSheet(
+                            context,
+                            initialConfig: theme.dynamicLyricsConfig,
+                            albumAccent: theme.accent,
+                            onApply: (next, {styleId}) => theme.setDynamicLyricsConfig(
+                              next,
+                              styleId: styleId ?? 'dynamic-stage',
+                            ),
+                          ),
+                        ),
+                      )
+                    else
+                      const Text(
+                        'Legacy Mode active: using classic lyrics modes without Dynamic Lyrics Studio v5.',
+                        style: TextStyle(color: AppTheme.muted, fontSize: 12),
+                      ),
+                  ],
+                );
+              })(),
               const Divider(color: AppTheme.line, height: 22),
               SwitchListTile(
                 contentPadding: EdgeInsets.zero,

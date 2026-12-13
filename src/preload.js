@@ -5,7 +5,7 @@ const CHANNELS = new Set([
   'ytm:playlist', 'ytm:stream', 'ytm:lyrics', 'ytm:translate', 'ytm:radio',
   'ytm:precache', 'ytm:precache-stats', 'ytm:precache-clear', 'ytm:network-stats',
   'library:get', 'library:mutate',
-  'window:setMiniMode', 'window:setKeepAwake', 'presence:update', 'presence:get-status', 'presence:refresh', 'app:open-external',
+  'window:setMiniMode', 'window:setFullScreen', 'window:getFullScreen', 'window:setKeepAwake', 'presence:update', 'presence:get-status', 'presence:refresh', 'app:open-external',
   'download:start', 'download:list', 'download:reveal',
   'import:url', 'import:csv', 'import:match',
   'player:status',
@@ -18,7 +18,7 @@ const EVENTS = new Set([
   'cmd:toggle', 'cmd:next', 'cmd:prev',
   'updates:available', 'updates:progress', 'updates:error', 'updates:not-available',
   'updates:downloaded', 'updates:deferred-for-playback',
-  'auth:state-changed', 'auth:sync-status', 'library:updated', 'presence:status-changed'
+  'auth:state-changed', 'auth:sync-status', 'library:updated', 'presence:status-changed', 'window:fullscreen-changed'
 ]);
 
 contextBridge.exposeInMainWorld('api', {
