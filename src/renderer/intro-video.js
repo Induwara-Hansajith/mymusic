@@ -264,12 +264,14 @@
         const py = cloudY + (targetDev.y - cloudY) * pkt.progress;
 
         ctx.fillStyle = pkt.color;
-        ctx.shadowColor = pkt.color;
-        ctx.shadowBlur = 10;
+        ctx.globalAlpha = 0.22;
+        ctx.beginPath();
+        ctx.arc(px, py, 9, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.globalAlpha = 1;
         ctx.beginPath();
         ctx.arc(px, py, 4.5, 0, Math.PI * 2);
         ctx.fill();
-        ctx.shadowBlur = 0;
       });
 
       // Central Cloud Hub Node

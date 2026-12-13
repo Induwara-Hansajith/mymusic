@@ -240,11 +240,29 @@ class _NowPlayingSheetState extends State<NowPlayingSheet>
 
   @override
   Widget build(BuildContext context) {
-    final player = context.watch<PlayerProvider>();
+    final track = context.select<PlayerProvider, Track?>((p) => p.currentTrack);
+    if (track == null) return const SizedBox.shrink();
+
+    final isPlaying = context.select<PlayerProvider, bool>((p) => p.isPlaying);
+    context.select<PlayerProvider, bool>((p) => p.isLoading);
+    context.select<PlayerProvider, bool>((p) => p.isMixing);
+    context.select<PlayerProvider, bool>((p) => p.shuffleEnabled);
+    context.select<PlayerProvider, LoopMode>((p) => p.loopMode);
+    context.select<PlayerProvider, LyricsData>((p) => p.lyrics);
+    context.select<PlayerProvider, int>((p) => p.lyricOffsetMs);
+    context.select<PlayerProvider, int>((p) => p.currentIndex);
+    context.select<PlayerProvider, int>((p) => p.queue.length);
+    context.select<PlayerProvider, bool>((p) => p.autoMixEnabled);
+    context.select<PlayerProvider, bool>((p) => p.radioEnabled);
+    context.select<PlayerProvider, String>((p) => p.dj8DMode);
+    context.select<PlayerProvider, String>((p) => p.eqPreset);
+    context.select<PlayerProvider, double>((p) => p.volume);
+    context.select<PlayerProvider, Duration>((p) => p.duration);
+    context.select<PlayerProvider, String>((p) => p.contextTitle);
+
+    final player = context.read<PlayerProvider>();
     final library = context.watch<LibraryProvider>();
     final theme = context.watch<ThemeProvider>();
-    final track = player.currentTrack;
-    if (track == null) return const SizedBox.shrink();
 
     if (_translatedForTrackId != null && _translatedForTrackId != track.id) {
       _translated = false;
@@ -254,13 +272,13 @@ class _NowPlayingSheetState extends State<NowPlayingSheet>
 
     final accent = theme.accent;
     final lowRes = library.lowResourceMode;
-    if (lowRes && _animCtrl.isAnimating) _animCtrl.stop();
-    if (!lowRes && !_animCtrl.isAnimating) _animCtrl.repeat();
-
     final legacy = theme.legacyMode;
     final isDynamicLyricsTab = !legacy &&
         _tab == 1 &&
         DynamicLyricsConfig.isDynamicStudioStyle(theme.lyricsStyle);
+    final runBgViz = !lowRes && theme.fsViz != 'off' && !isDynamicLyricsTab;
+    if (!runBgViz && _animCtrl.isAnimating) _animCtrl.stop();
+    if (runBgViz && !_animCtrl.isAnimating) _animCtrl.repeat();
 
     return Container(
       height: MediaQuery.of(context).size.height *
@@ -290,18 +308,20 @@ class _NowPlayingSheetState extends State<NowPlayingSheet>
               ),
             ),
           ),
-          if (!lowRes && theme.fsViz != 'off')
+          if (runBgViz)
             Positioned.fill(
               child: IgnorePointer(
-                child: AnimatedBuilder(
-                  animation: _animCtrl,
-                  builder: (_, _) => CustomPaint(
-                    painter: _FsVisualizerPainter(
-                      mode: theme.fsViz,
-                      t: _animCtrl.value * 2 * math.pi,
-                      accent: accent,
-                      accent2: theme.accent2,
-                      isPlaying: player.isPlaying,
+                child: RepaintBoundary(
+                  child: AnimatedBuilder(
+                    animation: _animCtrl,
+                    builder: (_, _) => CustomPaint(
+                      painter: _FsVisualizerPainter(
+                        mode: theme.fsViz,
+                        t: _animCtrl.value * 2 * math.pi,
+                        accent: accent,
+                        accent2: theme.accent2,
+                        isPlaying: isPlaying,
+                      ),
                     ),
                   ),
                 ),
@@ -460,49 +480,42 @@ class _NowPlayingSheetState extends State<NowPlayingSheet>
     Track track,
   ) {
     final accent = theme.accent;
-    final posMs = player.position.inMilliseconds.toDouble();
     final durMs = player.duration.inMilliseconds.toDouble();
-    final sliderVal = durMs > 0 ? posMs.clamp(0.0, durMs) : 0.0;
     final isFav = library.isFavorite(track.id);
     final isDl = library.isDownloaded(track.id);
-
-    final previewLine = player.lyrics.synced.isNotEmpty && player.currentLyricIndex >= 0
-        ? player.lyrics.synced[player.currentLyricIndex].text
-        : (player.lyrics.plain != null && player.lyrics.plain!.isNotEmpty
-            ? player.lyrics.plain!.split('\n').first
-            : 'No lyrics for this one yet');
 
     return SingleChildScrollView(
       padding: const EdgeInsets.fromLTRB(22, 10, 22, 18),
       child: Column(
         children: [
           // Artwork with MIXING badge
-          Stack(
-            children: [
-              Container(
-                width: 260,
-                height: 260,
-                decoration: BoxDecoration(
-                  borderRadius: BorderRadius.circular(20),
-                  boxShadow: [
-                    BoxShadow(
-                      color: accent.withValues(alpha: 0.35),
-                      blurRadius: 36,
-                      offset: const Offset(0, 14),
+          RepaintBoundary(
+            child: Stack(
+              children: [
+                Container(
+                  width: 260,
+                  height: 260,
+                  decoration: BoxDecoration(
+                    borderRadius: BorderRadius.circular(20),
+                    boxShadow: [
+                      BoxShadow(
+                        color: accent.withValues(alpha: 0.35),
+                        blurRadius: 28,
+                        offset: const Offset(0, 12),
+                      ),
+                    ],
+                  ),
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(20),
+                    child: ThumbImage(
+                      url: track.thumb,
+                      size: 320,
+                      preferMaxRes: true,
+                      cropLetterbox: true,
+                      fallbackIcon: Icons.music_note_rounded,
                     ),
-                  ],
-                ),
-                child: ClipRRect(
-                  borderRadius: BorderRadius.circular(20),
-                  child: ThumbImage(
-                    url: track.thumb,
-                    size: 320,
-                    preferMaxRes: true,
-                    cropLetterbox: true,
-                    fallbackIcon: Icons.music_note_rounded,
                   ),
                 ),
-              ),
               if (player.isMixing)
                 Positioned(
                   top: 12,
@@ -520,6 +533,7 @@ class _NowPlayingSheetState extends State<NowPlayingSheet>
                   ),
                 ),
             ],
+            ),
           ),
           const SizedBox(height: 18),
 
@@ -559,30 +573,43 @@ class _NowPlayingSheetState extends State<NowPlayingSheet>
 
           const SizedBox(height: 8),
 
-          // Seek Slider
-          SliderTheme(
-            data: SliderTheme.of(context).copyWith(
-              trackHeight: 4,
-              thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 6),
-              overlayShape: SliderComponentShape.noOverlay,
-            ),
-            child: Slider(
-              value: sliderVal,
-              min: 0,
-              max: durMs > 0 ? durMs : 1.0,
-              activeColor: accent,
-              inactiveColor: AppTheme.line,
-              onChanged: (v) => player.seek(Duration(milliseconds: v.round())),
-            ),
-          ),
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                Text(_fmt(player.position), style: const TextStyle(color: AppTheme.muted, fontSize: 11.5)),
-                Text(_fmt(player.duration), style: const TextStyle(color: AppTheme.muted, fontSize: 11.5)),
-              ],
+          // Seek Slider isolated so 200ms position ticks don't rebuild the sheet
+          RepaintBoundary(
+            child: ValueListenableBuilder<Duration>(
+              valueListenable: player.positionListenable,
+              builder: (ctx, pos, _) {
+                final posMs = pos.inMilliseconds.toDouble();
+                final sliderVal = durMs > 0 ? posMs.clamp(0.0, durMs) : 0.0;
+                return Column(
+                  children: [
+                    SliderTheme(
+                      data: SliderTheme.of(ctx).copyWith(
+                        trackHeight: 4,
+                        thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 6),
+                        overlayShape: SliderComponentShape.noOverlay,
+                      ),
+                      child: Slider(
+                        value: sliderVal,
+                        min: 0,
+                        max: durMs > 0 ? durMs : 1.0,
+                        activeColor: accent,
+                        inactiveColor: AppTheme.line,
+                        onChanged: (v) => player.seek(Duration(milliseconds: v.round())),
+                      ),
+                    ),
+                    Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
+                      child: Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          Text(_fmt(pos), style: const TextStyle(color: AppTheme.muted, fontSize: 11.5)),
+                          Text(_fmt(player.duration), style: const TextStyle(color: AppTheme.muted, fontSize: 11.5)),
+                        ],
+                      ),
+                    ),
+                  ],
+                );
+              },
             ),
           ),
 
@@ -666,28 +693,39 @@ class _NowPlayingSheetState extends State<NowPlayingSheet>
                     ],
                   ),
                   const SizedBox(height: 6),
-                  AnimatedSwitcher(
-                    duration: const Duration(milliseconds: 300),
-                    switchInCurve: Curves.easeOutCubic,
-                    switchOutCurve: Curves.easeInCubic,
-                    layoutBuilder: (currentChild, previousChildren) => Stack(
-                      alignment: Alignment.centerLeft,
-                      children: [
-                        ...previousChildren,
-                        ?currentChild,
-                      ],
-                    ),
-                    child: Text(
-                      previewLine,
-                      key: ValueKey(previewLine),
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                        color: AppTheme.text,
-                        fontSize: 15,
-                        fontWeight: FontWeight.bold,
-                      ),
-                    ),
+                  ValueListenableBuilder<int>(
+                    valueListenable: player.activeLyricIndexListenable,
+                    builder: (_, activeIdx, _) {
+                      final synced = player.lyrics.synced;
+                      final previewLine = (synced.isNotEmpty && activeIdx >= 0 && activeIdx < synced.length)
+                          ? synced[activeIdx].text
+                          : (player.lyrics.plain != null && player.lyrics.plain!.isNotEmpty
+                              ? player.lyrics.plain!.split('\n').first
+                              : 'No lyrics for this one yet');
+                      return AnimatedSwitcher(
+                        duration: const Duration(milliseconds: 260),
+                        switchInCurve: Curves.easeOutCubic,
+                        switchOutCurve: Curves.easeInCubic,
+                        layoutBuilder: (currentChild, previousChildren) => Stack(
+                          alignment: Alignment.centerLeft,
+                          children: [
+                            ...previousChildren,
+                            ?currentChild,
+                          ],
+                        ),
+                        child: Text(
+                          previewLine,
+                          key: ValueKey(previewLine),
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            color: AppTheme.text,
+                            fontSize: 15,
+                            fontWeight: FontWeight.bold,
+                          ),
+                        ),
+                      );
+                    },
                   ),
                 ],
               ),
@@ -1096,6 +1134,7 @@ class _NowPlayingSheetState extends State<NowPlayingSheet>
                       track: track,
                       lyrics: displayLyrics,
                       position: player.position,
+                      positionListenable: player.positionListenable,
                       isPlaying: player.isPlaying,
                       lyricOffsetMs: player.lyricOffsetMs,
                       accentColor: accent,
@@ -1140,96 +1179,128 @@ class _NowPlayingSheetState extends State<NowPlayingSheet>
                           }
                           return false;
                         },
-                        child: ShaderMask(
-                          shaderCallback: (bounds) => const LinearGradient(
-                            begin: Alignment.topCenter,
-                            end: Alignment.bottomCenter,
-                            colors: [
-                              Colors.transparent,
-                              Colors.white,
-                              Colors.white,
-                              Colors.transparent,
-                            ],
-                            stops: [0.0, 0.08, 0.92, 1.0],
-                          ).createShader(bounds),
-                          blendMode: BlendMode.dstIn,
-                          child: SingleChildScrollView(
-                            controller: _lyricsCtrl,
-                            physics: const BouncingScrollPhysics(),
-                            padding: EdgeInsets.symmetric(vertical: padY),
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.stretch,
-                              children: List.generate(synced.length, (i) {
-                                final line = synced[i];
-                                final isCur = i == activeIdx;
-                                final distance = activeIdx >= 0 ? (i - activeIdx).abs() : i;
-                                final displayText =
-                                    (_translated && _translatedLines[i] != null)
-                                        ? _translatedLines[i]!
-                                        : line.text;
+                        child: Stack(
+                          children: [
+                            ValueListenableBuilder<int>(
+                              valueListenable: player.activeLyricIndexListenable,
+                              builder: (_, liveIdx, _) {
+                                if (_tab == 1 &&
+                                    !isDynamicStyle &&
+                                    liveIdx >= 0 &&
+                                    liveIdx != _lastCenteredLyricIdx &&
+                                    !_userScrollingLyrics) {
+                                  _lastCenteredLyricIdx = liveIdx;
+                                  _scheduleCenterActiveLyric(liveIdx);
+                                }
+                                return SingleChildScrollView(
+                                  controller: _lyricsCtrl,
+                                  physics: const BouncingScrollPhysics(),
+                                  padding: EdgeInsets.symmetric(vertical: padY),
+                                  child: Column(
+                                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                                    children: List.generate(synced.length, (i) {
+                                      final line = synced[i];
+                                      final isCur = i == liveIdx;
+                                      final distance = liveIdx >= 0 ? (i - liveIdx).abs() : i;
+                                      final displayText =
+                                          (_translated && _translatedLines[i] != null)
+                                              ? _translatedLines[i]!
+                                              : line.text;
 
-                                return KeyedSubtree(
-                                  key: _lyricKeys[i],
-                                  child: GestureDetector(
-                                    behavior: HitTestBehavior.opaque,
-                                    onTap: () {
-                                      _userScrollingLyrics = false;
-                                      _resumeCenterTimer?.cancel();
-                                      _lastCenteredLyricIdx = i;
-                                      final ms =
-                                          (line.timeSec * 1000 - player.lyricOffsetMs).round();
-                                      if (ms >= 0) {
-                                        player.seek(Duration(milliseconds: ms));
-                                      }
-                                      _scheduleCenterActiveLyric(i);
-                                    },
-                                    child: _buildStyledLyricRow(
-                                      style: style,
-                                      text: displayText,
-                                      isCur: isCur,
-                                      distance: distance,
-                                      index: i,
-                                      accent: accent,
-                                      timeSec: line.timeSec,
-                                    ),
+                                      return RepaintBoundary(
+                                        child: KeyedSubtree(
+                                          key: _lyricKeys[i],
+                                          child: GestureDetector(
+                                            behavior: HitTestBehavior.opaque,
+                                            onTap: () {
+                                              _userScrollingLyrics = false;
+                                              _resumeCenterTimer?.cancel();
+                                              _lastCenteredLyricIdx = i;
+                                              final ms = (line.timeSec * 1000 -
+                                                      player.lyricOffsetMs)
+                                                  .round();
+                                              if (ms >= 0) {
+                                                player.seek(Duration(milliseconds: ms));
+                                              }
+                                              _scheduleCenterActiveLyric(i);
+                                            },
+                                            child: _buildStyledLyricRow(
+                                              style: style,
+                                              text: displayText,
+                                              isCur: isCur,
+                                              distance: distance,
+                                              index: i,
+                                              accent: accent,
+                                              timeSec: line.timeSec,
+                                            ),
+                                          ),
+                                        ),
+                                      );
+                                    }),
                                   ),
                                 );
-                              }),
+                              },
                             ),
-                          ),
+                            Positioned(
+                              top: 0,
+                              left: 0,
+                              right: 0,
+                              height: 26,
+                              child: IgnorePointer(
+                                child: DecoratedBox(
+                                  decoration: BoxDecoration(
+                                    gradient: LinearGradient(
+                                      begin: Alignment.topCenter,
+                                      end: Alignment.bottomCenter,
+                                      colors: [
+                                        AppTheme.bg.withValues(alpha: 0.72),
+                                        AppTheme.bg.withValues(alpha: 0.0),
+                                      ],
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ),
+                            Positioned(
+                              bottom: 0,
+                              left: 0,
+                              right: 0,
+                              height: 26,
+                              child: IgnorePointer(
+                                child: DecoratedBox(
+                                  decoration: BoxDecoration(
+                                    gradient: LinearGradient(
+                                      begin: Alignment.bottomCenter,
+                                      end: Alignment.topCenter,
+                                      colors: [
+                                        AppTheme.bg.withValues(alpha: 0.72),
+                                        AppTheme.bg.withValues(alpha: 0.0),
+                                      ],
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ],
                         ),
                       );
                     },
                   )
                 : (player.lyrics.plain != null && player.lyrics.plain!.isNotEmpty
-                    ? ShaderMask(
-                        shaderCallback: (bounds) => const LinearGradient(
-                          begin: Alignment.topCenter,
-                          end: Alignment.bottomCenter,
-                          colors: [
-                            Colors.transparent,
-                            Colors.white,
-                            Colors.white,
-                            Colors.transparent,
-                          ],
-                          stops: [0.0, 0.06, 0.94, 1.0],
-                        ).createShader(bounds),
-                        blendMode: BlendMode.dstIn,
-                        child: SingleChildScrollView(
-                          physics: const BouncingScrollPhysics(),
-                          padding: const EdgeInsets.symmetric(vertical: 28, horizontal: 8),
-                          child: Center(
-                            child: Text(
-                              (_translated && _translatedLines[0] != null)
-                                  ? _translatedLines[0]!
-                                  : player.lyrics.plain!,
-                              textAlign: TextAlign.center,
-                              style: const TextStyle(
-                                color: AppTheme.text,
-                                fontSize: 18.5,
-                                height: 1.85,
-                                fontWeight: FontWeight.w500,
-                              ),
+                    ? SingleChildScrollView(
+                        physics: const BouncingScrollPhysics(),
+                        padding: const EdgeInsets.symmetric(vertical: 28, horizontal: 8),
+                        child: Center(
+                          child: Text(
+                            (_translated && _translatedLines[0] != null)
+                                ? _translatedLines[0]!
+                                : player.lyrics.plain!,
+                            textAlign: TextAlign.center,
+                            style: const TextStyle(
+                              color: AppTheme.text,
+                              fontSize: 18.5,
+                              height: 1.85,
+                              fontWeight: FontWeight.w500,
                             ),
                           ),
                         ),
@@ -1660,12 +1731,11 @@ class _NowPlayingSheetState extends State<NowPlayingSheet>
         curve: animCurve,
         opacity: opacity,
         child: AnimatedScale(
-          duration: const Duration(milliseconds: 420),
+          duration: const Duration(milliseconds: 340),
           curve: animCurve,
           scale: targetScale,
-          child: AnimatedDefaultTextStyle(
-            duration: animDuration,
-            curve: animCurve,
+          child: Text(
+            decorated,
             textAlign: TextAlign.center,
             style: TextStyle(
               color: isCur
@@ -1675,10 +1745,9 @@ class _NowPlayingSheetState extends State<NowPlayingSheet>
               height: 1.4,
               fontWeight: isCur ? FontWeight.w800 : FontWeight.w600,
               shadows: isCur
-                  ? [Shadow(color: accent.withValues(alpha: 0.65), blurRadius: 20)]
+                  ? [Shadow(color: accent.withValues(alpha: 0.55), blurRadius: 10)]
                   : null,
             ),
-            child: Text(decorated, textAlign: TextAlign.center),
           ),
         ),
       ),
@@ -1829,6 +1898,22 @@ class _FsVisualizerPainter extends CustomPainter {
     }
 
     final count = mode == 'stardust' ? 28 : 14;
+    final p1 = Paint()
+      ..color = accent.withValues(
+        alpha: mode == 'stardust' ? alpha * 1.6 : alpha * 0.45,
+      );
+    final p2 = Paint()
+      ..color = accent2.withValues(
+        alpha: mode == 'stardust' ? alpha * 1.6 : alpha * 0.45,
+      );
+    if (mode == 'bubbles') {
+      p1
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1.5;
+      p2
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1.5;
+    }
     for (int i = 0; i < count; i++) {
       final seed = i * 1.73;
       final x = (w * ((math.sin(seed * 3.1 + t * 0.15) + 1) / 2));
@@ -1836,16 +1921,7 @@ class _FsVisualizerPainter extends CustomPainter {
       final r = mode == 'stardust'
           ? (2.0 + (i % 4))
           : (16.0 + (i % 5) * 8);
-      final paint = Paint()
-        ..color = (i.isEven ? accent : accent2).withValues(
-          alpha: mode == 'stardust' ? alpha * 1.6 : alpha * 0.45,
-        );
-      if (mode == 'bubbles') {
-        paint
-          ..style = PaintingStyle.stroke
-          ..strokeWidth = 1.5;
-      }
-      canvas.drawCircle(Offset(x, y), r, paint);
+      canvas.drawCircle(Offset(x, y), r, i.isEven ? p1 : p2);
     }
   }
 

@@ -33,15 +33,17 @@ class TrackTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final player = context.watch<PlayerProvider>();
-    final library = context.watch<LibraryProvider>();
-    final accent = context.watch<ThemeProvider>().accent;
+    final isPlayingThis =
+        context.select<PlayerProvider, bool>((p) => p.currentTrack?.id == track.id);
+    final isPlayingActive = context.select<PlayerProvider, bool>(
+        (p) => p.currentTrack?.id == track.id && p.isPlaying);
+    final isFav = context.select<LibraryProvider, bool>((l) => l.isFavorite(track.id));
+    final isDownloaded = showOfflineTag ||
+        context.select<LibraryProvider, bool>((l) => l.isDownloaded(track.id));
+    final accent = context.select<ThemeProvider, Color>((t) => t.accent);
 
-    final isPlayingThis = player.currentTrack?.id == track.id;
-    final isFav = library.isFavorite(track.id);
-    final isDownloaded = showOfflineTag || library.isDownloaded(track.id);
-
-    return InkWell(
+    return RepaintBoundary(
+      child: InkWell(
       onTap: onTap,
       onLongPress: () => showTrackContextSheet(
         context,
@@ -63,7 +65,7 @@ class TrackTile extends StatelessWidget {
             if (index != null)
               SizedBox(
                 width: 26,
-                child: isPlayingThis && player.isPlaying
+                child: isPlayingActive
                     ? Icon(Icons.equalizer_rounded, color: accent, size: 17)
                     : Text(
                         '${index! + 1}',
@@ -175,7 +177,7 @@ class TrackTile extends StatelessWidget {
                 color: isFav ? accent : AppTheme.muted,
                 size: 18,
               ),
-              onPressed: () => library.toggleFavorite(track),
+              onPressed: () => context.read<LibraryProvider>().toggleFavorite(track),
             ),
             IconButton(
               constraints: const BoxConstraints(minWidth: 32, minHeight: 34),
@@ -193,6 +195,7 @@ class TrackTile extends StatelessWidget {
           ],
         ),
       ),
+    ),
     );
   }
 }

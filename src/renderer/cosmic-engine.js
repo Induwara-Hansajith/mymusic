@@ -842,21 +842,9 @@
           const wordEase = this.reducedMotion ? 1.0 : (1 - Math.pow(1 - wordProg, 3));
           const wordY = cy + (1 - wordEase) * 10;
 
-          ctx.save();
           ctx.globalAlpha = Math.max(0.15, wordEase);
-
-          if (wm.isKey) {
-            ctx.fillStyle = moodDef.colors.accent;
-            ctx.shadowColor = moodDef.colors.accent2;
-            ctx.shadowBlur = 14 * (1 + this.smoothBass * 0.8);
-          } else {
-            ctx.fillStyle = '#ffffff';
-            ctx.shadowColor = moodDef.colors.glow;
-            ctx.shadowBlur = 8 * (1 + this.smoothBass * 0.4);
-          }
-
+          ctx.fillStyle = wm.isKey ? moodDef.colors.accent : '#ffffff';
           ctx.fillText(wm.text, curX + wWidth * 0.5, wordY);
-          ctx.restore();
 
           curX += wWidth + layout.spaceWidth;
         }

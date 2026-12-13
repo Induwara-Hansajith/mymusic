@@ -32,13 +32,13 @@
       position: absolute;
       top: 50%;
       left: 50%;
-      width: 52vmin;
-      height: 52vmin;
-      margin: -26vmin 0 0 -26vmin;
+      width: 58vmin;
+      height: 58vmin;
+      margin: -29vmin 0 0 -29vmin;
       border-radius: 50%;
       pointer-events: none;
-      filter: blur(36px);
-      background: radial-gradient(closest-side, rgba(157, 93, 245, 0.44), rgba(28, 216, 243, 0.16) 55%, rgba(0, 0, 0, 0));
+      will-change: transform, opacity;
+      background: radial-gradient(closest-side, rgba(157, 93, 245, 0.38) 0%, rgba(28, 216, 243, 0.14) 45%, rgba(157, 93, 245, 0.04) 72%, rgba(0, 0, 0, 0) 100%);
       animation: s-bloom 2.4s cubic-bezier(0.22, 1, 0.36, 1) both;
     }
     #splash .stage {
@@ -56,13 +56,14 @@
       position: absolute;
       top: 52%;
       left: 50%;
-      width: 24px;
-      height: 24px;
-      transform: translate(-50%, -50%);
+      width: 248px;
+      height: 248px;
+      transform: translate3d(-50%, -50%, 0) scale(0.09);
       border: 1.75px solid #9d5df5;
       border-radius: 50%;
       opacity: 0;
       pointer-events: none;
+      will-change: transform, opacity;
       animation: s-ping 1.3s cubic-bezier(0.2, 0.7, 0.3, 1) 0.68s infinite;
     }
     #splash .ping + .ping {
@@ -129,9 +130,9 @@
       animation: s-fade 0.8s cubic-bezier(0.22, 1, 0.36, 1) 0.85s both;
     }
     @keyframes s-bloom {
-      0% { opacity: 0; transform: scale(0.3); }
+      0% { opacity: 0; transform: scale(0.3) translateZ(0); }
       60% { opacity: 1; }
-      to { opacity: 0.78; transform: scale(1.22); }
+      to { opacity: 0.78; transform: scale(1.22) translateZ(0); }
     }
     @keyframes s-pop {
       0% { transform: scale(0); opacity: 0; }
@@ -141,16 +142,16 @@
       to { stroke-dashoffset: 0; }
     }
     @keyframes s-ping {
-      0% { opacity: 0.9; width: 22px; height: 22px; }
-      to { opacity: 0; width: 248px; height: 248px; }
+      0% { opacity: 0.9; transform: translate3d(-50%, -50%, 0) scale(0.09); }
+      to { opacity: 0; transform: translate3d(-50%, -50%, 0) scale(1); }
     }
     @keyframes s-letter {
-      0% { opacity: 0; filter: blur(10px); transform: translateY(0.45em); }
-      to { opacity: 1; filter: blur(0); transform: translateY(0); }
+      0% { opacity: 0; transform: translate3d(0, 0.45em, 0) scale(0.92); }
+      to { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
     }
     @keyframes s-fade {
-      0% { opacity: 0; transform: translateY(6px); }
-      to { opacity: 1; transform: translateY(0); }
+      0% { opacity: 0; transform: translate3d(0, 6px, 0); }
+      to { opacity: 1; transform: translate3d(0, 0, 0); }
     }
     @media (prefers-reduced-motion: reduce) {
       #splash * {

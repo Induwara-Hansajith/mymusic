@@ -12,10 +12,13 @@ All notable releases for My Music (Desktop for Windows and Linux, and Android vi
 ### Fixed
 - **Settings Scroll-Reset Loop:** Replaced full-page `renderSettings()` wipes on `auth:sync-status`, `auth:state-changed`, `devicechange`, `library:updated`, and inline theme/device changes with targeted in-place DOM updates in `src/renderer/app.js`, and scoped `PlayerProvider` rebuilds in `mobile/lib/ui/screens/settings_screen.dart` with a dedicated `ScrollController` (`primary: false`).
 - **Desktop Native Fullscreen Mode:** Wired native `BrowserWindow` fullscreen controls (`window:setFullScreen`, `window:getFullScreen`, `window:fullscreen-changed`), `F11` handling, Mini Mode mutual exclusion, `fullscreen` session permission allowance, and `Escape` ordering (leave fullscreen before closing Now Playing) across `src/main.js`, `src/preload.js`, and `src/renderer/app.js`.
+- **60+ FPS Smooth Animations (Desktop & Android):**
+  - **Desktop (`src/renderer/`):** Eliminated per-frame document-root `--bass` writes and heavy scrolling `backdrop-filter` passes, switched splash/ambient layers to GPU-composited transforms, paused hidden aurora and playerbar/visualizer draws when `body.fs-open` is active, replaced forced layout reflows with `ResizeObserver`, and replaced per-frame `shadowBlur` passes across `app.js`, `cosmic-engine.js`, `dynamic-lyrics-engine.js`, and `intro-video.js` with pre-cached sprites/gradients.
+  - **Android (`mobile/`):** Added `requestHighRefreshRate()` in `MainActivity.kt`, isolated 200 ms position/buffer/active-lyric updates and 32 ms 8D azimuth ticks into targeted `ValueNotifier` listenables (`PlayerProvider`, `AudioPlayerService`), moved scrolling `GlassCard` and `GlassContainer` surfaces off heavy live `BackdropFilter` layers, isolated `AuroraBackdrop`, `DynamicLyricsStageV5`, `NowPlayingSheet`, `MiniPlayer`, `TrackCard`, and `TrackTile` with `RepaintBoundary` and `context.select`, and added `mobile/test/animation_performance_test.dart`.
 
 ### Verified
 - Desktop: `npm run check` (`19` source files), `67/67` Node unit tests (`17` suites including `test-autoplay.mjs` and `test-top-artists.mjs`), `node test/test-features.mjs`, `npm run smoke`, and 5 sequential CDP E2E suites (`test-legacy-liquid-mode.mjs`, `test-nowplaying-overlay.mjs`, `test-autoplay-e2e.mjs`, `test-updater.mjs`, `test-ambient-theme.mjs`) passed.
-- Mobile: `flutter analyze --no-pub` (`0` issues) and `46/46` `flutter test --no-pub` cases passed.
+- Mobile: `flutter analyze --no-pub` (`0` issues) and `49/49` `flutter test --no-pub` cases passed.
 
 ## [1.4.0-beta.1] - 2026-12-12
 

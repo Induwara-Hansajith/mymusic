@@ -1,6 +1,5 @@
 import 'dart:async';
 import 'dart:math' as math;
-import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 
@@ -146,11 +145,13 @@ class _LoadingSplashOverlayState extends State<LoadingSplashOverlay>
                           SizedBox(
                             width: 112,
                             height: 112,
-                            child: CustomPaint(
-                              painter: _MyMusicSplashPainter(
-                                introT: introT,
-                                pingT: _pingCtrl.value,
-                                showPings: !_reducedMotion && introT >= 0.48,
+                            child: RepaintBoundary(
+                              child: CustomPaint(
+                                painter: _MyMusicSplashPainter(
+                                  introT: introT,
+                                  pingT: _pingCtrl.value,
+                                  showPings: !_reducedMotion && introT >= 0.48,
+                                ),
                               ),
                             ),
                           ),
@@ -214,31 +215,26 @@ class _AnimatedSplashChar extends StatelessWidget {
       return const SizedBox(width: 10);
     }
     final curved = const Cubic(0.22, 1.0, 0.36, 1.0).transform(t);
-    final blurSigma = (1.0 - curved) * 7.5;
-    final letter = Opacity(
+    return Opacity(
       opacity: curved.clamp(0.0, 1.0),
       child: Transform.translate(
         offset: Offset(0, (1.0 - curved) * 14.0),
-        child: Text(
-          char,
-          style: const TextStyle(
-            fontSize: 34,
-            fontWeight: FontWeight.w700,
-            letterSpacing: -0.6,
-            height: 1.05,
-            color: Color(0xFFF8FAFC),
-            decoration: TextDecoration.none,
+        child: Transform.scale(
+          scale: 0.90 + 0.10 * curved,
+          child: Text(
+            char,
+            style: const TextStyle(
+              fontSize: 34,
+              fontWeight: FontWeight.w700,
+              letterSpacing: -0.6,
+              height: 1.05,
+              color: Color(0xFFF8FAFC),
+              decoration: TextDecoration.none,
+            ),
           ),
         ),
       ),
     );
-    if (blurSigma > 0.15) {
-      return ImageFiltered(
-        imageFilter: ui.ImageFilter.blur(sigmaX: blurSigma, sigmaY: blurSigma),
-        child: letter,
-      );
-    }
-    return letter;
   }
 }
 

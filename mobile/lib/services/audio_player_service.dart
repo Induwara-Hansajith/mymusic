@@ -222,6 +222,7 @@ class AudioPlayerService {
   double _djBassBoost = 0.0; // 0..1
   String _djReverbPreset = 'off'; // 'off' | 'studio' | 'club' | 'arena'
   double _djAzimuthRad = 0.0;
+  final ValueNotifier<double> _djAzimuthNotifier = ValueNotifier<double>(0.0);
   Timer? _orbitTimer;
 
   // Listening stats recording per track play
@@ -314,6 +315,7 @@ class AudioPlayerService {
   double get djBassBoost => _djBassBoost;
   String get djReverbPreset => _djReverbPreset;
   double get djAzimuthRad => _djAzimuthRad;
+  ValueListenable<double> get djAzimuthListenable => _djAzimuthNotifier;
   String get audioQualityPreference => NetworkQualityService.instance.preference;
   String get effectiveAudioQuality => NetworkQualityService.instance.effectiveTier;
   int get preCacheCount => _preCacheCount;
@@ -1752,9 +1754,17 @@ class AudioPlayerService {
     _dspStateController.add(null);
   }
 
+  void _setDjAzimuthInternal(double angleRad) {
+    final normalized = angleRad % (2 * math.pi);
+    if ((normalized - _djAzimuthRad).abs() < 1e-4) return;
+    _djAzimuthRad = normalized;
+    _djAzimuthNotifier.value = normalized;
+  }
+
   void setDjAzimuthManual(double angleRad) {
     _dj8DMode = 'manual';
     _djAzimuthRad = angleRad % (2 * math.pi);
+    _djAzimuthNotifier.value = _djAzimuthRad;
     _startOrbitLoopIfNeeded();
     unawaited(() async {
       try {
@@ -1771,7 +1781,6 @@ class AudioPlayerService {
         });
       } catch (_) {}
     }());
-    _dspStateController.add(null);
   }
 
   Future<void> setDjStereoWidth(double width) async {
@@ -1818,6 +1827,7 @@ class AudioPlayerService {
     _dj8DMode = 'off';
     _dj8DIntensity = 1.0;
     _djAzimuthRad = 0.0;
+    _djAzimuthNotifier.value = 0.0;
     _djStereoWidth = 1.0;
     _djFilter = 0.0;
     _djBassPunch = false;
@@ -1842,6 +1852,7 @@ class AudioPlayerService {
     _orbitTimer?.cancel();
     if (_dj8DMode == 'off') {
       _djAzimuthRad = 0.0;
+      _djAzimuthNotifier.value = 0.0;
       return;
     }
     if (_dj8DMode == 'manual') {
@@ -1850,20 +1861,24 @@ class AudioPlayerService {
     final periodSec = _dj8DMode == 'fast'
         ? 5.0
         : (_dj8DMode == 'ear2ear' ? 6.4 : (_dj8DMode == 'club' ? 10.0 : 16.0));
-    const tickMs = 50;
+    const tickMs = 32;
     final step = (2 * math.pi) / (periodSec * 1000 / tickMs);
+    var inFlight = false;
     _orbitTimer = Timer.periodic(const Duration(milliseconds: tickMs), (_) async {
+      if (inFlight) return;
+      inFlight = true;
       try {
         final nativeAngle = await _nativeChannel.invokeMethod<double>('getDspAzimuth');
         if (nativeAngle != null && _player.playing) {
-          _djAzimuthRad = nativeAngle;
+          _setDjAzimuthInternal(nativeAngle);
         } else {
-          _djAzimuthRad = (_djAzimuthRad + step) % (2 * math.pi);
+          _setDjAzimuthInternal(_djAzimuthRad + step);
         }
       } catch (_) {
-        _djAzimuthRad = (_djAzimuthRad + step) % (2 * math.pi);
+        _setDjAzimuthInternal(_djAzimuthRad + step);
+      } finally {
+        inFlight = false;
       }
-      _dspStateController.add(null);
     });
   }
 

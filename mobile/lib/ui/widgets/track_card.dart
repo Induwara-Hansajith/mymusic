@@ -43,18 +43,19 @@ class TrackCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final player = context.watch<PlayerProvider>();
-    final library = context.watch<LibraryProvider>();
-    final theme = context.watch<ThemeProvider>();
-    final accent = theme.accent;
-    final legacy = theme.legacyMode;
-
-    final isPlayingThis = player.currentTrack?.id == track.id;
-    final isFav = library.isFavorite(track.id);
-    final isDownloaded = showOfflineTag || library.isDownloaded(track.id);
+    final isPlayingThis =
+        context.select<PlayerProvider, bool>((p) => p.currentTrack?.id == track.id);
+    final isPlayingActive = context.select<PlayerProvider, bool>(
+        (p) => p.currentTrack?.id == track.id && p.isPlaying);
+    final isFav = context.select<LibraryProvider, bool>((l) => l.isFavorite(track.id));
+    final isDownloaded = showOfflineTag ||
+        context.select<LibraryProvider, bool>((l) => l.isDownloaded(track.id));
+    final accent = context.select<ThemeProvider, Color>((t) => t.accent);
+    final legacy = context.select<ThemeProvider, bool>((t) => t.legacyMode);
     final badge = badgeText ?? (index != null ? '${index! + 1}' : null);
 
-    return GestureDetector(
+    return RepaintBoundary(
+      child: GestureDetector(
       onTap: onTap,
       onLongPress: () => showTrackContextSheet(
         context,
@@ -160,7 +161,7 @@ class TrackCard extends StatelessWidget {
                         child: Row(
                           mainAxisSize: MainAxisSize.min,
                           children: [
-                            if (isPlayingThis && player.isPlaying)
+                            if (isPlayingActive)
                               Icon(
                                 Icons.equalizer_rounded,
                                 color: accent,
@@ -276,7 +277,7 @@ class TrackCard extends StatelessWidget {
                             : null,
                       ),
                       child: Icon(
-                        isPlayingThis && player.isPlaying
+                        isPlayingActive
                             ? Icons.pause_rounded
                             : Icons.play_arrow_rounded,
                         color: Colors.white,
@@ -315,7 +316,7 @@ class TrackCard extends StatelessWidget {
                 const SizedBox(width: 4),
                 GestureDetector(
                   behavior: HitTestBehavior.opaque,
-                  onTap: () => library.toggleFavorite(track),
+                  onTap: () => context.read<LibraryProvider>().toggleFavorite(track),
                   child: Padding(
                     padding: const EdgeInsets.all(2),
                     child: Icon(
@@ -353,6 +354,7 @@ class TrackCard extends StatelessWidget {
           ],
         ),
       ),
+    ),
     );
   }
 }

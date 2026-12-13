@@ -30,6 +30,15 @@ class PlayerProvider extends ChangeNotifier {
   String? _errorMessage;
   String? get errorMessage => _errorMessage;
 
+  final ValueNotifier<Duration> _positionNotifier = ValueNotifier<Duration>(Duration.zero);
+  final ValueNotifier<Duration> _bufferedPositionNotifier = ValueNotifier<Duration>(Duration.zero);
+  final ValueNotifier<int> _activeLyricIndexNotifier = ValueNotifier<int>(-1);
+
+  ValueListenable<Duration> get positionListenable => _positionNotifier;
+  ValueListenable<Duration> get bufferedPositionListenable => _bufferedPositionNotifier;
+  ValueListenable<int> get activeLyricIndexListenable => _activeLyricIndexNotifier;
+  ValueListenable<double> get djAzimuthListenable => _playerService.djAzimuthListenable;
+
   StreamSubscription? _stateSub;
   StreamSubscription? _posSub;
   StreamSubscription? _durSub;
@@ -105,13 +114,13 @@ class PlayerProvider extends ChangeNotifier {
     final restored = _playerService.restoreLastSession();
     if (restored != null) {
       _currentTrack = restored.track;
-      _position = _playerService.pendingResumePosition;
+      _syncPositionState(_playerService.pendingResumePosition);
       _duration = _playerService.pendingResumeDuration > Duration.zero
           ? _playerService.pendingResumeDuration
           : Duration(seconds: restored.track.durationSec);
     } else {
       _currentTrack = YoutubeService.trackVioletHour;
-      _position = Duration.zero;
+      _syncPositionState(Duration.zero);
       _duration = Duration(seconds: YoutubeService.trackVioletHour.durationSec);
       _playerService.setInitialTrack(
         YoutubeService.trackVioletHour,
@@ -138,10 +147,13 @@ class PlayerProvider extends ChangeNotifier {
     AudioPreCacheService.instance.addListener(_onNetworkOrCacheChanged);
 
     _stateSub = _playerService.playerStateStream.listen((state) {
-      _isPlaying = state.playing;
-      _isLoading = _playerService.isLoading ||
+      final nextPlaying = state.playing;
+      final nextLoading = _playerService.isLoading ||
           state.processingState == ProcessingState.buffering ||
           state.processingState == ProcessingState.loading;
+      if (nextPlaying == _isPlaying && nextLoading == _isLoading) return;
+      _isPlaying = nextPlaying;
+      _isLoading = nextLoading;
       notifyListeners();
     });
 
@@ -151,8 +163,7 @@ class PlayerProvider extends ChangeNotifier {
           pos == Duration.zero) {
         return;
       }
-      _position = pos;
-      notifyListeners();
+      _syncPositionState(pos);
     });
 
     _durSub = _playerService.durationStream.listen((dur) {
@@ -161,13 +172,17 @@ class PlayerProvider extends ChangeNotifier {
           _currentTrack != null) {
         return;
       }
-      _duration = dur ?? Duration.zero;
+      final nextDur = dur ?? Duration.zero;
+      if (nextDur == _duration) return;
+      _duration = nextDur;
       notifyListeners();
     });
 
     _bufSub = _playerService.bufferedPositionStream.listen((buf) {
       _bufferedPosition = buf;
-      notifyListeners();
+      if (_bufferedPositionNotifier.value != buf) {
+        _bufferedPositionNotifier.value = buf;
+      }
     });
 
     _errSub = _playerService.errorStream.listen((err) {
@@ -184,6 +199,17 @@ class PlayerProvider extends ChangeNotifier {
         state.processingState == ProcessingState.loading;
   }
 
+  void _syncPositionState(Duration pos) {
+    _position = pos;
+    if (_positionNotifier.value != pos) {
+      _positionNotifier.value = pos;
+    }
+    final nextLyricIdx = currentLyricIndex;
+    if (_activeLyricIndexNotifier.value != nextLyricIdx) {
+      _activeLyricIndexNotifier.value = nextLyricIdx;
+    }
+  }
+
   void reloadSyncedSettings() {
     _playerService.reloadFromSyncedSettings();
     _shuffleEnabled = _playerService.shuffleEnabled;
@@ -197,6 +223,7 @@ class PlayerProvider extends ChangeNotifier {
     final track = _currentTrack;
     if (track == null) {
       _lyrics = const LyricsData();
+      _activeLyricIndexNotifier.value = -1;
       notifyListeners();
       return;
     }
@@ -207,6 +234,7 @@ class PlayerProvider extends ChangeNotifier {
       artist: track.artist,
       durationSec: track.durationSec,
     );
+    _activeLyricIndexNotifier.value = currentLyricIndex;
     notifyListeners();
   }
 
@@ -217,6 +245,7 @@ class PlayerProvider extends ChangeNotifier {
     await _storage.setLyricOffsetMs(track.id, _lyricOffsetMs);
     _playerService.refreshNotificationLyrics();
     AuthSyncService().scheduleAutoPush();
+    _activeLyricIndexNotifier.value = currentLyricIndex;
     notifyListeners();
   }
 
@@ -227,6 +256,7 @@ class PlayerProvider extends ChangeNotifier {
     await _storage.setLyricOffsetMs(track.id, 0);
     _playerService.refreshNotificationLyrics();
     AuthSyncService().scheduleAutoPush();
+    _activeLyricIndexNotifier.value = currentLyricIndex;
     notifyListeners();
   }
 
@@ -237,7 +267,7 @@ class PlayerProvider extends ChangeNotifier {
     String? contextTitle,
   }) async {
     _errorMessage = null;
-    _position = Duration.zero;
+    _syncPositionState(Duration.zero);
     notifyListeners();
     await _playerService.playTrack(
       track,
@@ -253,7 +283,7 @@ class PlayerProvider extends ChangeNotifier {
     String? contextTitle,
   }) async {
     _errorMessage = null;
-    _position = Duration.zero;
+    _syncPositionState(Duration.zero);
     notifyListeners();
     await _playerService.playFromSearch(
       track,
@@ -287,8 +317,12 @@ class PlayerProvider extends ChangeNotifier {
     if (_playerService.player.audioSource == null && _currentTrack != null) {
       final capped =
           (_duration > Duration.zero && pos > _duration) ? _duration : pos;
-      _position = capped < Duration.zero ? Duration.zero : capped;
+      _syncPositionState(capped < Duration.zero ? Duration.zero : capped);
       notifyListeners();
+    } else {
+      final capped =
+          (_duration > Duration.zero && pos > _duration) ? _duration : pos;
+      _syncPositionState(capped < Duration.zero ? Duration.zero : capped);
     }
     await _playerService.seek(pos);
   }
@@ -406,6 +440,9 @@ class PlayerProvider extends ChangeNotifier {
     _dspSub?.cancel();
     NetworkQualityService.instance.removeListener(_onNetworkOrCacheChanged);
     AudioPreCacheService.instance.removeListener(_onNetworkOrCacheChanged);
+    _positionNotifier.dispose();
+    _bufferedPositionNotifier.dispose();
+    _activeLyricIndexNotifier.dispose();
     super.dispose();
   }
 }

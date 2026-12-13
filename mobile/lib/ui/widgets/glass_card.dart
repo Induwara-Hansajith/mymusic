@@ -16,7 +16,7 @@ class GlassCard extends StatelessWidget {
     this.onTap,
     this.borderRadius = 14,
     this.color,
-    this.blur = true,
+    this.blur = false,
   });
 
   @override
@@ -52,7 +52,7 @@ class GlassCard extends StatelessWidget {
             borderRadius: effectiveRadius,
             tint: color,
             enableBlur: blur && !lowRes,
-            blurSigma: 16,
+            blurSigma: 12,
             child: innerContent,
           );
 

@@ -95,6 +95,10 @@ class _ThumbImageState extends State<ThumbImage> {
         final currentIdx = _idx;
         final shouldZoomLetterbox =
             widget.cropLetterbox && YtmInnertubeService.isLetterboxYtThumb(currentUrl);
+        final dpr = MediaQuery.devicePixelRatioOf(context).clamp(1.0, 2.5);
+        final cachePx = boxW.isFinite && boxW > 0
+            ? (boxW * dpr * (shouldZoomLetterbox ? 1.34 : 1.0)).round().clamp(96, 720)
+            : 256;
 
         Widget img = CachedNetworkImage(
           key: ValueKey(currentUrl),
@@ -102,8 +106,11 @@ class _ThumbImageState extends State<ThumbImage> {
           cacheManager: ThumbCacheManager(),
           width: boxW,
           height: boxH,
+          memCacheWidth: cachePx,
           fit: widget.fit,
-          filterQuality: FilterQuality.high,
+          filterQuality: boxW >= 200 ? FilterQuality.medium : FilterQuality.low,
+          fadeInDuration: const Duration(milliseconds: 120),
+          fadeOutDuration: const Duration(milliseconds: 80),
           placeholder: (_, _) => SizedBox(
             width: boxW,
             height: boxH,

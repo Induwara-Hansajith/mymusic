@@ -564,11 +564,14 @@ class _MainScreenState extends State<MainScreen> {
                             const SizedBox(width: 6),
                             Builder(
                               builder: (ctx) {
-                                final p = ctx.watch<PlayerProvider>();
-                                final is8d = p.dj8DMode != 'off';
-                                final isBass = p.djBassPunch || p.djBassBoost > 0.05;
-                                final isDj = is8d || isBass || p.djFilter.abs() > 0.05 || p.djReverbPreset != 'off';
-                                final tag = is8d ? '8D' : (isBass ? 'BASS' : null);
+                                final pState = ctx.select<PlayerProvider, ({bool is8d, bool isBass, bool isDj})>((p) {
+                                  final f8d = p.dj8DMode != 'off';
+                                  final fBass = p.djBassPunch || p.djBassBoost > 0.05;
+                                  final fDj = f8d || fBass || p.djFilter.abs() > 0.05 || p.djReverbPreset != 'off';
+                                  return (is8d: f8d, isBass: fBass, isDj: fDj);
+                                });
+                                final isDj = pState.isDj;
+                                final tag = pState.is8d ? '8D' : (pState.isBass ? 'BASS' : null);
                                 return InkWell(
                                   borderRadius: BorderRadius.circular(999),
                                   onTap: () {
@@ -673,9 +676,8 @@ class _MainScreenState extends State<MainScreen> {
                         return AppTheme.liquidGlassSurface(
                           borderRadius: 24,
                           strong: true,
-                          tint: AppTheme.panelCard.withValues(alpha: 0.65),
-                          enableBlur: !lowRes,
-                          blurSigma: 20,
+                          tint: AppTheme.panelCard.withValues(alpha: 0.72),
+                          enableBlur: false,
                           padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
                           child: topRow,
                         );
@@ -901,10 +903,9 @@ class _MainScreenState extends State<MainScreen> {
           borderRadius: 28,
           strong: true,
           elevated: true,
-          tint: AppTheme.playerbarBg.withValues(alpha: 0.72),
+          tint: AppTheme.playerbarBg.withValues(alpha: 0.80),
           glowColor: accent,
-          enableBlur: !lowRes,
-          blurSigma: 24,
+          enableBlur: false,
           child: navRow,
         ),
       ),

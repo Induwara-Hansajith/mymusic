@@ -919,6 +919,7 @@
       this.noteGlyphs = ['♪', '♫', '♬', '✦', '✧'];
       this.width = 0;
       this.height = 0;
+      this._glyphSprites = new Map();
       this._onResize = () => this.resize();
       if (typeof window !== 'undefined') {
         window.addEventListener('resize', this._onResize);
@@ -949,6 +950,34 @@
       if (this.ctx && this.width > 0 && this.height > 0) {
         this.ctx.clearRect(0, 0, this.width, this.height);
       }
+    }
+
+    _getGlyphSprite(glyph, color, sizePx) {
+      if (typeof document === 'undefined') return null;
+      const key = `${glyph}|${color}|${sizePx}`;
+      const hit = this._glyphSprites.get(key);
+      if (hit) return hit;
+      if (this._glyphSprites.size > 160) this._glyphSprites.clear();
+
+      const pad = 14;
+      const dim = sizePx + pad * 2;
+      const c = document.createElement('canvas');
+      c.width = dim;
+      c.height = dim;
+      const sctx = c.getContext('2d');
+      if (!sctx) return null;
+
+      sctx.font = `700 ${sizePx}px "Plus Jakarta Sans", system-ui, sans-serif`;
+      sctx.textAlign = 'center';
+      sctx.textBaseline = 'middle';
+      sctx.shadowColor = color;
+      sctx.shadowBlur = 10;
+      sctx.fillStyle = color;
+      sctx.fillText(glyph, dim / 2, dim / 2);
+
+      const entry = { canvas: c, half: dim / 2 };
+      this._glyphSprites.set(key, entry);
+      return entry;
     }
 
     triggerSpawnBurst(anchorPct, accentColor, enableShockwave = true, enableParticles = true) {
@@ -1029,33 +1058,37 @@
         p.x += p.vx * safeDt;
         p.y += p.vy * safeDt;
         const alpha = Math.sin((p.life / p.maxLife) * Math.PI) * 0.85;
-        const drawColor = p.hue != null ? `hsl(${(p.hue + p.life * 90) % 360}, 95%, 68%)` : p.color;
-        ctx.save();
+        const drawColor = p.hue != null
+          ? `hsl(${Math.round(((p.hue + p.life * 90) % 360) / 15) * 15}, 95%, 68%)`
+          : p.color;
+        const sizePx = Math.max(12, Math.round(p.size / 2) * 2);
+        const sprite = this._getGlyphSprite(p.glyph, drawColor, sizePx);
         ctx.globalAlpha = alpha;
-        ctx.fillStyle = drawColor;
-        ctx.shadowColor = drawColor;
-        ctx.shadowBlur = 10;
-        ctx.font = `700 ${Math.round(p.size)}px "Plus Jakarta Sans", system-ui, sans-serif`;
-        ctx.fillText(p.glyph, p.x, p.y);
-        ctx.restore();
+        if (sprite) {
+          ctx.drawImage(sprite.canvas, p.x - sprite.half, p.y - sprite.half);
+        } else {
+          ctx.fillStyle = drawColor;
+          ctx.font = `700 ${sizePx}px "Plus Jakarta Sans", system-ui, sans-serif`;
+          ctx.fillText(p.glyph, p.x, p.y);
+        }
       }
 
-      for (let i = this.shockwaves.length - 1; i >= 0; i--) {
-        const sw = this.shockwaves[i];
-        sw.r += 230 * safeDt;
-        sw.alpha -= 1.35 * safeDt;
-        if (sw.alpha <= 0 || sw.r >= sw.maxR) {
-          this.shockwaves.splice(i, 1);
-          continue;
-        }
-        ctx.save();
-        ctx.strokeStyle = sw.color;
-        ctx.globalAlpha = Math.max(0, sw.alpha);
+      if (this.shockwaves.length) {
         ctx.lineWidth = 2;
-        ctx.beginPath();
-        ctx.arc(sw.x, sw.y, sw.r, 0, Math.PI * 2);
-        ctx.stroke();
-        ctx.restore();
+        for (let i = this.shockwaves.length - 1; i >= 0; i--) {
+          const sw = this.shockwaves[i];
+          sw.r += 230 * safeDt;
+          sw.alpha -= 1.35 * safeDt;
+          if (sw.alpha <= 0 || sw.r >= sw.maxR) {
+            this.shockwaves.splice(i, 1);
+            continue;
+          }
+          ctx.strokeStyle = sw.color;
+          ctx.globalAlpha = Math.max(0, sw.alpha);
+          ctx.beginPath();
+          ctx.arc(sw.x, sw.y, sw.r, 0, Math.PI * 2);
+          ctx.stroke();
+        }
       }
 
       if (config.spectrumBars !== false) {
@@ -1075,6 +1108,8 @@
           }
         }
 
+        ctx.fillStyle = baseColor;
+        const hasRoundRect = typeof ctx.roundRect === 'function';
         for (let i = 0; i < bars; i++) {
           const centerWeight = 1 - Math.abs(i - bars / 2) / (bars / 2);
           let target = 3;
@@ -1090,21 +1125,19 @@
           this.spectrumHeights[i] += (target - this.spectrumHeights[i]) * Math.min(1, safeDt * 14);
           const h = this.spectrumHeights[i];
 
-          ctx.save();
-          ctx.fillStyle = baseColor;
           ctx.globalAlpha = 0.28 + centerWeight * 0.25;
           const bx = startX + i * (barW + 3);
           const by = this.height - h - 4;
           ctx.beginPath();
-          if (typeof ctx.roundRect === 'function') {
+          if (hasRoundRect) {
             ctx.roundRect(bx, by, barW, h, 3);
           } else {
             ctx.rect(bx, by, barW, h);
           }
           ctx.fill();
-          ctx.restore();
         }
       }
+      ctx.globalAlpha = 1;
     }
 
     destroy() {
@@ -1114,6 +1147,9 @@
       if (this._ro) {
         this._ro.disconnect();
         this._ro = null;
+      }
+      if (this._glyphSprites) {
+        this._glyphSprites.clear();
       }
     }
   }
@@ -1155,6 +1191,12 @@
       this.lastZoneLabel = 'Center';
       this.lastScriptInfo = detectScriptInfo('');
       this.lastClusterCount = 0;
+      this._activeLineEl = null;
+      this._lastProgPct = -1;
+      this._lastColorSet = '';
+      this._lastNextPreviewText = '';
+      this._lastCountdownText = '';
+      this._countdownVisible = false;
     }
 
     getResolvedAccent() {
@@ -1173,6 +1215,12 @@
       this.lastFinishedText = '';
       this.lastFinishedTime = null;
       this._activeWordNodes = [];
+      this._activeLineEl = null;
+      this._lastProgPct = -1;
+      this._lastColorSet = '';
+      this._lastNextPreviewText = '';
+      this._lastCountdownText = '';
+      this._countdownVisible = false;
       if (this.stage) {
         this.stage.querySelectorAll('.stl-line').forEach((el) => el.remove());
       }
@@ -1419,20 +1467,28 @@
       let activeColor = this.getResolvedAccent();
 
       if (idx >= 0) {
-        if (this.countdownEl) {
+        if (this.countdownEl && this._countdownVisible) {
           this.countdownEl.classList.add('hidden');
           this.countdownEl.classList.remove('flex');
+          this._countdownVisible = false;
         }
-        const activeEl = this.stage ? this.stage.querySelector('.stl-line.is-active') : null;
+        const activeEl = (this._activeLineEl && this._activeLineEl.isConnected)
+          ? this._activeLineEl
+          : (this.stage ? this.stage.querySelector('.stl-line.is-active') : null);
+        this._activeLineEl = activeEl;
         if (activeEl) {
           const line = this.lines[idx];
           const dur = Math.max(0.2, line.endTime - line.startTime);
           const norm = Math.min(1, Math.max(0, (effectiveTime - line.startTime) / dur));
           progressPct = norm * 100;
-          activeEl.style.setProperty('--progress', `${progressPct.toFixed(2)}%`);
+          if (Math.abs(progressPct - this._lastProgPct) >= 0.15 || ((progressPct === 0 || progressPct === 100) && progressPct !== this._lastProgPct)) {
+            this._lastProgPct = progressPct;
+            activeEl.style.setProperty('--progress', `${progressPct.toFixed(2)}%`);
+          }
 
           activeColor = this.getActiveColorForLine(idx, effectiveTime);
-          if (this.config.colorMode === 'rgb-cycle') {
+          if (this.config.colorMode === 'rgb-cycle' && activeColor !== this._lastColorSet) {
+            this._lastColorSet = activeColor;
             activeEl.style.setProperty('--line-color', activeColor);
           }
 
@@ -1441,7 +1497,10 @@
               const wInfo = this._activeWordNodes[i];
               const span = Math.max(0.01, wInfo.endPct - wInfo.startPct);
               const wPct = Math.max(0, Math.min(1, (norm - wInfo.startPct) / span)) * 100;
-              wInfo.el.style.setProperty('--word-progress', `${wPct.toFixed(1)}%`);
+              if (wInfo.lastPct == null || Math.abs(wPct - wInfo.lastPct) >= 0.3 || ((wPct === 0 || wPct === 100) && wPct !== wInfo.lastPct)) {
+                wInfo.lastPct = wPct;
+                wInfo.el.style.setProperty('--word-progress', `${wPct.toFixed(1)}%`);
+              }
             }
           }
         }
@@ -1454,18 +1513,27 @@
             if (this.lines[i].endTime <= effectiveTime) prevEnd = this.lines[i].endTime;
           }
           if (upcoming.startTime - prevEnd >= 2.3) {
-            this.countdownEl.classList.remove('hidden');
-            this.countdownEl.classList.add('flex');
-            if (this.countdownLabel) {
-              this.countdownLabel.textContent = `Instrumental · ${remaining.toFixed(1)}s`;
+            if (!this._countdownVisible) {
+              this.countdownEl.classList.remove('hidden');
+              this.countdownEl.classList.add('flex');
+              this._countdownVisible = true;
             }
-          } else {
+            if (this.countdownLabel) {
+              const nextCountdown = `Instrumental · ${remaining.toFixed(1)}s`;
+              if (nextCountdown !== this._lastCountdownText) {
+                this._lastCountdownText = nextCountdown;
+                this.countdownLabel.textContent = nextCountdown;
+              }
+            }
+          } else if (this._countdownVisible) {
             this.countdownEl.classList.add('hidden');
             this.countdownEl.classList.remove('flex');
+            this._countdownVisible = false;
           }
-        } else {
+        } else if (this._countdownVisible) {
           this.countdownEl.classList.add('hidden');
           this.countdownEl.classList.remove('flex');
+          this._countdownVisible = false;
         }
       }
 
@@ -1473,12 +1541,11 @@
         const upcomingLine = idx >= 0
           ? this.lines[idx + 1]
           : this.lines.find((l) => l.startTime > effectiveTime);
-        if (this.config.nextPreview && upcomingLine) {
-          this.nextPreview.textContent = `Up next: “${upcomingLine.text}”`;
-          this.nextPreview.dataset.t = String(upcomingLine.startTime);
-        } else {
-          this.nextPreview.textContent = '';
-          this.nextPreview.dataset.t = '';
+        const nextText = (this.config.nextPreview && upcomingLine) ? `Up next: “${upcomingLine.text}”` : '';
+        if (nextText !== this._lastNextPreviewText) {
+          this._lastNextPreviewText = nextText;
+          this.nextPreview.textContent = nextText;
+          this.nextPreview.dataset.t = upcomingLine ? String(upcomingLine.startTime) : '';
         }
       }
 
@@ -1491,7 +1558,12 @@
       if (exiting.length > 2) {
         exiting.forEach((el, i) => { if (i < exiting.length - 1) el.remove(); });
       }
-      const prev = this.stage.querySelector('.stl-line.is-active');
+      const prev = (this._activeLineEl && this._activeLineEl.isConnected)
+        ? this._activeLineEl
+        : this.stage.querySelector('.stl-line.is-active');
+      this._activeLineEl = null;
+      this._lastProgPct = -1;
+      this._lastColorSet = '';
       if (!prev) return;
       prev.classList.remove('is-active');
       prev.classList.add('is-exiting', `exit-${this.config.exit}`);
@@ -1656,6 +1728,9 @@
       this.lastClusterCount = clusterCounter;
       lineEl.appendChild(motionWrap);
       this.stage.appendChild(lineEl);
+      this._activeLineEl = lineEl;
+      this._lastProgPct = -1;
+      this._lastColorSet = lineColor;
 
       if (!instant && rerollRandom && this.onSpawnBurst) {
         this.onSpawnBurst(this.activeAnchor, lineColor, c);

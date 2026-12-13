@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:math' as math;
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../../models/lyrics.dart';
@@ -167,14 +168,40 @@ class _StageFxPainter extends CustomPainter {
   final _StageFxState state;
   final DynamicLyricsConfig config;
   final Color baseColor;
-  final int repaintTick;
+
+  static final Map<String, TextPainter> _glyphPainterCache = {};
+  final Paint _glowPaint = Paint();
+  final Paint _strokePaint = Paint()
+    ..style = PaintingStyle.stroke
+    ..strokeWidth = 2.0;
+  final Paint _barPaint = Paint();
 
   _StageFxPainter({
     required this.state,
     required this.config,
     required this.baseColor,
-    required this.repaintTick,
-  });
+    required Listenable repaint,
+  }) : super(repaint: repaint);
+
+  static TextPainter _getGlyphPainter(String glyph, int quantSize, Color quantCol) {
+    final key = '$glyph|$quantSize|${quantCol.toARGB32()}';
+    final cached = _glyphPainterCache[key];
+    if (cached != null) return cached;
+    if (_glyphPainterCache.length > 160) _glyphPainterCache.clear();
+    final tp = TextPainter(
+      text: TextSpan(
+        text: glyph,
+        style: TextStyle(
+          color: quantCol,
+          fontSize: quantSize.toDouble(),
+          fontWeight: FontWeight.w700,
+        ),
+      ),
+      textDirection: TextDirection.ltr,
+    )..layout();
+    _glyphPainterCache[key] = tp;
+    return tp;
+  }
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -182,30 +209,31 @@ class _StageFxPainter extends CustomPainter {
 
     for (final p in state.particles) {
       final alpha = (math.sin((p.life / p.maxLife) * math.pi) * 0.85).clamp(0.0, 1.0);
+      if (alpha <= 0.02) continue;
       final Color col = p.hue != null
-          ? HSLColor.fromAHSL(1.0, (p.hue! + p.life * 90.0) % 360.0, 0.95, 0.68).toColor()
+          ? HSLColor.fromAHSL(
+              1.0,
+              (((p.hue! + p.life * 90.0) % 360.0) / 15.0).round() * 15.0 % 360.0,
+              0.95,
+              0.68,
+            ).toColor()
           : p.color;
-      final tp = TextPainter(
-        text: TextSpan(
-          text: p.glyph,
-          style: TextStyle(
-            color: col.withValues(alpha: alpha),
-            fontSize: p.size,
-            fontWeight: FontWeight.w700,
-            shadows: [Shadow(color: col.withValues(alpha: alpha * 0.8), blurRadius: 8)],
-          ),
-        ),
-        textDirection: TextDirection.ltr,
-      )..layout();
+      final quantAlpha = (alpha * 10.0).round() / 10.0;
+      final quantSize = (p.size / 2.0).round() * 2;
+      _glowPaint.color = col.withValues(alpha: quantAlpha * 0.22);
+      canvas.drawCircle(Offset(p.x, p.y), quantSize * 0.52, _glowPaint);
+
+      final tp = _getGlyphPainter(
+        p.glyph,
+        quantSize.clamp(10, 36),
+        col.withValues(alpha: quantAlpha.clamp(0.05, 1.0)),
+      );
       tp.paint(canvas, Offset(p.x - tp.width / 2, p.y - tp.height / 2));
     }
 
     for (final sw in state.shockwaves) {
-      final paint = Paint()
-        ..color = sw.color.withValues(alpha: sw.alpha.clamp(0.0, 1.0))
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = 2.0;
-      canvas.drawCircle(Offset(sw.x, sw.y), sw.r, paint);
+      _strokePaint.color = sw.color.withValues(alpha: sw.alpha.clamp(0.0, 1.0));
+      canvas.drawCircle(Offset(sw.x, sw.y), sw.r, _strokePaint);
     }
 
     if (config.spectrumBars) {
@@ -218,11 +246,10 @@ class _StageFxPainter extends CustomPainter {
         final h = state.spectrumHeights[i];
         final bx = startX + i * (barW + 3.0);
         final by = size.height - h - 4.0;
-        final paint = Paint()
-          ..color = baseColor.withValues(alpha: (0.28 + centerWeight * 0.25).clamp(0.0, 1.0));
+        _barPaint.color = baseColor.withValues(alpha: (0.28 + centerWeight * 0.25).clamp(0.0, 1.0));
         canvas.drawRRect(
           RRect.fromRectAndRadius(Rect.fromLTWH(bx, by, barW, h), const Radius.circular(3)),
-          paint,
+          _barPaint,
         );
       }
     }
@@ -230,7 +257,7 @@ class _StageFxPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant _StageFxPainter oldDelegate) =>
-      oldDelegate.repaintTick != repaintTick || oldDelegate.baseColor != baseColor;
+      oldDelegate.baseColor != baseColor || oldDelegate.config.spectrumBars != config.spectrumBars;
 }
 
 class _GameHudBackgroundPainter extends CustomPainter {
@@ -315,6 +342,7 @@ class DynamicLyricsStageV5 extends StatefulWidget {
   final Track track;
   final LyricsData lyrics;
   final Duration position;
+  final ValueListenable<Duration>? positionListenable;
   final bool isPlaying;
   final int lyricOffsetMs;
   final Color accentColor;
@@ -329,6 +357,7 @@ class DynamicLyricsStageV5 extends StatefulWidget {
     required this.track,
     required this.lyrics,
     required this.position,
+    this.positionListenable,
     required this.isPlaying,
     required this.lyricOffsetMs,
     required this.accentColor,
@@ -348,13 +377,34 @@ class _DynamicLyricsStageV5State extends State<DynamicLyricsStageV5>
   late AnimationController _ticker;
   final _StageFxState _fxState = _StageFxState();
   final math.Random _rng = math.Random();
+  final ValueNotifier<int> _fxTick = ValueNotifier<int>(0);
+  final ValueNotifier<int> _stageTick = ValueNotifier<int>(0);
 
   int _lastTickMs = 0;
-  int _repaintTick = 0;
   int _activeIndex = -1;
   double _lineEnterStartSec = 0.0;
   String _lastFinishedText = '';
   double? _lastFinishedTime;
+
+  List<LyricSegment> _cachedSegments = const [];
+  ScriptInfo _cachedOverallScript = const ScriptInfo(
+    id: 'en',
+    lang: 'en',
+    label: 'Latin / Global Script',
+    isIndic: false,
+  );
+  int _cachedLineIdx = -99;
+  List<String> _cachedWords = const [];
+  List<List<String>> _cachedWordClusters = const [];
+  List<int> _cachedWordWeights = const [];
+  int _cachedTotalWeight = 1;
+  int _cachedLineClusterCount = 0;
+  ScriptInfo _cachedActiveScript = const ScriptInfo(
+    id: 'en',
+    lang: 'en',
+    label: 'Latin / Global Script',
+    isIndic: false,
+  );
 
   String _chosenEntrance = 'wave';
   String _chosenMotion = 'float';
@@ -378,6 +428,17 @@ class _DynamicLyricsStageV5State extends State<DynamicLyricsStageV5>
   @override
   void initState() {
     super.initState();
+    _rebuildSegmentsCache();
+    final initTime = _effectiveTimeSec;
+    for (int i = 0; i < _cachedSegments.length; i++) {
+      if (initTime >= _cachedSegments[i].startTime && initTime < _cachedSegments[i].endTime) {
+        _activeIndex = i;
+        _rebuildActiveLineCache(i);
+        _activateLine(i, _cachedSegments[i], triggerBurst: false);
+        break;
+      }
+    }
+    widget.positionListenable?.addListener(_onExternalPosition);
     _ticker = AnimationController(
       vsync: this,
       duration: const Duration(seconds: 60),
@@ -387,29 +448,86 @@ class _DynamicLyricsStageV5State extends State<DynamicLyricsStageV5>
     }
   }
 
+  void _rebuildSegmentsCache() {
+    _cachedSegments = DynamicLyricsConfig.normalizeSyncedLines(
+      widget.lyrics.synced,
+      widget.track.durationSec,
+    );
+    _cachedOverallScript = DynamicLyricsConfig.detectScriptInfo(
+      _cachedSegments.isNotEmpty
+          ? _cachedSegments.map((s) => s.text).join(' ')
+          : (widget.lyrics.plain ?? ''),
+    );
+    _cachedLineIdx = -99;
+    _rebuildActiveLineCache(_activeIndex);
+  }
+
+  void _rebuildActiveLineCache(int idx) {
+    if (idx == _cachedLineIdx) return;
+    _cachedLineIdx = idx;
+    if (idx < 0 || idx >= _cachedSegments.length) {
+      _cachedWords = const [];
+      _cachedWordClusters = const [];
+      _cachedWordWeights = const [];
+      _cachedTotalWeight = 1;
+      _cachedLineClusterCount = 0;
+      _cachedActiveScript = _cachedOverallScript;
+      return;
+    }
+    final text = _cachedSegments[idx].text;
+    _cachedActiveScript = DynamicLyricsConfig.detectScriptInfo(text);
+    _cachedWords = text.split(RegExp(r'\s+')).where((w) => w.isNotEmpty).toList();
+    _cachedWordClusters = _cachedWords
+        .map((w) => DynamicLyricsConfig.segmentScriptClusters(w))
+        .toList();
+    _cachedWordWeights = _cachedWordClusters
+        .map((cl) => math.max(2, cl.length + 1))
+        .toList();
+    _cachedTotalWeight = _cachedWordWeights.fold<int>(0, (a, b) => a + b).clamp(1, 999999);
+    _cachedLineClusterCount = _cachedWordClusters.fold<int>(0, (s, cl) => s + cl.length);
+  }
+
+  void _onExternalPosition() {
+    if (!mounted || !widget.lowResourceMode) return;
+    _stageTick.value++;
+  }
+
   @override
   void didUpdateWidget(covariant DynamicLyricsStageV5 oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (oldWidget.positionListenable != widget.positionListenable) {
+      oldWidget.positionListenable?.removeListener(_onExternalPosition);
+      widget.positionListenable?.addListener(_onExternalPosition);
+    }
     if (widget.lowResourceMode && _ticker.isAnimating) {
       _ticker.stop();
     } else if (!widget.lowResourceMode && !_ticker.isAnimating) {
       _ticker.repeat();
     }
-    if (oldWidget.track.id != widget.track.id || oldWidget.lyrics != widget.lyrics) {
+    if (oldWidget.track.id != widget.track.id ||
+        oldWidget.track.durationSec != widget.track.durationSec ||
+        oldWidget.lyrics != widget.lyrics) {
       _activeIndex = -1;
       _lastFinishedText = '';
       _lastFinishedTime = null;
+      _rebuildSegmentsCache();
     }
   }
 
   @override
   void dispose() {
+    widget.positionListenable?.removeListener(_onExternalPosition);
     _ticker.dispose();
+    _fxTick.dispose();
+    _stageTick.dispose();
     super.dispose();
   }
 
   double get _effectiveTimeSec =>
-      (widget.position.inMilliseconds + widget.lyricOffsetMs + widget.config.syncOffsetMs) / 1000.0;
+      ((widget.positionListenable?.value ?? widget.position).inMilliseconds +
+          widget.lyricOffsetMs +
+          widget.config.syncOffsetMs) /
+      1000.0;
 
   Color _parseHexOrFallback(String hex, Color fallback) {
     final clean = hex.trim().replaceFirst('#', '');
@@ -562,10 +680,7 @@ class _DynamicLyricsStageV5State extends State<DynamicLyricsStageV5>
     final dt = _lastTickMs == 0 ? 0.016 : (nowMs - _lastTickMs) / 1000.0;
     _lastTickMs = nowMs;
 
-    final segments = DynamicLyricsConfig.normalizeSyncedLines(
-      widget.lyrics.synced,
-      widget.track.durationSec,
-    );
+    final segments = _cachedSegments;
     final effTime = _effectiveTimeSec;
 
     int nextIdx = -1;
@@ -576,12 +691,14 @@ class _DynamicLyricsStageV5State extends State<DynamicLyricsStageV5>
       }
     }
 
-    if (nextIdx != _activeIndex) {
+    final lineChanged = nextIdx != _activeIndex;
+    if (lineChanged) {
       if (_activeIndex >= 0 && _activeIndex < segments.length) {
         _lastFinishedText = segments[_activeIndex].text;
         _lastFinishedTime = segments[_activeIndex].startTime;
       }
       _activeIndex = nextIdx;
+      _rebuildActiveLineCache(nextIdx);
       _activateLine(
         nextIdx,
         nextIdx >= 0 ? segments[nextIdx] : null,
@@ -599,16 +716,15 @@ class _DynamicLyricsStageV5State extends State<DynamicLyricsStageV5>
       nowMs / 1000.0,
     );
 
-    if (mounted) {
-      setState(() => _repaintTick++);
+    _fxTick.value++;
+    _stageTick.value++;
+    if (lineChanged && mounted) {
+      setState(() {});
     }
   }
 
   void _rerollNow() {
-    final segments = DynamicLyricsConfig.normalizeSyncedLines(
-      widget.lyrics.synced,
-      widget.track.durationSec,
-    );
+    final segments = _cachedSegments;
     if (widget.config.layout != 'random-spawn') {
       widget.onConfigChanged(
         widget.config.copyWith(layout: 'random-spawn', presetName: 'Spatial Roulette'),
@@ -616,7 +732,9 @@ class _DynamicLyricsStageV5State extends State<DynamicLyricsStageV5>
       );
     } else if (_activeIndex >= 0 && _activeIndex < segments.length) {
       _activateLine(_activeIndex, segments[_activeIndex], triggerBurst: true);
-      setState(() => _repaintTick++);
+      _fxTick.value++;
+      _stageTick.value++;
+      setState(() {});
     }
   }
 
@@ -817,10 +935,9 @@ class _DynamicLyricsStageV5State extends State<DynamicLyricsStageV5>
 
     final shadows = <Shadow>[];
     if (c.glowStrength == 'soft') {
-      shadows.add(Shadow(color: liveColor.withValues(alpha: 0.45), blurRadius: 14));
+      shadows.add(Shadow(color: liveColor.withValues(alpha: 0.45), blurRadius: 8));
     } else if (c.glowStrength == 'strong') {
-      shadows.add(Shadow(color: liveColor.withValues(alpha: 0.72), blurRadius: 22));
-      shadows.add(Shadow(color: liveColor.withValues(alpha: 0.35), blurRadius: 36));
+      shadows.add(Shadow(color: liveColor.withValues(alpha: 0.65), blurRadius: 11));
     }
     if (c.outline && !isIndic) {
       shadows.addAll(const [
@@ -844,10 +961,7 @@ class _DynamicLyricsStageV5State extends State<DynamicLyricsStageV5>
   Widget build(BuildContext context) {
     final c = widget.config;
     final resolvedAccent = _resolvedAccent();
-    final segments = DynamicLyricsConfig.normalizeSyncedLines(
-      widget.lyrics.synced,
-      widget.track.durationSec,
-    );
+    final segments = _cachedSegments;
     final effTime = _effectiveTimeSec;
 
     // Sync active line when lowResourceMode disables ticker
@@ -861,61 +975,26 @@ class _DynamicLyricsStageV5State extends State<DynamicLyricsStageV5>
       }
       if (idx != _activeIndex) {
         _activeIndex = idx;
+        _rebuildActiveLineCache(idx);
         _activateLine(idx, idx >= 0 ? segments[idx] : null, triggerBurst: false);
       }
     }
 
     final activeSeg =
         (_activeIndex >= 0 && _activeIndex < segments.length) ? segments[_activeIndex] : null;
-    final liveColor = _lineColor(_activeIndex >= 0 ? _activeIndex : 0, effTime);
-    final scriptInfo = activeSeg != null
-        ? DynamicLyricsConfig.detectScriptInfo(activeSeg.text)
-        : DynamicLyricsConfig.detectScriptInfo(
-            segments.isNotEmpty ? segments.map((s) => s.text).join(' ') : (widget.lyrics.plain ?? ''),
-          );
-
-    int clusterCount = 0;
-    if (activeSeg != null) {
-      for (final w in activeSeg.text.split(RegExp(r'\s+')).where((x) => x.isNotEmpty)) {
-        clusterCount += DynamicLyricsConfig.segmentScriptClusters(w).length;
-      }
-    }
-
-    double lineProgress = 0.0;
-    if (activeSeg != null) {
-      final dur = math.max(0.2, activeSeg.endTime - activeSeg.startTime);
-      lineProgress = ((effTime - activeSeg.startTime) / dur).clamp(0.0, 1.0);
-    }
-
-    // Check instrumental countdown (> 2.3s gap)
-    double? countdownRem;
-    if (activeSeg == null && c.countdown && segments.isNotEmpty) {
-      final upcoming = segments.where((s) => s.startTime > effTime).firstOrNull;
-      if (upcoming != null && (upcoming.startTime - effTime) > 0.35) {
-        double prevEnd = 0.0;
-        for (final s in segments) {
-          if (s.endTime <= effTime) prevEnd = s.endTime;
-        }
-        if (upcoming.startTime - prevEnd >= 2.3) {
-          countdownRem = upcoming.startTime - effTime;
-        }
-      }
-    }
+    final scriptInfo = activeSeg != null ? _cachedActiveScript : _cachedOverallScript;
+    final clusterCount = activeSeg != null ? _cachedLineClusterCount : 0;
 
     final upcomingLine = _activeIndex >= 0
         ? (_activeIndex + 1 < segments.length ? segments[_activeIndex + 1] : null)
         : segments.where((s) => s.startTime > effTime).firstOrNull;
 
-    final nowSec = DateTime.now().millisecondsSinceEpoch / 1000.0;
-    final entDurSec = c.entranceDurMs / 1000.0;
-    final entT = ((nowSec - _lineEnterStartSec) / entDurSec).clamp(0.0, 1.0);
     final curve = Cubic(
       c.bezier[0].clamp(0.0, 1.0),
       c.bezier[1].clamp(-0.6, 1.8),
       c.bezier[2].clamp(0.0, 1.0),
       c.bezier[3].clamp(-0.6, 1.8),
     );
-    final easedT = widget.lowResourceMode ? 1.0 : curve.transform(entT);
 
     return LayoutBuilder(
       builder: (_, constraints) {
@@ -927,18 +1006,22 @@ class _DynamicLyricsStageV5State extends State<DynamicLyricsStageV5>
             children: [
               if (c.backdropMode == 'hud')
                 Positioned.fill(
-                  child: CustomPaint(painter: _GameHudBackgroundPainter()),
+                  child: RepaintBoundary(
+                    child: CustomPaint(painter: _GameHudBackgroundPainter()),
+                  ),
                 ),
 
               if (!widget.lowResourceMode)
                 Positioned.fill(
                   child: IgnorePointer(
-                    child: CustomPaint(
-                      painter: _StageFxPainter(
-                        state: _fxState,
-                        config: c,
-                        baseColor: resolvedAccent,
-                        repaintTick: _repaintTick,
+                    child: RepaintBoundary(
+                      child: CustomPaint(
+                        painter: _StageFxPainter(
+                          state: _fxState,
+                          config: c,
+                          baseColor: resolvedAccent,
+                          repaint: _fxTick,
+                        ),
                       ),
                     ),
                   ),
@@ -963,10 +1046,22 @@ class _DynamicLyricsStageV5State extends State<DynamicLyricsStageV5>
                             dotColor: const Color(0xFF34D399),
                           ),
                           const SizedBox(width: 6),
-                          _telemetryPill(
-                            text:
-                                '${c.presetName} • $_zoneLabel • ${DynamicLyricsConfig.formatLabel(_chosenEntrance)} + ${DynamicLyricsConfig.formatLabel(_chosenMotion)} | ${(lineProgress * 100).round()}%',
-                            dotColor: liveColor,
+                          ValueListenableBuilder<int>(
+                            valueListenable: _stageTick,
+                            builder: (_, _, _) {
+                              final curTime = _effectiveTimeSec;
+                              double curProgress = 0.0;
+                              if (activeSeg != null) {
+                                final dur = math.max(0.2, activeSeg.endTime - activeSeg.startTime);
+                                curProgress = ((curTime - activeSeg.startTime) / dur).clamp(0.0, 1.0);
+                              }
+                              final curColor = _lineColor(_activeIndex >= 0 ? _activeIndex : 0, curTime);
+                              return _telemetryPill(
+                                text:
+                                    '${c.presetName} • $_zoneLabel • ${DynamicLyricsConfig.formatLabel(_chosenEntrance)} + ${DynamicLyricsConfig.formatLabel(_chosenMotion)} | ${(curProgress * 100).round()}%',
+                                dotColor: curColor,
+                              );
+                            },
                           ),
                         ],
                       ),
@@ -1025,95 +1120,126 @@ class _DynamicLyricsStageV5State extends State<DynamicLyricsStageV5>
                               style: TextStyle(color: AppTheme.muted, fontSize: 14),
                             ),
                           ))
-                    : Stack(
-                        fit: StackFit.expand,
-                        children: [
-                          if (c.prevGhost &&
-                              _lastFinishedText.isNotEmpty &&
-                              c.layout != 'random-spawn' &&
-                              activeSeg != null)
-                            Positioned(
-                              top: 14,
-                              left: 20,
-                              right: 20,
-                              child: GestureDetector(
-                                onTap: () {
-                                  if (_lastFinishedTime != null) {
-                                    final ms = (_lastFinishedTime! * 1000 -
-                                            widget.lyricOffsetMs -
-                                            c.syncOffsetMs)
-                                        .round()
-                                        .clamp(0, 86400000);
-                                    widget.onSeek(Duration(milliseconds: ms));
+                    : RepaintBoundary(
+                        child: ValueListenableBuilder<int>(
+                          valueListenable: _stageTick,
+                          builder: (_, _, _) {
+                                  final curTime = _effectiveTimeSec;
+                                  final curActiveSeg = (_activeIndex >= 0 && _activeIndex < segments.length)
+                                      ? segments[_activeIndex]
+                                      : null;
+                                  final curLiveColor = _lineColor(_activeIndex >= 0 ? _activeIndex : 0, curTime);
+                                  double curLineProgress = 0.0;
+                                  if (curActiveSeg != null) {
+                                    final dur = math.max(0.2, curActiveSeg.endTime - curActiveSeg.startTime);
+                                    curLineProgress = ((curTime - curActiveSeg.startTime) / dur).clamp(0.0, 1.0);
                                   }
-                                },
-                                child: Text(
-                                  _lastFinishedText,
-                                  textAlign: TextAlign.center,
-                                  maxLines: 2,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: TextStyle(
-                                    color: Colors.white.withValues(alpha: 0.35),
-                                    fontSize: 15 * c.fontScale,
-                                    fontWeight: FontWeight.w600,
-                                  ),
-                                ),
-                              ),
-                            ),
+                                  double? curCountdownRem;
+                                  if (curActiveSeg == null && c.countdown && segments.isNotEmpty) {
+                                    final upcoming = segments.where((s) => s.startTime > curTime).firstOrNull;
+                                    if (upcoming != null && (upcoming.startTime - curTime) > 0.35) {
+                                      double prevEnd = 0.0;
+                                      for (final s in segments) {
+                                        if (s.endTime <= curTime) prevEnd = s.endTime;
+                                      }
+                                      if (upcoming.startTime - prevEnd >= 2.3) {
+                                        curCountdownRem = upcoming.startTime - curTime;
+                                      }
+                                    }
+                                  }
+                                  final nowSec = DateTime.now().millisecondsSinceEpoch / 1000.0;
+                                  final entDurSec = c.entranceDurMs / 1000.0;
+                                  final entT = ((nowSec - _lineEnterStartSec) / entDurSec).clamp(0.0, 1.0);
+                                  final easedT = widget.lowResourceMode ? 1.0 : curve.transform(entT);
 
-                          if (countdownRem != null)
-                            Center(
-                              child: Container(
-                                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-                                decoration: BoxDecoration(
-                                  color: Colors.black.withValues(alpha: 0.45),
-                                  borderRadius: BorderRadius.circular(999),
-                                  border: Border.all(color: Colors.white.withValues(alpha: 0.14)),
-                                ),
-                                child: Row(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    for (int d = 0; d < 3; d++) ...[
-                                      Container(
-                                        width: 7,
-                                        height: 7,
-                                        margin: const EdgeInsets.symmetric(horizontal: 2.5),
-                                        decoration: BoxDecoration(
-                                          shape: BoxShape.circle,
-                                          color: resolvedAccent.withValues(
-                                            alpha: 0.45 +
-                                                0.55 *
-                                                    math.sin(nowSec * 5.0 - d * 0.9).abs(),
+                                  return Stack(
+                                    fit: StackFit.expand,
+                                    children: [
+                                      if (c.prevGhost &&
+                                          _lastFinishedText.isNotEmpty &&
+                                          c.layout != 'random-spawn' &&
+                                          curActiveSeg != null)
+                                        Positioned(
+                                          top: 14,
+                                          left: 20,
+                                          right: 20,
+                                          child: GestureDetector(
+                                            onTap: () {
+                                              if (_lastFinishedTime != null) {
+                                                final ms = (_lastFinishedTime! * 1000 -
+                                                        widget.lyricOffsetMs -
+                                                        c.syncOffsetMs)
+                                                    .round()
+                                                    .clamp(0, 86400000);
+                                                widget.onSeek(Duration(milliseconds: ms));
+                                              }
+                                            },
+                                            child: Text(
+                                              _lastFinishedText,
+                                              textAlign: TextAlign.center,
+                                              maxLines: 2,
+                                              overflow: TextOverflow.ellipsis,
+                                              style: TextStyle(
+                                                color: Colors.white.withValues(alpha: 0.35),
+                                                fontSize: 15 * c.fontScale,
+                                                fontWeight: FontWeight.w600,
+                                              ),
+                                            ),
                                           ),
                                         ),
-                                      ),
+                                      if (curCountdownRem != null)
+                                        Center(
+                                          child: Container(
+                                            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                                            decoration: BoxDecoration(
+                                              color: Colors.black.withValues(alpha: 0.45),
+                                              borderRadius: BorderRadius.circular(999),
+                                              border: Border.all(color: Colors.white.withValues(alpha: 0.14)),
+                                            ),
+                                            child: Row(
+                                              mainAxisSize: MainAxisSize.min,
+                                              children: [
+                                                for (int d = 0; d < 3; d++)
+                                                  Container(
+                                                    width: 7,
+                                                    height: 7,
+                                                    margin: const EdgeInsets.symmetric(horizontal: 2.5),
+                                                    decoration: BoxDecoration(
+                                                      shape: BoxShape.circle,
+                                                      color: resolvedAccent.withValues(
+                                                        alpha: 0.45 +
+                                                            0.55 * math.sin(nowSec * 5.0 - d * 0.9).abs(),
+                                                      ),
+                                                    ),
+                                                  ),
+                                                const SizedBox(width: 8),
+                                                Text(
+                                                  'Instrumental · ${curCountdownRem.toStringAsFixed(1)}s',
+                                                  style: const TextStyle(
+                                                    color: AppTheme.text,
+                                                    fontSize: 12.5,
+                                                    fontWeight: FontWeight.w600,
+                                                  ),
+                                                ),
+                                              ],
+                                            ),
+                                          ),
+                                        ),
+                                      if (curActiveSeg != null)
+                                        _buildActiveLineOverlay(
+                                          curActiveSeg,
+                                          scriptInfo,
+                                          curLiveColor,
+                                          curLineProgress,
+                                          entT,
+                                          easedT,
+                                          nowSec,
+                                        ),
                                     ],
-                                    const SizedBox(width: 8),
-                                    Text(
-                                      'Instrumental · ${countdownRem.toStringAsFixed(1)}s',
-                                      style: const TextStyle(
-                                        color: AppTheme.text,
-                                        fontSize: 12.5,
-                                        fontWeight: FontWeight.w600,
-                                      ),
-                                    ),
-                                  ],
-                                ),
+                                  );
+                                },
                               ),
                             ),
-
-                          if (activeSeg != null)
-                            _buildActiveLineOverlay(
-                              activeSeg,
-                              scriptInfo,
-                              liveColor,
-                              lineProgress,
-                              entT,
-                              easedT,
-                              nowSec,
-                            ),
-                        ],
-                      ),
               ),
 
               // Next Line Preview Footer (tap to seek)
@@ -1249,15 +1375,25 @@ class _DynamicLyricsStageV5State extends State<DynamicLyricsStageV5>
       );
     }
 
-    final words = seg.text.split(RegExp(r'\s+')).where((w) => w.isNotEmpty).toList();
-    final wordClusters =
-        words.map((w) => DynamicLyricsConfig.segmentScriptClusters(w)).toList();
-    final weights = wordClusters.map((cl) => math.max(2, cl.length + 1)).toList();
-    final totalW = weights.fold<int>(0, (a, b) => a + b).clamp(1, 999999);
+    final words = _cachedLineIdx == _activeIndex
+        ? _cachedWords
+        : seg.text.split(RegExp(r'\s+')).where((w) => w.isNotEmpty).toList();
+    final wordClusters = _cachedLineIdx == _activeIndex
+        ? _cachedWordClusters
+        : words.map((w) => DynamicLyricsConfig.segmentScriptClusters(w)).toList();
+    final weights = _cachedLineIdx == _activeIndex
+        ? _cachedWordWeights
+        : wordClusters.map((cl) => math.max(2, cl.length + 1)).toList();
+    final totalW = _cachedLineIdx == _activeIndex
+        ? _cachedTotalWeight
+        : weights.fold<int>(0, (a, b) => a + b).clamp(1, 999999);
     int accW = 0;
     int runningClusterIdx = 0;
 
     final baseStyle = _baseLyricTextStyle(liveColor, scriptInfo.isIndic);
+    final totalCharLen = _cachedLineIdx == _activeIndex
+        ? _cachedLineClusterCount
+        : words.fold<int>(0, (s, w) => s + w.length);
 
     final wordWidgets = <Widget>[];
     for (int wIdx = 0; wIdx < words.length; wIdx++) {
@@ -1294,13 +1430,28 @@ class _DynamicLyricsStageV5State extends State<DynamicLyricsStageV5>
         wScale = 1.12 - norm.abs() * 0.16;
       }
 
+      final Color wordSolidColor;
+      if (c.karaokeFill && c.colorMode != 'rainbow-flow') {
+        if (wordProg >= 0.999) {
+          wordSolidColor = liveColor;
+        } else if (wordProg <= 0.001) {
+          wordSolidColor = Colors.white.withValues(alpha: 0.42);
+        } else {
+          wordSolidColor = Colors.white;
+        }
+      } else if (c.colorMode != 'solid' && c.colorMode != 'rainbow-flow') {
+        wordSolidColor = liveColor;
+      } else {
+        wordSolidColor = Colors.white;
+      }
+
       final clusterSpans = <InlineSpan>[];
       for (int cIdx = 0; cIdx < clusters.length; cIdx++) {
         final cl = clusters[cIdx];
         final gIdx = runningClusterIdx++;
         double clAlpha = 1.0;
         if (_chosenEntrance == 'typewriter' && !widget.lowResourceMode) {
-          final threshold = (gIdx / math.max(1, words.fold<int>(0, (s, w) => s + w.length))) * 0.85;
+          final threshold = (gIdx / math.max(1, totalCharLen)) * 0.85;
           clAlpha = entT >= threshold ? 1.0 : 0.0;
         } else if ((_chosenEntrance == 'wave' || _chosenEntrance == 'wave-down') &&
             !widget.lowResourceMode) {
@@ -1312,7 +1463,7 @@ class _DynamicLyricsStageV5State extends State<DynamicLyricsStageV5>
           TextSpan(
             text: cl,
             style: baseStyle.copyWith(
-              color: Colors.white.withValues(alpha: clAlpha),
+              color: wordSolidColor.withValues(alpha: wordSolidColor.a * clAlpha),
               fontSize: baseStyle.fontSize! * wScale,
             ),
           ),
@@ -1331,7 +1482,7 @@ class _DynamicLyricsStageV5State extends State<DynamicLyricsStageV5>
           blendMode: BlendMode.srcIn,
           child: wordWidget,
         );
-      } else if (c.karaokeFill) {
+      } else if (c.karaokeFill && wordProg > 0.001 && wordProg < 0.999) {
         wordWidget = ShaderMask(
           shaderCallback: (bounds) {
             final p = wordProg.clamp(0.0, 1.0);
@@ -1346,11 +1497,6 @@ class _DynamicLyricsStageV5State extends State<DynamicLyricsStageV5>
             ).createShader(bounds);
           },
           blendMode: BlendMode.srcIn,
-          child: wordWidget,
-        );
-      } else if (c.colorMode != 'solid') {
-        wordWidget = ColorFiltered(
-          colorFilter: ColorFilter.mode(liveColor, BlendMode.modulate),
           child: wordWidget,
         );
       }

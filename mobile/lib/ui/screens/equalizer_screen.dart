@@ -198,9 +198,12 @@ class _EqualizerScreenState extends State<EqualizerScreen> {
                   color: accent.withValues(alpha: 0.16),
                   borderRadius: BorderRadius.circular(999),
                 ),
-                child: Text(
-                  _formatAzimuth(player.djAzimuthRad, player.dj8DMode),
-                  style: TextStyle(color: theme.accentLight, fontSize: 11, fontWeight: FontWeight.w800),
+                child: ValueListenableBuilder<double>(
+                  valueListenable: player.djAzimuthListenable,
+                  builder: (_, angleRad, _) => Text(
+                    _formatAzimuth(angleRad, player.dj8DMode),
+                    style: TextStyle(color: theme.accentLight, fontSize: 11, fontWeight: FontWeight.w800),
+                  ),
                 ),
               ),
             ],
@@ -234,11 +237,16 @@ class _EqualizerScreenState extends State<EqualizerScreen> {
                 child: SizedBox(
                   width: 210,
                   height: 210,
-                  child: CustomPaint(
-                    painter: _DjRadarPainter(
-                      angleRad: player.djAzimuthRad,
-                      isActive: player.dj8DMode != 'off',
-                      accent: accent,
+                  child: RepaintBoundary(
+                    child: ValueListenableBuilder<double>(
+                      valueListenable: player.djAzimuthListenable,
+                      builder: (_, angleRad, _) => CustomPaint(
+                        painter: _DjRadarPainter(
+                          angleRad: angleRad,
+                          isActive: player.dj8DMode != 'off',
+                          accent: accent,
+                        ),
+                      ),
                     ),
                   ),
                 ),

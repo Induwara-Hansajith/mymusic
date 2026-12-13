@@ -25,7 +25,7 @@ class GlassContainer extends StatelessWidget {
     this.borderRadius = 14,
     this.borderColor,
     this.backgroundColor,
-    this.blur = true,
+    this.blur = false,
   });
 
   @override
@@ -60,7 +60,7 @@ class GlassContainer extends StatelessWidget {
       tint: backgroundColor,
       borderColor: borderColor,
       enableBlur: blur && !lowRes,
-      blurSigma: 18,
+      blurSigma: 12,
       padding: padding,
       child: Material(
         type: MaterialType.transparency,
@@ -504,9 +504,11 @@ Future<void> showTrackContextSheet(
       if (legacy || lowRes) return sheet;
       return ClipRRect(
         borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
-        child: BackdropFilter(
-          filter: ui.ImageFilter.blur(sigmaX: 24, sigmaY: 24),
-          child: sheet,
+        child: RepaintBoundary(
+          child: BackdropFilter(
+            filter: ui.ImageFilter.blur(sigmaX: 12, sigmaY: 12),
+            child: sheet,
+          ),
         ),
       );
     },

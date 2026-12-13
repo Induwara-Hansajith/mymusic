@@ -1463,12 +1463,11 @@ const content = $('#content');
 function set(html, opts = {}) {
   content.innerHTML = html;
   if (!opts || opts.keepScroll !== true) content.scrollTop = 0;
+  content.classList.remove('view-enter');
   if (!opts || opts.animate !== false) {
-    content.classList.remove('view-enter');
-    void content.offsetWidth;
-    content.classList.add('view-enter');
-  } else {
-    content.classList.remove('view-enter');
+    requestAnimationFrame(() => {
+      if (content) content.classList.add('view-enter');
+    });
   }
 }
 
@@ -3785,6 +3784,12 @@ function vizInit() {
   btn.title = 'Visualizer: ' + vizS.mode;
   btn.classList.toggle('on', vizS.mode !== 'off');
   vizResize();
+  if (typeof ResizeObserver !== 'undefined' && !vizS._ro) {
+    vizS._ro = new ResizeObserver(() => vizResize());
+    vizS._ro.observe(vizCanvas);
+    const pb = $('#pb-liquid-canvas');
+    if (pb) vizS._ro.observe(pb);
+  }
 }
 
 function cycleViz() {
@@ -3820,6 +3825,16 @@ let pbVizCanvas = null;
 let pbVizCtx = null;
 let pbVizW = 0, pbVizH = 0;
 const pbDroplets = [];
+const vizGradCache = {
+  pbBack: null, pbBackKey: '',
+  pbFront: null, pbFrontKey: '',
+  pbCrest: null, pbCrestKey: '',
+  liq1: null, liq1Key: '',
+  liq2: null, liq2Key: '',
+  liqStroke: null, liqStrokeKey: '',
+  bars: null, barsKey: ''
+};
+let _fsArtworkWrapEl = null;
 
 function pbVizResize() {
   if (!pbVizCanvas) pbVizCanvas = $('#pb-liquid-canvas');
@@ -3831,6 +3846,9 @@ function pbVizResize() {
   pbVizCanvas.width = Math.max(1, Math.round(pbVizW * dpr));
   pbVizCanvas.height = Math.max(1, Math.round(pbVizH * dpr));
   pbVizCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  vizGradCache.pbBackKey = '';
+  vizGradCache.pbFrontKey = '';
+  vizGradCache.pbCrestKey = '';
 }
 
 // Taps the playing audio for spectrum data without ever routing the audible
@@ -3882,7 +3900,7 @@ function vizStop() {
   if (pbVizCtx && pbVizCanvas) {
     pbVizCtx.clearRect(0, 0, pbVizW, pbVizH);
   }
-  document.documentElement.style.setProperty('--bass', '0');
+  if (_fsArtworkWrapEl) _fsArtworkWrapEl.style.transform = 'scale(1) translate3d(0, 0, 0)';
 }
 
 // pseudo-spectrum used when the real one can't be tapped (cross-origin media)
@@ -3904,8 +3922,8 @@ function simBands(t) {
 
 function vizFrame(ts) {
   vizS.raf = requestAnimationFrame(vizFrame);
+  if (document.hidden) return;
   const t = ts / 1000;
-  if (vizCanvas.clientWidth !== vizS.w || vizCanvas.clientHeight !== vizS.h) vizResize();
   const playing = S.playing && !audio.paused;
 
   if (vizS.analyser && !vizS.sim) {
@@ -3943,7 +3961,13 @@ function vizFrame(ts) {
   let bass = 0;
   for (let i = 0; i < 10; i++) bass += prev[i];
   bass /= 10;
-  document.documentElement.style.setProperty('--bass', bass.toFixed(3));
+
+  if (S.fsOpen && S.fsTab === 'stage') {
+    if (!_fsArtworkWrapEl) _fsArtworkWrapEl = $('.fs-artwork-wrap');
+    if (_fsArtworkWrapEl) {
+      _fsArtworkWrapEl.style.transform = `scale(${(1 + bass * 0.035).toFixed(4)}) translate3d(0, 0, 0)`;
+    }
+  }
 
   // Smoothly interpolate visualizer palette towards song theme hues
   if (vizS.targetHue != null) {
@@ -3961,6 +3985,9 @@ function vizFrame(ts) {
 
   if (!playing) { if (++vizS.idleFrames > 90) { vizStop(); return; } }
   else vizS.idleFrames = 0;
+
+  // Fullscreen overlay covers the entire window; skip drawing occluded background visualizers.
+  if (S.fsOpen) return;
 
   const w = vizS.w, h = vizS.h;
   if (vizS.mode !== 'off') {
@@ -3982,10 +4009,6 @@ function drawPlayerbarLiquid(t, bass, playing) {
   if (!pbVizCanvas) return;
   if (!pbVizCtx) pbVizCtx = pbVizCanvas.getContext('2d');
 
-  if (pbVizCanvas.clientWidth !== pbVizW || pbVizCanvas.clientHeight !== pbVizH) {
-    pbVizResize();
-  }
-
   const w = pbVizW, h = pbVizH;
   if (w <= 0 || h <= 0) return;
 
@@ -3993,10 +4016,10 @@ function drawPlayerbarLiquid(t, bass, playing) {
 
   const N = vizS.N || 72;
   const prev = vizS.prev;
-  const h1 = vizS.hue != null ? vizS.hue : ACC_DEFAULT_HUE;
-  const h2 = vizS.hueSecondary != null ? vizS.hueSecondary : (h1 + 40);
+  const h1 = Math.round(vizS.hue != null ? vizS.hue : ACC_DEFAULT_HUE);
+  const h2 = Math.round(vizS.hueSecondary != null ? vizS.hueSecondary : (h1 + 40));
 
-  // Layer 1: Ambient back wave (secondary hue, slower, wider undulating flow)
+  // Layer 1: Ambient back wave
   pbVizCtx.beginPath();
   pbVizCtx.moveTo(0, h);
   const steps1 = 32;
@@ -4012,14 +4035,19 @@ function drawPlayerbarLiquid(t, bass, playing) {
   pbVizCtx.lineTo(w, h);
   pbVizCtx.closePath();
 
-  const gradBack = pbVizCtx.createLinearGradient(0, h * 0.25, 0, h);
-  gradBack.addColorStop(0, `hsla(${h2}, 85%, 58%, 0.18)`);
-  gradBack.addColorStop(0.5, `hsla(${h2}, 75%, 45%, 0.09)`);
-  gradBack.addColorStop(1, `hsla(${h1}, 70%, 25%, 0.02)`);
-  pbVizCtx.fillStyle = gradBack;
+  const backKey = `${w}_${h}_${h1}_${h2}`;
+  if (vizGradCache.pbBackKey !== backKey) {
+    const gradBack = pbVizCtx.createLinearGradient(0, h * 0.25, 0, h);
+    gradBack.addColorStop(0, `hsla(${h2}, 85%, 58%, 0.18)`);
+    gradBack.addColorStop(0.5, `hsla(${h2}, 75%, 45%, 0.09)`);
+    gradBack.addColorStop(1, `hsla(${h1}, 70%, 25%, 0.02)`);
+    vizGradCache.pbBack = gradBack;
+    vizGradCache.pbBackKey = backKey;
+  }
+  pbVizCtx.fillStyle = vizGradCache.pbBack;
   pbVizCtx.fill();
 
-  // Layer 2: Dynamic front liquid wave (primary hue, sharp reactive crest)
+  // Layer 2: Dynamic front liquid wave
   pbVizCtx.beginPath();
   pbVizCtx.moveTo(0, h);
   const steps2 = 48;
@@ -4038,14 +4066,18 @@ function drawPlayerbarLiquid(t, bass, playing) {
   pbVizCtx.lineTo(w, h);
   pbVizCtx.closePath();
 
-  const gradFront = pbVizCtx.createLinearGradient(0, h * 0.2, 0, h);
-  gradFront.addColorStop(0, `hsla(${h1}, 90%, 65%, 0.28)`);
-  gradFront.addColorStop(0.4, `hsla(${h1}, 80%, 50%, 0.14)`);
-  gradFront.addColorStop(1, `hsla(${h2}, 75%, 35%, 0.03)`);
-  pbVizCtx.fillStyle = gradFront;
+  if (vizGradCache.pbFrontKey !== backKey) {
+    const gradFront = pbVizCtx.createLinearGradient(0, h * 0.2, 0, h);
+    gradFront.addColorStop(0, `hsla(${h1}, 90%, 65%, 0.28)`);
+    gradFront.addColorStop(0.4, `hsla(${h1}, 80%, 50%, 0.14)`);
+    gradFront.addColorStop(1, `hsla(${h2}, 75%, 35%, 0.03)`);
+    vizGradCache.pbFront = gradFront;
+    vizGradCache.pbFrontKey = backKey;
+  }
+  pbVizCtx.fillStyle = vizGradCache.pbFront;
   pbVizCtx.fill();
 
-  // Layer 3: Illuminated neon liquid crest with smooth quadratic curve & glow
+  // Layer 3: Illuminated neon liquid crest with soft alpha glow pass (zero shadowBlur)
   if (pts.length > 1) {
     pbVizCtx.beginPath();
     pbVizCtx.moveTo(pts[0].x, pts[0].y);
@@ -4056,20 +4088,25 @@ function drawPlayerbarLiquid(t, bass, playing) {
     }
     pbVizCtx.lineTo(pts[pts.length - 1].x, pts[pts.length - 1].y);
 
-    const crestGrad = pbVizCtx.createLinearGradient(0, 0, w, 0);
-    crestGrad.addColorStop(0, `hsla(${h1}, 95%, 72%, 0.75)`);
-    crestGrad.addColorStop(0.5, `hsla(${h2}, 95%, 76%, 0.9)`);
-    crestGrad.addColorStop(1, `hsla(${h1}, 95%, 72%, 0.75)`);
+    if (vizGradCache.pbCrestKey !== backKey) {
+      const crestGrad = pbVizCtx.createLinearGradient(0, 0, w, 0);
+      crestGrad.addColorStop(0, `hsla(${h1}, 95%, 72%, 0.75)`);
+      crestGrad.addColorStop(0.5, `hsla(${h2}, 95%, 76%, 0.9)`);
+      crestGrad.addColorStop(1, `hsla(${h1}, 95%, 72%, 0.75)`);
+      vizGradCache.pbCrest = crestGrad;
+      vizGradCache.pbCrestKey = backKey;
+    }
 
-    pbVizCtx.strokeStyle = crestGrad;
-    pbVizCtx.lineWidth = 2.0;
-    pbVizCtx.shadowColor = `hsla(${h1}, 95%, 68%, 0.8)`;
-    pbVizCtx.shadowBlur = playing ? (10 + bass * 12) : 6;
+    pbVizCtx.strokeStyle = `hsla(${h1}, 95%, 68%, ${playing ? (0.22 + bass * 0.22) : 0.14})`;
+    pbVizCtx.lineWidth = playing ? (6 + bass * 5) : 5;
     pbVizCtx.stroke();
-    pbVizCtx.shadowBlur = 0;
+
+    pbVizCtx.strokeStyle = vizGradCache.pbCrest;
+    pbVizCtx.lineWidth = 2.0;
+    pbVizCtx.stroke();
   }
 
-  // Layer 4: Rising liquid luminous bubbles / droplets on beats
+  // Layer 4: Rising liquid luminous bubbles / droplets on beats (halo + core, zero shadowBlur)
   if (playing && bass > 0.18 && Math.random() < 0.4 && pbDroplets.length < 24) {
     const randPt = pts[Math.floor(Math.random() * (pts.length - 4)) + 2];
     pbDroplets.push({
@@ -4093,13 +4130,16 @@ function drawPlayerbarLiquid(t, bass, playing) {
       pbDroplets.splice(i, 1);
       continue;
     }
+    const r = d.r * d.life;
     pbVizCtx.beginPath();
-    pbVizCtx.arc(d.x, d.y, d.r * d.life, 0, Math.PI * 2);
-    pbVizCtx.fillStyle = `hsla(${d.hue}, 95%, 75%, ${d.life * 0.65})`;
-    pbVizCtx.shadowColor = `hsla(${d.hue}, 95%, 70%, ${d.life * 0.8})`;
-    pbVizCtx.shadowBlur = 8;
+    pbVizCtx.arc(d.x, d.y, r * 2.1, 0, Math.PI * 2);
+    pbVizCtx.fillStyle = `hsla(${d.hue}, 95%, 70%, ${d.life * 0.20})`;
     pbVizCtx.fill();
-    pbVizCtx.shadowBlur = 0;
+
+    pbVizCtx.beginPath();
+    pbVizCtx.arc(d.x, d.y, r, 0, Math.PI * 2);
+    pbVizCtx.fillStyle = `hsla(${d.hue}, 95%, 76%, ${d.life * 0.72})`;
+    pbVizCtx.fill();
   }
 }
 
@@ -4111,7 +4151,10 @@ const col2 = (a = 1, light = 58, dh = 0) => {
 
 function drawLiquid(w, h, t, bass) {
   const N = vizS.N, prev = vizS.prev;
-  
+  const h1 = Math.round(vizS.hue != null ? vizS.hue : ACC_DEFAULT_HUE);
+  const h2 = Math.round(vizS.hueSecondary != null ? vizS.hueSecondary : (h1 + 40));
+  const key = `${w}_${h}_${h1}_${h2}`;
+
   vctx.beginPath();
   vctx.moveTo(0, h);
   for (let i = 0; i <= 36; i++) {
@@ -4123,10 +4166,14 @@ function drawLiquid(w, h, t, bass) {
   }
   vctx.lineTo(w, h);
   vctx.closePath();
-  const g1 = vctx.createLinearGradient(0, h * 0.4, 0, h);
-  g1.addColorStop(0, col2(0.32, 54, 0));
-  g1.addColorStop(1, col(0.04, 45, 0));
-  vctx.fillStyle = g1;
+  if (vizGradCache.liq1Key !== key) {
+    const g1 = vctx.createLinearGradient(0, h * 0.4, 0, h);
+    g1.addColorStop(0, col2(0.32, 54, 0));
+    g1.addColorStop(1, col(0.04, 45, 0));
+    vizGradCache.liq1 = g1;
+    vizGradCache.liq1Key = key;
+  }
+  vctx.fillStyle = vizGradCache.liq1;
   vctx.fill();
 
   vctx.beginPath();
@@ -4143,11 +4190,15 @@ function drawLiquid(w, h, t, bass) {
   vctx.lineTo(w, h);
   vctx.closePath();
 
-  const g2 = vctx.createLinearGradient(0, h * 0.3, 0, h);
-  g2.addColorStop(0, col(0.44, 66, -10));
-  g2.addColorStop(0.5, col(0.2, 58, 0));
-  g2.addColorStop(1, col2(0.03, 50, 0));
-  vctx.fillStyle = g2;
+  if (vizGradCache.liq2Key !== key) {
+    const g2 = vctx.createLinearGradient(0, h * 0.3, 0, h);
+    g2.addColorStop(0, col(0.44, 66, -10));
+    g2.addColorStop(0.5, col(0.2, 58, 0));
+    g2.addColorStop(1, col2(0.03, 50, 0));
+    vizGradCache.liq2 = g2;
+    vizGradCache.liq2Key = key;
+  }
+  vctx.fillStyle = vizGradCache.liq2;
   vctx.fill();
 
   vctx.beginPath();
@@ -4158,16 +4209,21 @@ function drawLiquid(w, h, t, bass) {
     vctx.quadraticCurveTo(prevPt.x, prevPt.y, mx, my);
   }
   vctx.lineTo(pts[pts.length - 1].x, pts[pts.length - 1].y);
-  const strokeGrad = vctx.createLinearGradient(0, 0, w, 0);
-  strokeGrad.addColorStop(0, col(0.95, 78, 0));
-  strokeGrad.addColorStop(0.5, col2(0.95, 74, 0));
-  strokeGrad.addColorStop(1, col(0.95, 78, 0));
-  vctx.strokeStyle = strokeGrad;
-  vctx.lineWidth = 2.4;
-  vctx.shadowColor = col(0.8, 68);
-  vctx.shadowBlur = 14;
+  if (vizGradCache.liqStrokeKey !== key) {
+    const strokeGrad = vctx.createLinearGradient(0, 0, w, 0);
+    strokeGrad.addColorStop(0, col(0.95, 78, 0));
+    strokeGrad.addColorStop(0.5, col2(0.95, 74, 0));
+    strokeGrad.addColorStop(1, col(0.95, 78, 0));
+    vizGradCache.liqStroke = strokeGrad;
+    vizGradCache.liqStrokeKey = key;
+  }
+  vctx.strokeStyle = col(0.24, 68);
+  vctx.lineWidth = 7;
   vctx.stroke();
-  vctx.shadowBlur = 0;
+
+  vctx.strokeStyle = vizGradCache.liqStroke;
+  vctx.lineWidth = 2.4;
+  vctx.stroke();
 
   if (bass > 0.22 && Math.random() < 0.45 && vizS.droplets.length < 32) {
     const randPt = pts[Math.floor(Math.random() * (pts.length - 6)) + 3];
@@ -4193,12 +4249,13 @@ function drawLiquid(w, h, t, bass) {
       continue;
     }
     vctx.beginPath();
+    vctx.arc(d.x, d.y, d.r * 1.6, 0, Math.PI * 2);
+    vctx.fillStyle = col2(d.life * 0.22, 62);
+    vctx.fill();
+
+    vctx.beginPath();
     vctx.arc(d.x, d.y, d.r, 0, Math.PI * 2);
-    const dg = vctx.createRadialGradient(d.x - d.r * 0.3, d.y - d.r * 0.3, 0, d.x, d.y, d.r);
-    dg.addColorStop(0, '#ffffff');
-    dg.addColorStop(0.3, col(d.life * 0.9, 75));
-    dg.addColorStop(1, col2(d.life * 0.4, 55));
-    vctx.fillStyle = dg;
+    vctx.fillStyle = col(d.life * 0.85, 74);
     vctx.fill();
 
     vctx.beginPath();
@@ -4215,14 +4272,18 @@ function drawOrbit(w, h, t, bass) {
 
   vctx.beginPath();
   vctx.arc(cx, cy, R, 0, Math.PI * 2);
+  vctx.strokeStyle = col(0.24, 65);
+  vctx.lineWidth = 7;
+  vctx.stroke();
+
   vctx.strokeStyle = col(0.9, 70);
   vctx.lineWidth = 2.2;
-  vctx.shadowColor = col(0.7, 65);
-  vctx.shadowBlur = 16;
   vctx.stroke();
-  vctx.shadowBlur = 0;
 
   const RAY_COUNT = 64;
+  const tipGlowCol = col(0.32, 70);
+  const rayColA = col(0.84, 66, 0);
+  const rayColB = col2(0.84, 66, 0);
   for (let i = 0; i < RAY_COUNT; i++) {
     const a = (i / RAY_COUNT) * Math.PI * 2 + t * 0.2;
     const band = prev[Math.floor(((i / RAY_COUNT) * N) % N)];
@@ -4236,17 +4297,20 @@ function drawOrbit(w, h, t, bass) {
     vctx.beginPath();
     vctx.moveTo(x1, y1);
     vctx.lineTo(x2, y2);
-    vctx.strokeStyle = (i % 2 === 0 ? col : col2)(0.7 + band * 0.3, 62 + band * 14, 0);
+    vctx.strokeStyle = i % 2 === 0 ? rayColA : rayColB;
     vctx.lineWidth = Math.max(1.5, Math.min(3.2, band * 4));
     vctx.stroke();
 
+    const tipR = 2.2 + band * 2;
     vctx.beginPath();
-    vctx.arc(x2, y2, 2.2 + band * 2, 0, Math.PI * 2);
-    vctx.fillStyle = '#ffffff';
-    vctx.shadowColor = col(0.9, 70);
-    vctx.shadowBlur = 8;
+    vctx.arc(x2, y2, tipR * 2.1, 0, Math.PI * 2);
+    vctx.fillStyle = tipGlowCol;
     vctx.fill();
-    vctx.shadowBlur = 0;
+
+    vctx.beginPath();
+    vctx.arc(x2, y2, tipR, 0, Math.PI * 2);
+    vctx.fillStyle = '#ffffff';
+    vctx.fill();
   }
 
   for (let pass = 0; pass < 2; pass++) {
@@ -4271,49 +4335,62 @@ function drawBars(w, h) {
   vctx.lineCap = 'round';
   vctx.lineWidth = Math.max(3, bw * 0.68);
 
+  const h1 = Math.round(vizS.hue != null ? vizS.hue : ACC_DEFAULT_HUE);
+  const h2 = Math.round(vizS.hueSecondary != null ? vizS.hueSecondary : (h1 + 40));
+  const barKey = `${h}_${h1}_${h2}`;
+  if (vizGradCache.barsKey !== barKey) {
+    const g = vctx.createLinearGradient(0, h, 0, 12);
+    g.addColorStop(0, col2(0.95, 52, 0));
+    g.addColorStop(1, col(0.95, 72, 0));
+    vizGradCache.bars = g;
+    vizGradCache.barsKey = barKey;
+  }
+
+  vctx.strokeStyle = vizGradCache.bars;
+  vctx.beginPath();
   for (let i = 0; i < N; i++) {
     const v = prev[i];
     const bh = Math.max(4, v * (h - 16));
     const x = i * bw + bw / 2;
-
-    const g = vctx.createLinearGradient(0, h, 0, h - bh);
-    g.addColorStop(0, col2(0.95, 52, 0));
-    g.addColorStop(1, col(0.95, 70, 0));
-    vctx.strokeStyle = g;
-    vctx.shadowColor = col(0.5, 64);
-    vctx.shadowBlur = 10;
-    vctx.beginPath();
     vctx.moveTo(x, h - 2);
     vctx.lineTo(x, h - 2 - bh);
-    vctx.stroke();
-
     if (v >= caps[i]) caps[i] = v;
     else caps[i] = Math.max(0, caps[i] - 0.010);
-    const capH = Math.max(4, caps[i] * (h - 16));
-    const capY = h - 2 - capH - 4;
-    vctx.beginPath();
-    vctx.arc(x, Math.max(4, capY), 2.2, 0, Math.PI * 2);
-    vctx.fillStyle = '#ffffff';
-    vctx.shadowColor = col(0.8, 70);
-    vctx.shadowBlur = 6;
-    vctx.fill();
   }
-  vctx.shadowBlur = 0;
+  vctx.stroke();
+
+  vctx.fillStyle = col(0.28, 70);
+  vctx.beginPath();
+  for (let i = 0; i < N; i++) {
+    const x = i * bw + bw / 2;
+    const capH = Math.max(4, caps[i] * (h - 16));
+    const capY = Math.max(4, h - 2 - capH - 4);
+    vctx.moveTo(x + 4.4, capY);
+    vctx.arc(x, capY, 4.4, 0, Math.PI * 2);
+  }
+  vctx.fill();
+
+  vctx.fillStyle = '#ffffff';
+  vctx.beginPath();
+  for (let i = 0; i < N; i++) {
+    const x = i * bw + bw / 2;
+    const capH = Math.max(4, caps[i] * (h - 16));
+    const capY = Math.max(4, h - 2 - capH - 4);
+    vctx.moveTo(x + 2.2, capY);
+    vctx.arc(x, capY, 2.2, 0, Math.PI * 2);
+  }
+  vctx.fill();
 }
 
 function drawWave(w, h, t) {
   const N = vizS.N, prev = vizS.prev;
   const passes = [
-    { c: col(0.92, 70), lw: 3, sb: 16, ph: 0 },
-    { c: col2(0.72, 64), lw: 1.8, sb: 8, ph: 2.4 },
-    { c: col(0.48, 58, 60), lw: 1.4, sb: 4, ph: 4.8 }
+    { c: col(0.92, 70), glow: col(0.24, 66), lw: 3, ph: 0 },
+    { c: col2(0.72, 64), glow: col2(0.18, 60), lw: 1.8, ph: 2.4 },
+    { c: col(0.48, 58, 60), glow: null, lw: 1.4, ph: 4.8 }
   ];
   for (const p of passes) {
     vctx.beginPath();
-    vctx.strokeStyle = p.c;
-    vctx.lineWidth = p.lw;
-    vctx.shadowColor = col(0.65, 64);
-    vctx.shadowBlur = p.sb;
     let x = 0, y = h * 0.6 - prev[0] * h * 0.44;
     vctx.moveTo(x, y);
     for (let i = 1; i < N; i++) {
@@ -4322,9 +4399,15 @@ function drawWave(w, h, t) {
       vctx.quadraticCurveTo(x, y, (x + x2) / 2, (y + y2) / 2);
       x = x2; y = y2;
     }
+    if (p.glow) {
+      vctx.strokeStyle = p.glow;
+      vctx.lineWidth = p.lw * 2.8;
+      vctx.stroke();
+    }
+    vctx.strokeStyle = p.c;
+    vctx.lineWidth = p.lw;
     vctx.stroke();
   }
-  vctx.shadowBlur = 0;
 }
 
 function drawSilk(w, h, t, bass) {
@@ -4349,13 +4432,14 @@ function drawSilk(w, h, t, bass) {
       x0 = x1; y0 = y1;
     }
     vctx.lineTo(w, y0);
+    vctx.strokeStyle = r.colFn(0.22, 62, r.dh);
+    vctx.lineWidth = r.lw * 2.8;
+    vctx.stroke();
+
     vctx.strokeStyle = r.colFn(0.85, 68, r.dh);
     vctx.lineWidth = r.lw;
-    vctx.shadowColor = r.colFn(0.6, 62, r.dh);
-    vctx.shadowBlur = 12;
     vctx.stroke();
   }
-  vctx.shadowBlur = 0;
 }
 
 // ---------- Full-Screen Now Playing Visualizer Engine ----------
@@ -4364,11 +4448,35 @@ const fsVizS = {
   mode: 'bokeh',
   w: 0,
   h: 0,
+  dpr: 1,
+  canvas: null,
+  ctx: null,
+  ro: null,
+  bokehSprites: new Map(),
   particles: [],
   stars: [],
   bubbles: [],
   petals: []
 };
+
+function getBokehSprite(hueDeg) {
+  const bucket = ((Math.round(hueDeg / 8) * 8) % 360 + 360) % 360;
+  let sprite = fsVizS.bokehSprites.get(bucket);
+  if (sprite) return sprite;
+  if (fsVizS.bokehSprites.size >= 60) fsVizS.bokehSprites.clear();
+  sprite = document.createElement('canvas');
+  sprite.width = 96;
+  sprite.height = 96;
+  const sctx = sprite.getContext('2d');
+  const g = sctx.createRadialGradient(48, 48, 0, 48, 48, 48);
+  g.addColorStop(0, `hsla(${bucket}, 85%, 68%, 1)`);
+  g.addColorStop(0.58, `hsla(${bucket}, 80%, 55%, 0.42)`);
+  g.addColorStop(1, `hsla(${bucket}, 80%, 50%, 0)`);
+  sctx.fillStyle = g;
+  sctx.fillRect(0, 0, 96, 96);
+  fsVizS.bokehSprites.set(bucket, sprite);
+  return sprite;
+}
 
 function fsVizInit() {
   const c = $('#fsCanvas');
@@ -4425,15 +4533,20 @@ function fsVizInit() {
 }
 
 function fsVizResize() {
-  const c = $('#fsCanvas');
+  const c = fsVizS.canvas || (fsVizS.canvas = $('#fsCanvas'));
   if (!c) return;
+  if (!fsVizS.ctx) fsVizS.ctx = c.getContext('2d');
+  if (typeof ResizeObserver !== 'undefined' && !fsVizS.ro) {
+    fsVizS.ro = new ResizeObserver(() => fsVizResize());
+    fsVizS.ro.observe(c);
+  }
   const dpr = Math.min(2, window.devicePixelRatio || 1);
+  fsVizS.dpr = dpr;
   fsVizS.w = c.clientWidth || window.innerWidth;
   fsVizS.h = c.clientHeight || window.innerHeight;
   c.width = Math.max(1, Math.round(fsVizS.w * dpr));
   c.height = Math.max(1, Math.round(fsVizS.h * dpr));
-  const ctx = c.getContext('2d');
-  if (ctx) ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  if (fsVizS.ctx) fsVizS.ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 }
 
 function fsVizStart() {
@@ -4447,11 +4560,8 @@ function fsVizStart() {
 function fsVizStop() {
   if (fsVizS.raf) cancelAnimationFrame(fsVizS.raf);
   fsVizS.raf = 0;
-  const c = $('#fsCanvas');
-  if (c) {
-    const ctx = c.getContext('2d');
-    if (ctx) ctx.clearRect(0, 0, fsVizS.w, fsVizS.h);
-  }
+  const ctx = fsVizS.ctx || (fsVizS.canvas && fsVizS.canvas.getContext('2d'));
+  if (ctx) ctx.clearRect(0, 0, fsVizS.w, fsVizS.h);
 }
 
 function fsVizFrame(ts) {
@@ -4460,17 +4570,13 @@ function fsVizFrame(ts) {
     return;
   }
   fsVizS.raf = requestAnimationFrame(fsVizFrame);
-  const c = $('#fsCanvas');
-  if (!c) return;
-  const ctx = c.getContext('2d');
-  if (!ctx) return;
+  if (document.hidden) return;
+  const ctx = fsVizS.ctx;
+  if (!ctx || fsVizS.w <= 0 || fsVizS.h <= 0) return;
 
-  if (c.clientWidth !== fsVizS.w || c.clientHeight !== fsVizS.h) {
-    fsVizResize();
-  }
-
-  const w = fsVizS.w || c.clientWidth;
-  const h = fsVizS.h || c.clientHeight;
+  const w = fsVizS.w;
+  const h = fsVizS.h;
+  const dpr = fsVizS.dpr || 1;
   const t = ts / 1000;
   const prev = vizS.prev || [];
 
@@ -4487,12 +4593,13 @@ function fsVizFrame(ts) {
   for (let i = 40; i < 60 && i < prev.length; i++) treble += prev[i];
   treble = treble / 20;
 
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.clearRect(0, 0, w, h);
   const hue = (vizS.hue != null ? vizS.hue : 265);
   const hue2 = (vizS.hueSecondary != null ? vizS.hueSecondary : (hue + 42) % 360);
 
   if (fsVizS.mode === 'bokeh') {
-    // 1. Bokeh Orbs
+    // 1. Bokeh Orbs (pre-rendered sprite drawImage — zero createRadialGradient per frame)
     for (let i = 0; i < fsVizS.particles.length; i++) {
       const p = fsVizS.particles[i];
       p.y += p.vy * (1 + bass * 0.9);
@@ -4502,19 +4609,14 @@ function fsVizFrame(ts) {
       else if (p.x > w + p.baseR * 2) p.x = -p.baseR;
 
       const curR = p.baseR * (1 + bass * 0.45);
-      const g = ctx.createRadialGradient(p.x, p.y, 0, p.x, p.y, curR);
       const baseH = (i % 2 === 0 ? hue : hue2);
       const hColor = (baseH + p.dh + 360) % 360;
-      g.addColorStop(0, `hsla(${hColor}, 85%, 68%, ${p.alpha * (0.6 + bass * 0.5)})`);
-      g.addColorStop(0.6, `hsla(${hColor}, 80%, 55%, ${p.alpha * 0.25})`);
-      g.addColorStop(1, `hsla(${hColor}, 80%, 50%, 0)`);
-      ctx.fillStyle = g;
-      ctx.beginPath();
-      ctx.arc(p.x, p.y, curR, 0, Math.PI * 2);
-      ctx.fill();
+      const sprite = getBokehSprite(hColor);
+      ctx.globalAlpha = Math.min(1, p.alpha * (0.6 + bass * 0.5));
+      ctx.drawImage(sprite, p.x - curR, p.y - curR, curR * 2, curR * 2);
     }
 
-    // 2. Sakura / Drift Petals
+    // 2. Sakura / Drift Petals (direct transform, zero save/restore overhead)
     for (let i = 0; i < fsVizS.petals.length; i++) {
       const p = fsVizS.petals[i];
       p.y += p.vy * (1 + bass * 0.6);
@@ -4524,19 +4626,21 @@ function fsVizFrame(ts) {
       if (p.x < -30) p.x = w + 20;
       else if (p.x > w + 30) p.x = -20;
 
-      ctx.save();
-      ctx.translate(p.x, p.y);
-      ctx.rotate(p.angle);
+      const cos = Math.cos(p.angle) * dpr;
+      const sin = Math.sin(p.angle) * dpr;
+      ctx.setTransform(cos, sin, -sin, cos, p.x * dpr, p.y * dpr);
       const petalBaseH = (i % 2 === 0 ? hue : hue2);
       const petalHColor = (petalBaseH + p.dh + 330) % 360;
+      ctx.globalAlpha = 1;
       ctx.fillStyle = `hsla(${petalHColor}, 78%, 74%, ${p.alpha * (0.7 + mid * 0.4)})`;
       ctx.beginPath();
       ctx.moveTo(0, -p.size);
       ctx.bezierCurveTo(p.size * 0.7, -p.size * 0.5, p.size * 0.8, p.size * 0.6, 0, p.size);
       ctx.bezierCurveTo(-p.size * 0.8, p.size * 0.6, -p.size * 0.7, -p.size * 0.5, 0, -p.size);
       ctx.fill();
-      ctx.restore();
     }
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.globalAlpha = 1;
   } else if (fsVizS.mode === 'stardust') {
     // 1. Aurora waves
     const ribbons = [
@@ -5179,16 +5283,32 @@ function initDynamicLyricsStage() {
       if (reduced) return;
       dynFxCanvas.triggerSpawnBurst(anchor, color, cfg.beatShockwave !== false, cfg.notesAndSparkles !== false);
     },
-    onTelemetry: (telemetry) => {
-      const progEl = $('#fs-stl-telemetry-progress');
-      if (progEl) progEl.textContent = Math.round(telemetry.pct || 0) + '%';
-      const zoneEl = $('#fs-stl-telemetry-zone');
-      if (zoneEl) zoneEl.textContent = telemetry.zoneText || 'Center';
-      const scriptEl = $('#fs-stl-script-badge');
-      if (scriptEl) scriptEl.textContent = telemetry.scriptText || 'Latin (English)';
-      dynActiveAccent = telemetry.liveColor || dynLyricsRenderer.getResolvedAccent();
-      highlightDynamicLrcRow(telemetry.activeIdx);
-    }
+    onTelemetry: (() => {
+      let progEl = null, zoneEl = null, scriptEl = null;
+      let lastPct = -1, lastZone = '', lastScript = '';
+      return (telemetry) => {
+        if (!progEl) progEl = $('#fs-stl-telemetry-progress');
+        if (!zoneEl) zoneEl = $('#fs-stl-telemetry-zone');
+        if (!scriptEl) scriptEl = $('#fs-stl-script-badge');
+        const nextPct = Math.round(telemetry.pct || 0);
+        if (progEl && nextPct !== lastPct) {
+          lastPct = nextPct;
+          progEl.textContent = nextPct + '%';
+        }
+        const nextZone = telemetry.zoneText || 'Center';
+        if (zoneEl && nextZone !== lastZone) {
+          lastZone = nextZone;
+          zoneEl.textContent = nextZone;
+        }
+        const nextScript = telemetry.scriptText || 'Latin (English)';
+        if (scriptEl && nextScript !== lastScript) {
+          lastScript = nextScript;
+          scriptEl.textContent = nextScript;
+        }
+        dynActiveAccent = telemetry.liveColor || dynLyricsRenderer.getResolvedAccent();
+        highlightDynamicLrcRow(telemetry.activeIdx);
+      };
+    })()
   });
 
   // Populate Featured v5, Community v5, Legacy v2 & 9 Layout grids
@@ -5689,9 +5809,10 @@ function openNowPlayingOverlay() {
   const overlay = $('#nowPlayingOverlay');
   if (!overlay) return;
   S.fsOpen = true;
-  overlay.classList.remove('hidden');
+  document.body.classList.add('fs-open');
+  overlay.classList.remove('hidden', 'fs-leaving');
   overlay.classList.add('fs-entering');
-  setTimeout(() => overlay.classList.remove('fs-entering'), 400);
+  setTimeout(() => overlay.classList.remove('fs-entering'), 360);
 
   const t = curTrack();
   if (t) {
@@ -5728,7 +5849,9 @@ function closeNowPlayingOverlay() {
   const overlay = $('#nowPlayingOverlay');
   if (!overlay || overlay.classList.contains('hidden')) return;
   S.fsOpen = false;
+  document.body.classList.remove('fs-open');
   checkLyricsLoop();
+  overlay.classList.remove('fs-entering');
   overlay.classList.add('fs-leaving');
   setTimeout(() => {
     overlay.classList.remove('fs-leaving');
@@ -5736,7 +5859,7 @@ function closeNowPlayingOverlay() {
     fsVizStop();
     if (typeof CosmicEngine !== 'undefined') CosmicEngine.stop();
     if (dynFxCanvas) dynFxCanvas.clear();
-  }, 280);
+  }, 250);
 }
 
 function switchFsTab(tabName) {
@@ -6741,6 +6864,11 @@ function updateWordHighlight(cachedLine, adjustedTime, nextTime) {
   }
 }
 
+const _lyDomCache = {
+  cineCur: null, cinePrev: null, cineNext: null,
+  lastCineKey: '', lastPreviewText: '', pText: null, lyricsBody: null, fsLyricsBody: null
+};
+
 function highlightLyric(time) {
   const tTrack = curTrack();
   const offsetMs = (tTrack && S.store && S.store.lyricsOffsets && S.store.lyricsOffsets[tTrack.id]) || 0;
@@ -6751,38 +6879,41 @@ function highlightLyric(time) {
   if (typeof CosmicEngine !== 'undefined') {
     CosmicEngine.syncTime(adjustedTime);
 
-    // Update subtitles in cinematic stage
-    const cineCur = $('#fs-cine-cur');
+    // Update subtitles in cinematic stage only when active line or lyrics load state changes
+    const cineCur = _lyDomCache.cineCur || (_lyDomCache.cineCur = $('#fs-cine-cur'));
     if (cineCur) {
-      const cinePrev = $('#fs-cine-prev');
-      const cineNext = $('#fs-cine-next');
+      const cinePrev = _lyDomCache.cinePrev || (_lyDomCache.cinePrev = $('#fs-cine-prev'));
+      const cineNext = _lyDomCache.cineNext || (_lyDomCache.cineNext = $('#fs-cine-next'));
       const lines = CosmicEngine.lineAnalysis;
       const idx = CosmicEngine.activeLineIdx;
-
-      if (lines && lines.length && idx >= 0 && lines[idx]) {
-        if (cinePrev) {
-          cinePrev.textContent = idx > 0 ? (lines[idx - 1].raw || '') : '';
-          cinePrev.dataset.t = idx > 0 ? lines[idx - 1].t : '';
+      const cineKey = `${tTrack ? tTrack.id : ''}:${idx}:${lines ? lines.length : 0}:${S.lyrics === null ? 'L' : 'R'}`;
+      if (cineKey !== _lyDomCache.lastCineKey) {
+        _lyDomCache.lastCineKey = cineKey;
+        if (lines && lines.length && idx >= 0 && lines[idx]) {
+          if (cinePrev) {
+            cinePrev.textContent = idx > 0 ? (lines[idx - 1].raw || '') : '';
+            cinePrev.dataset.t = idx > 0 ? lines[idx - 1].t : '';
+          }
+          cineCur.textContent = lines[idx].raw || '…';
+          cineCur.dataset.t = lines[idx].t != null ? lines[idx].t : '';
+          if (cineNext) {
+            cineNext.textContent = idx < lines.length - 1 ? (lines[idx + 1].raw || '') : '';
+            cineNext.dataset.t = idx < lines.length - 1 ? lines[idx + 1].t : '';
+          }
+        } else if (lines && lines.length && idx === -1) {
+          if (cinePrev) { cinePrev.textContent = ''; cinePrev.dataset.t = ''; }
+          cineCur.textContent = '…';
+          cineCur.dataset.t = '';
+          if (cineNext) {
+            cineNext.textContent = lines[0] ? (lines[0].raw || '') : '';
+            cineNext.dataset.t = lines[0] && lines[0].t != null ? lines[0].t : '';
+          }
+        } else {
+          if (cinePrev) { cinePrev.textContent = ''; cinePrev.dataset.t = ''; }
+          cineCur.textContent = S.lyrics === null ? 'Loading lyrics…' : '…';
+          cineCur.dataset.t = '';
+          if (cineNext) { cineNext.textContent = ''; cineNext.dataset.t = ''; }
         }
-        cineCur.textContent = lines[idx].raw || '…';
-        cineCur.dataset.t = lines[idx].t != null ? lines[idx].t : '';
-        if (cineNext) {
-          cineNext.textContent = idx < lines.length - 1 ? (lines[idx + 1].raw || '') : '';
-          cineNext.dataset.t = idx < lines.length - 1 ? lines[idx + 1].t : '';
-        }
-      } else if (lines && lines.length && idx === -1) {
-        if (cinePrev) { cinePrev.textContent = ''; cinePrev.dataset.t = ''; }
-        cineCur.textContent = '…';
-        cineCur.dataset.t = '';
-        if (cineNext) {
-          cineNext.textContent = lines[0] ? (lines[0].raw || '') : '';
-          cineNext.dataset.t = lines[0] && lines[0].t != null ? lines[0].t : '';
-        }
-      } else {
-        if (cinePrev) { cinePrev.textContent = ''; cinePrev.dataset.t = ''; }
-        cineCur.textContent = S.lyrics === null ? 'Loading lyrics…' : '…';
-        cineCur.dataset.t = '';
-        if (cineNext) { cineNext.textContent = ''; cineNext.dataset.t = ''; }
       }
     }
   }
@@ -6791,10 +6922,11 @@ function highlightLyric(time) {
   if (S.lyricsOpen && S._spLines && S._spLines.length) {
     const active = findActiveLyricIndex(S._spLines, adjustedTime);
     if (active !== S._lastLy) {
+      const lyBody = _lyDomCache.lyricsBody || (_lyDomCache.lyricsBody = $('#lyricsBody'));
       if (S._lastLy >= 0 && S._spLines[S._lastLy]) S._spLines[S._lastLy].el.classList.remove('on');
       if (active >= 0 && S._spLines[active]) {
         S._spLines[active].el.classList.add('on');
-        smoothScrollToCenter($('#lyricsBody'), S._spLines[active].el);
+        smoothScrollToCenter(lyBody, S._spLines[active].el);
       }
       for (let i = 0; i < S._spLines.length; i++) {
         const item = S._spLines[i];
@@ -6852,12 +6984,18 @@ function highlightLyric(time) {
     dynLastFxTs = 0;
   }
 
-  // Keep preview card updated even on Stage tab or Dynamic mode
+  // Keep preview card updated even on Stage tab or Dynamic mode (without redundant writes)
   if (S.fsOpen && S.lyrics && Array.isArray(S.lyrics.synced) && S.lyrics.synced.length) {
-    const pText = $('#fs-ly-preview-text');
+    const pText = _lyDomCache.pText || (_lyDomCache.pText = $('#fs-ly-preview-text'));
     if (pText && (!S._fsLines || !S._fsLines.length)) {
       const pIdx = findActiveLyricIndex(S.lyrics.synced, adjustedTime);
-      if (pIdx >= 0 && S.lyrics.synced[pIdx]) pText.textContent = S.lyrics.synced[pIdx].text;
+      if (pIdx >= 0 && S.lyrics.synced[pIdx]) {
+        const nextLine = S.lyrics.synced[pIdx].text;
+        if (_lyDomCache.lastPreviewText !== nextLine) {
+          _lyDomCache.lastPreviewText = nextLine;
+          pText.textContent = nextLine;
+        }
+      }
     }
   }
 
@@ -6866,10 +7004,11 @@ function highlightLyric(time) {
   if (S.fsOpen && S._fsLines && S._fsLines.length) {
     fsActive = findActiveLyricIndex(S._fsLines, adjustedTime);
     if (fsActive !== S._lastFsLy) {
+      const fsBody = _lyDomCache.fsLyricsBody || (_lyDomCache.fsLyricsBody = $('#fs-lyrics-body'));
       if (S._lastFsLy >= 0 && S._fsLines[S._lastFsLy]) S._fsLines[S._lastFsLy].el.classList.remove('on');
       if (fsActive >= 0 && S._fsLines[fsActive]) {
         S._fsLines[fsActive].el.classList.add('on');
-        smoothScrollToCenter($('#fs-lyrics-body'), S._fsLines[fsActive].el);
+        smoothScrollToCenter(fsBody, S._fsLines[fsActive].el);
       }
       for (let i = 0; i < S._fsLines.length; i++) {
         const item = S._fsLines[i];
@@ -6888,9 +7027,11 @@ function highlightLyric(time) {
         }
       }
       // Update preview card text ONLY when active line changes
-      const prevText = $('#fs-ly-preview-text');
+      const prevText = _lyDomCache.pText || (_lyDomCache.pText = $('#fs-ly-preview-text'));
       if (prevText && fsActive >= 0 && S._fsLines[fsActive]) {
-        prevText.textContent = S._fsLines[fsActive].el.textContent;
+        const nextTxt = S._fsLines[fsActive].el.textContent;
+        _lyDomCache.lastPreviewText = nextTxt;
+        prevText.textContent = nextTxt;
       }
       S._lastFsLy = fsActive;
     }
