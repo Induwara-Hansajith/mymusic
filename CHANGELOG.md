@@ -2,7 +2,7 @@
 
 All notable releases for My Music (Desktop for Windows and Linux, and Android via `mobile/`) follow semantic version tags in git.
 
-## [1.4.0] - 2026-12-13 (Pre-Release)
+## [1.4.0] - 2026-12-13
 
 ### Added
 - **Liquid Glass UI & Legacy Mode Toggle (Desktop & Android):** Introduced frosted Liquid Glass surfaces across the Desktop shell (`src/renderer/styles.css`, `src/renderer/mobile.css`) and Flutter Android UI (`mobile/lib/ui/theme.dart`, `mobile/lib/ui/widgets/glass_card.dart`, `main_screen.dart`, `mini_player.dart`, `now_playing_sheet.dart`), alongside a **Legacy Mode** toggle in Settings (`settings.legacyMode` synced via Supabase) that restores the classic appearance and classic static/synced lyrics layout without Dynamic Lyrics Engine.

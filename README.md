@@ -3,7 +3,7 @@
 
   <p>
     <a href="https://github.com/Induwara-Hansajith/mymusic/releases/tag/v1.4.0">
-      <img src="https://img.shields.io/badge/pre--release-v1.4.0-f2529c?style=for-the-badge" alt="Pre-Release v1.4.0" />
+      <img src="https://img.shields.io/badge/release-v1.4.0-f2529c?style=for-the-badge" alt="Release v1.4.0" />
     </a>
     <a href="LICENSE">
       <img src="https://img.shields.io/badge/license-MIT-9d5df5?style=for-the-badge" alt="MIT License" />
@@ -43,11 +43,11 @@
 
 ## Install and download
 
-Latest pre-release binaries are published on [GitHub Releases (`v1.4.0`)](https://github.com/Induwara-Hansajith/mymusic/releases/tag/v1.4.0) with cryptographic hashes in `SHA256SUMS.txt` (stable `v1.3.4` remains available under Releases).
+All release binaries are published on [GitHub Releases (`v1.4.0`)](https://github.com/Induwara-Hansajith/mymusic/releases/tag/v1.4.0) with cryptographic hashes in `SHA256SUMS.txt`.
 
 ### Windows (64-bit)
 
-- **Installer (recommended):** Download `My.Music.Setup.1.4.0.exe` from the [v1.4.0 pre-release](https://github.com/Induwara-Hansajith/mymusic/releases/tag/v1.4.0) for Start Menu integration and automatic background updates via `latest.yml`.
+- **Installer (recommended):** Download `My.Music.Setup.1.4.0.exe` from the [v1.4.0 release](https://github.com/Induwara-Hansajith/mymusic/releases/tag/v1.4.0) for Start Menu integration and automatic background updates via `latest.yml`.
 - **Portable executable:** Download `My.Music.Portable.1.4.0.exe` to run without installation.
 - **Portable archive:** Download `My.Music-1.4.0-win.zip` to extract manually.
 
@@ -55,10 +55,10 @@ Windows installers are signed with a self-signed Authenticode certificate (`CN=M
 
 ### Linux (64-bit, `glibc 2.31+`)
 
-Run the user-space installer (pass `--beta` to include pre-release builds, or omit it for latest stable):
+Run the one-line user-space installer (no `sudo` required; pass `--beta` to include future pre-release builds):
 
 ```bash
-curl -fsSL https://github.com/Induwara-Hansajith/mymusic/releases/download/v1.4.0/install.sh | bash -s -- --beta
+curl -fsSL https://github.com/Induwara-Hansajith/mymusic/releases/download/v1.4.0/install.sh | bash
 ```
 
 This script downloads `My.Music.1.4.0.tar.gz`, installs it under `~/.local/share/mymusic`, registers the `mymusic` CLI launcher and desktop entry, and supports updates with `mymusic --update`. Also published: `My.Music.1.4.0.deb` (Debian/Ubuntu) and `dist/arch` packaging files. To uninstall, run `mymusic --uninstall`.
@@ -67,7 +67,7 @@ For manual portable extraction, unpack `My.Music.1.4.0.tar.gz` and launch `./mym
 
 ### Android (Android 7.0 / API 24+)
 
-Download the universal APK from the [v1.4.0 pre-release](https://github.com/Induwara-Hansajith/mymusic/releases/tag/v1.4.0):
+Download the universal APK from the [v1.4.0 release](https://github.com/Induwara-Hansajith/mymusic/releases/tag/v1.4.0):
 
 - [My.Music.Mobile.1.4.0.full.apk](https://github.com/Induwara-Hansajith/mymusic/releases/download/v1.4.0/My.Music.Mobile.1.4.0.full.apk)
 
