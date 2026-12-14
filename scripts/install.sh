@@ -27,7 +27,7 @@ set -e
 REPO="Induwara-Hansajith/mymusic"
 APP_NAME="mymusic"
 APP_DISPLAY_NAME="My Music"
-FALLBACK_VERSION="1.4.0"
+FALLBACK_VERSION="1.4.1"
 
 # Terminal formatting
 if [ -t 1 ]; then

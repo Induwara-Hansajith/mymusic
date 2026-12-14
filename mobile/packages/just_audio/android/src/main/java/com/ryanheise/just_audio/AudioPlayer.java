@@ -819,6 +819,7 @@ public class AudioPlayer implements MethodCallHandler, Player.Listener, Metadata
                 builder.setLivePlaybackSpeedControl(livePlaybackSpeedControl);
             }
             player = builder.build();
+            player.setWakeMode(C.WAKE_MODE_NETWORK);
             player.setTrackSelectionParameters(
                 player.getTrackSelectionParameters()
                     .buildUpon()

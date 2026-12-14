@@ -13,6 +13,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Environment
+import android.os.PowerManager
 import android.provider.Settings
 import android.view.Display
 import android.view.WindowManager
@@ -329,6 +330,31 @@ class MainActivity : AudioServiceActivity() {
                         result.success(readAudioEnvironment())
                     }
 
+                    "isBatteryOptimizationIgnored" -> {
+                        result.success(isBatteryOptimizationIgnored())
+                    }
+
+                    "requestIgnoreBatteryOptimization" -> {
+                        result.success(requestIgnoreBatteryOptimization())
+                    }
+
+                    "openBatterySettings" -> {
+                        result.success(openBatterySettings())
+                    }
+
+                    "isScreenInteractive" -> {
+                        val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager
+                        val interactive = if (pm == null) {
+                            true
+                        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.KITKAT_WATCH) {
+                            pm.isInteractive
+                        } else {
+                            @Suppress("DEPRECATION")
+                            pm.isScreenOn
+                        }
+                        result.success(interactive)
+                    }
+
                     else -> result.notImplemented()
                 }
             }
@@ -387,5 +413,46 @@ class MainActivity : AudioServiceActivity() {
             "isMusicActive" to am.isMusicActive,
             "isInCall" to inCall
         )
+    }
+
+    private fun isBatteryOptimizationIgnored(): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return true
+        val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager ?: return true
+        return pm.isIgnoringBatteryOptimizations(packageName)
+    }
+
+    private fun requestIgnoreBatteryOptimization(): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return true
+        if (isBatteryOptimizationIgnored()) return true
+        return try {
+            val intent = Intent(
+                Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                Uri.parse("package:$packageName")
+            ).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            startActivity(intent)
+            true
+        } catch (_: Throwable) {
+            openBatterySettings()
+        }
+    }
+
+    private fun openBatterySettings(): Boolean {
+        val candidates = listOf(
+            Intent(
+                Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                Uri.parse("package:$packageName")
+            ),
+            Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
+        )
+        for (intent in candidates) {
+            try {
+                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                startActivity(intent)
+                return true
+            } catch (_: Throwable) {}
+        }
+        return false
     }
 }

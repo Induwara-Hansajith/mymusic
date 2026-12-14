@@ -2,7 +2,7 @@ const { contextBridge, ipcRenderer } = require('electron');
 
 const CHANNELS = new Set([
   'ytm:search', 'ytm:search-more', 'ytm:suggestions', 'ytm:home', 'ytm:home-more', 'ytm:home-suggestions', 'ytm:album', 'ytm:artist', 'ytm:artist-thumb',
-  'ytm:playlist', 'ytm:stream', 'ytm:lyrics', 'ytm:translate', 'ytm:radio',
+  'ytm:playlist', 'ytm:stream', 'ytm:invalidate-stream', 'ytm:lyrics', 'ytm:translate', 'ytm:radio',
   'ytm:precache', 'ytm:precache-stats', 'ytm:precache-clear', 'ytm:network-stats',
   'library:get', 'library:mutate',
   'window:setMiniMode', 'window:setFullScreen', 'window:getFullScreen', 'window:setKeepAwake', 'presence:update', 'presence:get-status', 'presence:refresh', 'app:open-external',
@@ -18,7 +18,7 @@ const EVENTS = new Set([
   'cmd:toggle', 'cmd:next', 'cmd:prev',
   'updates:available', 'updates:progress', 'updates:error', 'updates:not-available',
   'updates:downloaded', 'updates:deferred-for-playback',
-  'auth:state-changed', 'auth:sync-status', 'library:updated', 'presence:status-changed', 'window:fullscreen-changed'
+  'auth:state-changed', 'auth:sync-status', 'library:updated', 'presence:status-changed', 'window:fullscreen-changed', 'power:resume'
 ]);
 
 contextBridge.exposeInMainWorld('api', {

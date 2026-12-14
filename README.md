@@ -2,8 +2,8 @@
   <img src="docs/assets/banner.png" alt="My Music banner" width="100%" />
 
   <p>
-    <a href="https://github.com/Induwara-Hansajith/mymusic/releases/tag/v1.4.0">
-      <img src="https://img.shields.io/badge/release-v1.4.0-f2529c?style=for-the-badge" alt="Release v1.4.0" />
+    <a href="https://github.com/Induwara-Hansajith/mymusic/releases/tag/v1.4.1">
+      <img src="https://img.shields.io/badge/release-v1.4.1-f2529c?style=for-the-badge" alt="Release v1.4.1" />
     </a>
     <a href="LICENSE">
       <img src="https://img.shields.io/badge/license-MIT-9d5df5?style=for-the-badge" alt="MIT License" />
@@ -43,13 +43,13 @@
 
 ## Install and download
 
-All release binaries are published on [GitHub Releases (`v1.4.0`)](https://github.com/Induwara-Hansajith/mymusic/releases/tag/v1.4.0) with cryptographic hashes in `SHA256SUMS.txt`.
+All release binaries are published on [GitHub Releases (`v1.4.1`)](https://github.com/Induwara-Hansajith/mymusic/releases/tag/v1.4.1) with cryptographic hashes in `SHA256SUMS.txt`.
 
 ### Windows (64-bit)
 
-- **Installer (recommended):** Download `My.Music.Setup.1.4.0.exe` from the [v1.4.0 release](https://github.com/Induwara-Hansajith/mymusic/releases/tag/v1.4.0) for Start Menu integration and automatic background updates via `latest.yml`.
-- **Portable executable:** Download `My.Music.Portable.1.4.0.exe` to run without installation.
-- **Portable archive:** Download `My.Music-1.4.0-win.zip` to extract manually.
+- **Installer (recommended):** Download `My.Music.Setup.1.4.1.exe` from the [v1.4.1 release](https://github.com/Induwara-Hansajith/mymusic/releases/tag/v1.4.1) for Start Menu integration and automatic background updates via `latest.yml`.
+- **Portable executable:** Download `My.Music.Portable.1.4.1.exe` to run without installation.
+- **Portable archive:** Download `My.Music-1.4.1-win.zip` to extract manually.
 
 Windows installers are signed with a self-signed Authenticode certificate (`CN=My Music (induw)`). See [Certificates and verification](#certificates-and-verification) for thumbprint verification steps.
 
@@ -58,18 +58,18 @@ Windows installers are signed with a self-signed Authenticode certificate (`CN=M
 Run the one-line user-space installer (no `sudo` required; pass `--beta` to include future pre-release builds):
 
 ```bash
-curl -fsSL https://github.com/Induwara-Hansajith/mymusic/releases/download/v1.4.0/install.sh | bash
+curl -fsSL https://github.com/Induwara-Hansajith/mymusic/releases/download/v1.4.1/install.sh | bash
 ```
 
-This script downloads `My.Music.1.4.0.tar.gz`, installs it under `~/.local/share/mymusic`, registers the `mymusic` CLI launcher and desktop entry, and supports updates with `mymusic --update`. Also published: `My.Music.1.4.0.deb` (Debian/Ubuntu) and `dist/arch` packaging files. To uninstall, run `mymusic --uninstall`.
+This script downloads `My.Music.1.4.1.tar.gz`, installs it under `~/.local/share/mymusic`, registers the `mymusic` CLI launcher and desktop entry, and supports updates with `mymusic --update`. Also published: `My.Music.1.4.1.deb` (Debian/Ubuntu) and `dist/arch` packaging files. To uninstall, run `mymusic --uninstall`.
 
-For manual portable extraction, unpack `My.Music.1.4.0.tar.gz` and launch `./mymusic`.
+For manual portable extraction, unpack `My.Music.1.4.1.tar.gz` and launch `./mymusic`.
 
 ### Android (Android 7.0 / API 24+)
 
-Download the universal APK from the [v1.4.0 release](https://github.com/Induwara-Hansajith/mymusic/releases/tag/v1.4.0):
+Download the universal APK from the [v1.4.1 release](https://github.com/Induwara-Hansajith/mymusic/releases/tag/v1.4.1):
 
-- [My.Music.Mobile.1.4.0.full.apk](https://github.com/Induwara-Hansajith/mymusic/releases/download/v1.4.0/My.Music.Mobile.1.4.0.full.apk)
+- [My.Music.Mobile.1.4.1.full.apk](https://github.com/Induwara-Hansajith/mymusic/releases/download/v1.4.1/My.Music.Mobile.1.4.1.full.apk)
 
 See the [Mobile README](mobile/README.md) for mobile-specific architecture, notification visualizer settings, and Flutter build steps.
 
@@ -103,8 +103,8 @@ To verify downloaded artifacts locally:
 
 ```powershell
 # Windows: check Authenticode signature and file SHA-256
-Get-AuthenticodeSignature .\My.Music.Setup.1.4.0.exe
-Get-FileHash -Algorithm SHA256 .\My.Music.Setup.1.4.0.exe
+Get-AuthenticodeSignature .\My.Music.Setup.1.4.1.exe
+Get-FileHash -Algorithm SHA256 .\My.Music.Setup.1.4.1.exe
 ```
 
 ```bash
@@ -112,7 +112,7 @@ Get-FileHash -Algorithm SHA256 .\My.Music.Setup.1.4.0.exe
 sha256sum --ignore-missing -c SHA256SUMS.txt
 
 # Android APK: inspect certificate fingerprint
-keytool -printcert -jarfile My.Music.Mobile.1.4.0.full.apk
+keytool -printcert -jarfile My.Music.Mobile.1.4.1.full.apk
 ```
 
 Private signing keys (`build/cert.pfx`, `*.jks`, `*.keystore`) are excluded from version control via `.gitignore` and never stored in the repository.
@@ -151,8 +151,8 @@ npm run check
 # Live YouTube Music / stream / search / lyrics smoke test
 npm run smoke
 
-# Desktop unit test suites (17 files, 67 tests)
-node --test test/test-auth-sync.mjs test/test-automix.mjs test/test-autoplay.mjs test/test-background-updater.mjs test/test-bandwidth-precache.mjs test/test-cover-quality.mjs test/test-discord-presence.mjs test/test-dynamic-lyrics.mjs test/test-loading-splash.mjs test/test-lyrics-styles.mjs test/test-search-pagination.mjs test/test-smooth-bass.mjs test/test-sonara-engine.mjs test/test-top-artists.mjs test/test-track-change-lyrics.mjs test/test-updater-semver.mjs test/test-yt-dlp-path.mjs
+# Desktop unit test suites (18 files, 70 tests)
+node --test test/test-auth-sync.mjs test/test-automix.mjs test/test-autoplay.mjs test/test-background-updater.mjs test/test-bandwidth-precache.mjs test/test-cover-quality.mjs test/test-discord-presence.mjs test/test-dynamic-lyrics.mjs test/test-loading-splash.mjs test/test-lyrics-styles.mjs test/test-playback-survival.mjs test/test-search-pagination.mjs test/test-smooth-bass.mjs test/test-sonara-engine.mjs test/test-top-artists.mjs test/test-track-change-lyrics.mjs test/test-updater-semver.mjs test/test-yt-dlp-path.mjs
 
 # Desktop downloader, CSV importer, and 10-band EQ checks
 node test/test-features.mjs
@@ -207,7 +207,7 @@ mymusic/
 | --- | --- |
 | [SECURITY.md](SECURITY.md) | Code-signing certificates, `SHA256SUMS.txt` verification, Electron CSP/IPC boundaries, and vulnerability reporting |
 | [REFERENCES.md](REFERENCES.md) | Complete catalog of npm/Flutter dependencies, upstream APIs, RFC standards, and DSP algorithms |
-| [CHANGELOG.md](CHANGELOG.md) | Release history from `v1.1.8` through `v1.4.0` |
+| [CHANGELOG.md](CHANGELOG.md) | Release history from `v1.1.8` through `v1.4.1` |
 | [CONTRIBUTING.md](CONTRIBUTING.md) | Setup steps, test commands, and dot-delimited release naming conventions |
 | [mobile/README.md](mobile/README.md) | Flutter Android architecture, notification visualizers, load control, and APK builds |
 | [android/README.md](android/README.md) | Legacy Kotlin/Compose Android reference (`v1.1.8`) |

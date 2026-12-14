@@ -230,6 +230,21 @@ class PreCacheStore {
     }
   }
 
+  evictTrack(trackId) {
+    this.ensureInit();
+    if (!trackId) return 0;
+    let removed = 0;
+    for (const [k, entry] of Array.from(this.entries.entries())) {
+      if (entry.trackId === trackId) {
+        this.entries.delete(k);
+        try { fs.unlinkSync(path.join(this.cacheDir, entry.fileName)); } catch {}
+        removed++;
+      }
+    }
+    if (removed > 0) this.saveIndex();
+    return removed;
+  }
+
   putBuffer(trackId, tier, buffer, { contentType = 'audio/mp4', maxBytes = DEFAULT_MAX_BYTES, protectedTrackId = null } = {}) {
     this.ensureInit();
     if (!trackId || !Buffer.isBuffer(buffer) || buffer.length < MIN_VALID_BYTES) return null;

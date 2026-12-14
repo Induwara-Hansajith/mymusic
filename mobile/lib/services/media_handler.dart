@@ -42,6 +42,7 @@ class MediaNotificationBridge {
   static void Function(int index)? onSkipToQueueItem;
   static void Function(AudioServiceRepeatMode mode)? onSetRepeatMode;
   static void Function(AudioServiceShuffleMode mode)? onSetShuffleMode;
+  static bool Function()? shouldSurviveTaskRemoval;
 
   static MyMusicAudioHandler? get handler => _handler;
   static bool get isInitialized => _handler != null;
@@ -65,6 +66,8 @@ class MediaNotificationBridge {
           androidNotificationChannelName: 'My Music Playback',
           androidNotificationChannelDescription:
               'Playback and track navigation controls for My Music',
+          // AudioServiceConfig asserts `!androidNotificationOngoing || androidStopForegroundOnPause`;
+          // keeping androidStopForegroundOnPause false preserves foreground priority across pauses/recovery.
           androidNotificationOngoing: false,
           androidStopForegroundOnPause: false,
           androidNotificationIcon: 'mipmap/ic_launcher',
@@ -211,12 +214,13 @@ class MediaNotificationBridge {
     required bool shuffleEnabled,
     int? queueIndex,
     bool forceIdle = false,
+    bool keepForegroundAlive = false,
     bool isLiked = false,
   }) {
     final AudioProcessingState mappedState;
     if (forceIdle) {
       mappedState = AudioProcessingState.idle;
-    } else if (isLoading) {
+    } else if (isLoading || (keepForegroundAlive && processingState == ProcessingState.idle)) {
       mappedState = AudioProcessingState.loading;
     } else {
       switch (processingState) {
@@ -291,6 +295,7 @@ class MediaNotificationBridge {
     required bool shuffleEnabled,
     int? queueIndex,
     bool forceIdle = false,
+    bool keepForegroundAlive = false,
     bool isLiked = false,
   }) {
     final state = buildPlaybackState(
@@ -304,6 +309,7 @@ class MediaNotificationBridge {
       shuffleEnabled: shuffleEnabled,
       queueIndex: queueIndex,
       forceIdle: forceIdle,
+      keepForegroundAlive: keepForegroundAlive,
       isLiked: isLiked,
     );
     final h = _handler;
@@ -407,7 +413,12 @@ class MyMusicAudioHandler extends BaseAudioHandler with SeekHandler {
 
   @override
   Future<void> onTaskRemoved() async {
-    if (!playbackState.value.playing) {
+    final st = playbackState.value;
+    final keepAlive = st.playing ||
+        st.processingState == AudioProcessingState.loading ||
+        st.processingState == AudioProcessingState.buffering ||
+        (MediaNotificationBridge.shouldSurviveTaskRemoval?.call() ?? false);
+    if (!keepAlive) {
       await stop();
     }
   }

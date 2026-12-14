@@ -1004,6 +1004,28 @@ async function ytdlpUrl(videoId, quality = 'high') {
   throw lastErr;
 }
 
+function isStreamUrlExpiringSoon(rawUrl, marginMs = 10 * 60 * 1000, nowMs = Date.now()) {
+  try {
+    const expRaw = new URL(String(rawUrl || '')).searchParams.get('expire');
+    if (!expRaw) return false;
+    const expSec = Number(expRaw);
+    if (!Number.isFinite(expSec) || expSec <= 0) return false;
+    return (expSec * 1000) <= (nowMs + marginMs);
+  } catch {
+    return false;
+  }
+}
+
+function invalidateStream(id) {
+  if (!id) return;
+  const prefix = `${id}:`;
+  for (const key of streamCache.keys()) {
+    if (key === id || key.startsWith(prefix)) {
+      streamCache.delete(key);
+    }
+  }
+}
+
 async function stream(id, meta = {}) {
   if (!id || !VIDEO_ID.test(id)) throw new Error('invalid track id');
 
@@ -1011,8 +1033,12 @@ async function stream(id, meta = {}) {
   const cleanQuality = ['low', 'medium', 'high'].includes(rawQuality) ? rawQuality : 'high';
   const cacheKey = `${id}:${cleanQuality}`;
 
+  if (meta && meta.forceRefresh) {
+    invalidateStream(id);
+  }
+
   const cached = streamCache.get(cacheKey);
-  if (cached && cached.expires > Date.now() && cached.urls && cached.urls.length) {
+  if (cached && cached.expires > Date.now() && cached.urls && cached.urls.length && cached.urls.every((u) => !isStreamUrlExpiringSoon(u))) {
     const stillOk = await probeAudioUrl(cached.urls[0], 2500);
     if (stillOk) return { urls: cached.urls, quality: cleanQuality };
     streamCache.delete(cacheKey);
@@ -1372,4 +1398,4 @@ async function artistThumb(name, artistId) {
   return null;
 }
 
-module.exports = { search, searchMore, parseSearchResponse, finalize, suggestions, home, homeMore, homeSuggestions, album, artist, playlist, stream, lyrics, translate, radio, trackFromUpNextItem, artistThumb, getYtDlpPath, getYtdlpStrategies, getStreamHeaders };
+module.exports = { search, searchMore, parseSearchResponse, finalize, suggestions, home, homeMore, homeSuggestions, album, artist, playlist, stream, invalidateStream, isStreamUrlExpiringSoon, lyrics, translate, radio, trackFromUpNextItem, artistThumb, getYtDlpPath, getYtdlpStrategies, getStreamHeaders };

@@ -311,6 +311,7 @@ const automixS = {
   preloadedUrls: null,
   preloading: false,
   raf: 0,
+  timer: 0,
   startTime: 0,
   duration: 6,
   progress: 0,
@@ -377,6 +378,7 @@ const S = {
   dynamicStudioOpen: false,
   dynamicLrcDrawerOpen: false,
   user: null,
+  _userPaused: false,
   syncStatus: { status: 'idle', lastSyncedAt: null, error: null },
   presenceStatus: { state: 'off', user: null, appId: '', message: null }
 };
@@ -445,6 +447,12 @@ async function boot() {
     if (typeof navigator !== 'undefined' && navigator.mediaDevices && navigator.mediaDevices.addEventListener) {
       navigator.mediaDevices.addEventListener('devicechange', async () => {
         await getAudioOutputDevices();
+        const savedDevId = settings().outputDeviceId || 'default';
+        setAudioOutputDevice(savedDevId, false).catch(() => {});
+        resumeAllAudioContexts();
+        if (S.playing && !S._userPaused && curAudio && curAudio.src && curAudio.paused && !curAudio.ended) {
+          curAudio.play().catch(() => {});
+        }
         if ($('#deviceModal') && !$('#deviceModal').classList.contains('hidden')) {
           renderDeviceModal();
         }
@@ -527,6 +535,22 @@ async function boot() {
       window.api.on('window:fullscreen-changed', (payload) => {
         syncFullscreenButtonUi(payload && payload.fullscreen);
       });
+      window.api.on('power:resume', () => {
+        resumeAllAudioContexts();
+        const t = curTrack();
+        if (t && t.id) {
+          call('ytm:invalidate-stream', { id: t.id }).catch(() => {});
+        }
+        if (S.playing && !S._userPaused && curAudio && curAudio.src && !curAudio.ended) {
+          if (curAudio.error || curAudio.readyState < 2 || curAudio.paused) {
+            if (typeof curAudio._recoverPlayback === 'function') {
+              curAudio._recoverPlayback('System wake recovery');
+            } else {
+              curAudio.play().catch(() => {});
+            }
+          }
+        }
+      });
       call('window:getFullScreen').then(syncFullscreenButtonUi).catch(() => {});
     }
     if (typeof navigator !== 'undefined' && navigator.connection && typeof navigator.connection.addEventListener === 'function') {
@@ -539,6 +563,16 @@ async function boot() {
       refreshNetworkQuality();
       updateNetworkUiStatus();
       scheduleQueuePreCache();
+      const t = curTrack();
+      if (t && t.id) {
+        call('ytm:invalidate-stream', { id: t.id }).catch(() => {});
+      }
+      if (S.playing && !S._userPaused && curAudio && curAudio.src && !curAudio.ended) {
+        if ((curAudio.error || curAudio.networkState === 3 || curAudio.readyState < 2) &&
+            typeof curAudio._recoverPlayback === 'function') {
+          curAudio._recoverPlayback('Network reconnect recovery');
+        }
+      }
     });
     window.addEventListener('offline', () => {
       refreshNetworkQuality();
@@ -2781,9 +2815,11 @@ function getAutomixDuration(trackDuration) {
 
 function cancelAutoMix() {
   automixS.token++;
-  if (!automixS.mixing && !automixS.starting) return;
   if (automixS.raf) cancelAnimationFrame(automixS.raf);
   automixS.raf = 0;
+  if (automixS.timer) clearInterval(automixS.timer);
+  automixS.timer = 0;
+  if (!automixS.mixing && !automixS.starting) return;
   automixS.starting = false;
   automixS.mixing = false;
   automixS.targetPos = -1;
@@ -2994,69 +3030,99 @@ async function startAutoMix(nextPos, isQuick = false) {
   if (fsMixBtn) fsMixBtn.classList.add('mixing-glow');
 
   if (automixS.raf) cancelAnimationFrame(automixS.raf);
+  if (automixS.timer) clearInterval(automixS.timer);
 
+  let lastMixStepAt = 0;
+  let mixStepRunning = false;
   function mixStep(now) {
-    if (!automixS.mixing || automixS.token !== mixToken) return;
-    const elapsed = (now - automixS.startTime) / 1000;
-    const p = Math.min(1, Math.max(0, elapsed / automixS.duration));
-    automixS.progress = p;
+    if (mixStepRunning || !automixS.mixing || automixS.token !== mixToken) return;
+    mixStepRunning = true;
+    lastMixStepAt = now;
+    try {
+      const elapsed = (now - automixS.startTime) / 1000;
+      const p = Math.min(1, Math.max(0, elapsed / automixS.duration));
+      automixS.progress = p;
 
-    // Apply DSP transition step (bass swap, equal-power curve, tempo normalization)
-    const curDeckId = (curAudio === deckA) ? 'deckA' : 'deckB';
-    const standbyDeckId = (standbyAudio === deckA) ? 'deckA' : 'deckB';
+      // Apply DSP transition step (bass swap, equal-power curve, tempo normalization)
+      const curDeckId = (curAudio === deckA) ? 'deckA' : 'deckB';
+      const standbyDeckId = (standbyAudio === deckA) ? 'deckA' : 'deckB';
 
-    if (autoMixEngine && decision) {
-      autoMixEngine.applyTransitionStep(curDeckId, standbyDeckId, p, decision, mVol);
-    } else {
-      const outCurve = Math.pow(Math.cos(p * (Math.PI * 0.5)), 0.95);
-      const inCurve = Math.pow(Math.sin(p * (Math.PI * 0.5)), 0.85);
-      const energyBoost = 1.0 + 0.08 * Math.sin(p * Math.PI);
-      curAudio.volume = curAudio.ended ? 0 : Math.max(0, Math.min(1, mVol * outCurve * energyBoost));
-      standbyAudio.volume = Math.max(0, Math.min(1, mVol * inCurve * energyBoost));
-    }
-
-    // Cross-dissolve artwork, title, and swap lyrics model at midpoint (t = 0.5)
-    if (p >= 0.5 && !automixS.swappedMeta) {
-      automixS.swappedMeta = true;
-      S.curTrack = nextTrack;
-      setNowPlaying(nextTrack);
-      renderQueuePanel();
-
-      const npThumb = $('#np-thumb');
-      if (npThumb) {
-        npThumb.classList.add('mixing-dissolve');
-        setTimeout(() => npThumb.classList.remove('mixing-dissolve'), 550);
-      }
-      const fsThumb = $('#fs-thumb');
-      if (fsThumb) {
-        fsThumb.classList.add('mixing-dissolve');
-        setTimeout(() => fsThumb.classList.remove('mixing-dissolve'), 550);
+      if (autoMixEngine && decision) {
+        autoMixEngine.applyTransitionStep(curDeckId, standbyDeckId, p, decision, mVol);
+      } else {
+        const outCurve = Math.pow(Math.cos(p * (Math.PI * 0.5)), 0.95);
+        const inCurve = Math.pow(Math.sin(p * (Math.PI * 0.5)), 0.85);
+        const energyBoost = 1.0 + 0.08 * Math.sin(p * Math.PI);
+        curAudio.volume = curAudio.ended ? 0 : Math.max(0, Math.min(1, mVol * outCurve * energyBoost));
+        standbyAudio.volume = Math.max(0, Math.min(1, mVol * inCurve * energyBoost));
       }
 
-      // Midpoint lyrics swap: swap active lyrics to nextTrack preloaded lyrics
-      if (automixS.preloadedLyrics) {
-        S.lyrics = automixS.preloadedLyrics;
-        S.lyricsId = nextTrack.id;
-        if (S.fsOpen && S.fsTab === 'lyrics') renderFsLyrics(nextTrack);
-        if (S.lyricsOpen) renderLyricsContent(nextTrack);
-      }
-    }
+      // Cross-dissolve artwork, title, and swap lyrics model at midpoint (t = 0.5)
+      if (p >= 0.5 && !automixS.swappedMeta) {
+        automixS.swappedMeta = true;
+        S.curTrack = nextTrack;
+        setNowPlaying(nextTrack);
+        renderQueuePanel();
 
-    if (p < 1 && S.playing && (!curAudio.paused || !standbyAudio.paused)) {
-      automixS.raf = requestAnimationFrame(mixStep);
-    } else if (p >= 1 || (S.playing && !standbyAudio.paused)) {
-      finishAutoMix(nextPos, nextTrack);
-    } else {
-      cancelAutoMix();
+        const npThumb = $('#np-thumb');
+        if (npThumb) {
+          npThumb.classList.add('mixing-dissolve');
+          setTimeout(() => npThumb.classList.remove('mixing-dissolve'), 550);
+        }
+        const fsThumb = $('#fs-thumb');
+        if (fsThumb) {
+          fsThumb.classList.add('mixing-dissolve');
+          setTimeout(() => fsThumb.classList.remove('mixing-dissolve'), 550);
+        }
+
+        // Midpoint lyrics swap: swap active lyrics to nextTrack preloaded lyrics
+        if (automixS.preloadedLyrics) {
+          S.lyrics = automixS.preloadedLyrics;
+          S.lyricsId = nextTrack.id;
+          if (S.fsOpen && S.fsTab === 'lyrics') renderFsLyrics(nextTrack);
+          if (S.lyricsOpen) renderLyricsContent(nextTrack);
+        }
+      }
+
+      if (p < 1 && S.playing && (!curAudio.paused || !standbyAudio.paused)) {
+        if (!document.hidden) {
+          automixS.raf = requestAnimationFrame(mixStep);
+        } else {
+          automixS.raf = 0;
+        }
+      } else if (p >= 1 || (S.playing && !standbyAudio.paused)) {
+        finishAutoMix(nextPos, nextTrack);
+      } else {
+        cancelAutoMix();
+      }
+    } finally {
+      mixStepRunning = false;
     }
   }
 
-  automixS.raf = requestAnimationFrame(mixStep);
+  // Keep AutoMix advancing smoothly even when window is minimized or hidden (rAF paused).
+  automixS.timer = setInterval(() => {
+    if (!automixS.mixing || automixS.token !== mixToken) {
+      clearInterval(automixS.timer);
+      automixS.timer = 0;
+      return;
+    }
+    const now = performance.now();
+    if (document.hidden || (now - lastMixStepAt) >= 45) {
+      mixStep(now);
+    }
+  }, 40);
+
+  if (!document.hidden) {
+    automixS.raf = requestAnimationFrame(mixStep);
+  }
 }
 
 function finishAutoMix(nextPos, nextTrack) {
   if (automixS.raf) cancelAnimationFrame(automixS.raf);
   automixS.raf = 0;
+  if (automixS.timer) clearInterval(automixS.timer);
+  automixS.timer = 0;
   automixS.starting = false;
   automixS.mixing = false;
   automixS.targetPos = -1;
@@ -3206,6 +3272,7 @@ function setAutomix(on) {
 
 async function playIndex(pos) {
   cancelAutoMix();
+  S._userPaused = false;
   S._prewarmedId = null;
   const idx = S.order[pos];
   if (idx == null || !S.queue[idx]) return;
@@ -3281,11 +3348,14 @@ function togglePlay() {
   if (!S.queue.length) return;
   if (!curAudio.src) { playIndex(S.oi < 0 ? 0 : S.oi); return; }
   if (curAudio.paused) {
+    S._userPaused = false;
+    resumeAllAudioContexts();
     curAudio.play().catch(() => {});
     if (automixS.mixing && standbyAudio.src && standbyAudio.paused) {
       standbyAudio.play().catch(() => {});
     }
   } else {
+    S._userPaused = true;
     curAudio.pause();
     if (automixS.mixing && standbyAudio.src && !standbyAudio.paused) {
       standbyAudio.pause();
@@ -3883,6 +3953,19 @@ function ensureTap() {
   }
 }
 function resumeTap() { if (vizS.actx && vizS.actx.state === 'suspended') vizS.actx.resume().catch(() => {}); }
+function resumeAllAudioContexts() {
+  resumeTap();
+  try {
+    if (typeof autoMixEngine !== 'undefined' && autoMixEngine && autoMixEngine.audioCtx && autoMixEngine.audioCtx.state === 'suspended') {
+      autoMixEngine.audioCtx.resume().catch(() => {});
+    }
+  } catch {}
+  try {
+    if (typeof dspCtx !== 'undefined' && dspCtx && dspCtx.state === 'suspended') {
+      dspCtx.resume().catch(() => {});
+    }
+  } catch {}
+}
 
 function vizStart() {
   if (settings().lowResourceMode) return;
@@ -6312,12 +6395,86 @@ async function toggleMiniMode() {
 
 // ---------- audio events ----------
 function bindDeckEvents(deckEl) {
+  let stallWatchTimer = null;
+  let heartbeatTimer = null;
+  let lastHeartbeatCt = -1;
+  let lastHeartbeatMovedAt = 0;
+
+  function stopHeartbeatWatch() {
+    if (heartbeatTimer) {
+      clearInterval(heartbeatTimer);
+      heartbeatTimer = null;
+    }
+  }
+
+  function startHeartbeatWatch() {
+    if (heartbeatTimer) return;
+    lastHeartbeatCt = deckEl.currentTime || 0;
+    lastHeartbeatMovedAt = Date.now();
+    heartbeatTimer = setInterval(() => {
+      if (deckEl !== curAudio || !S.playing || deckEl.paused || deckEl.ended || automixS.mixing || automixS.starting) {
+        return;
+      }
+      const ct = deckEl.currentTime || 0;
+      if (Math.abs(ct - lastHeartbeatCt) > 0.05) {
+        lastHeartbeatCt = ct;
+        lastHeartbeatMovedAt = Date.now();
+        return;
+      }
+      if ((Date.now() - lastHeartbeatMovedAt) >= 10500) {
+        lastHeartbeatMovedAt = Date.now();
+        recoverMidTrackStream('Frozen playback heartbeat');
+      }
+    }, 3500);
+  }
+
+  function clearStallWatch() {
+    if (stallWatchTimer) {
+      clearTimeout(stallWatchTimer);
+      stallWatchTimer = null;
+    }
+  }
+  function recoverMidTrackStream(reasonLabel) {
+    clearStallWatch();
+    if (deckEl !== curAudio) return;
+    const token = S.playToken;
+    const t = curTrack();
+    if (!t || t.localPath || (deckEl._errRetry && deckEl._errRetry >= 3)) {
+      handleUnrecoverableError(t, token);
+      return;
+    }
+    deckEl._errRetry = (deckEl._errRetry || 0) + 1;
+    const resumeSec = Math.max(0, deckEl.currentTime || 0);
+    console.log(`[player] ${reasonLabel} at ${resumeSec.toFixed(1)}s, recovering stream for ${t.title}...`);
+    call('ytm:stream', {
+      id: t.id,
+      title: t.title,
+      artist: t.artist,
+      duration: t.duration || 0,
+      quality: getEffectiveQuality(),
+      forceRefresh: true
+    }).then(r => {
+      if (token === S.playToken && r && r.urls && r.urls.length) {
+        S.curUrls = r.urls;
+        S.curUrlIdx = 0;
+        curAudio.src = r.urls[0];
+        curAudio.currentTime = resumeSec;
+        curAudio.play().catch(() => {});
+        return;
+      }
+      handleUnrecoverableError(t, token);
+    }).catch(() => handleUnrecoverableError(t, token));
+  }
+  deckEl._recoverPlayback = recoverMidTrackStream;
+
   deckEl.addEventListener('play', () => {
     if (deckEl !== curAudio && !automixS.mixing) return;
     S.playing = true;
+    startHeartbeatWatch();
     updatePlayBtn();
     ensureTap();
     ensureDspGraph();
+    resumeAllAudioContexts();
     applySpeedAndPitch();
     vizStart();
     if (S.fsOpen && fsVizS.mode !== 'off') {
@@ -6341,6 +6498,7 @@ function bindDeckEvents(deckEl) {
   deckEl.addEventListener('pause', () => {
     if (deckEl !== curAudio && !automixS.mixing) return;
     if (curAudio.paused && (!automixS.mixing || standbyAudio.paused)) {
+      stopHeartbeatWatch();
       S.playing = false;
       updatePlayBtn();
       syncPresence();
@@ -6350,40 +6508,9 @@ function bindDeckEvents(deckEl) {
     }
   });
 
-  let stallWatchTimer = null;
-  function clearStallWatch() {
-    if (stallWatchTimer) {
-      clearTimeout(stallWatchTimer);
-      stallWatchTimer = null;
-    }
-  }
-  function recoverMidTrackStream(reasonLabel) {
-    clearStallWatch();
-    if (deckEl !== curAudio) return;
-    const token = S.playToken;
-    const t = curTrack();
-    if (!t || t.localPath || (deckEl._errRetry && deckEl._errRetry >= 3)) {
-      handleUnrecoverableError(t, token);
-      return;
-    }
-    deckEl._errRetry = (deckEl._errRetry || 0) + 1;
-    const resumeSec = Math.max(0, deckEl.currentTime || 0);
-    console.log(`[player] ${reasonLabel} at ${resumeSec.toFixed(1)}s, recovering stream for ${t.title}...`);
-    call('ytm:stream', { id: t.id, title: t.title, artist: t.artist, duration: t.duration || 0, quality: getEffectiveQuality() }).then(r => {
-      if (token === S.playToken && r && r.urls && r.urls.length) {
-        S.curUrls = r.urls;
-        S.curUrlIdx = 0;
-        curAudio.src = r.urls[0];
-        curAudio.currentTime = resumeSec;
-        curAudio.play().catch(() => {});
-        return;
-      }
-      handleUnrecoverableError(t, token);
-    }).catch(() => handleUnrecoverableError(t, token));
-  }
-
   deckEl.addEventListener('ended', () => {
     clearStallWatch();
+    stopHeartbeatWatch();
     if (deckEl !== curAudio) return;
     checkLyricsLoop();
     const t = curTrack();
@@ -6396,7 +6523,20 @@ function bindDeckEvents(deckEl) {
     if (t) recordListening(t, deckEl.duration || deckEl.currentTime);
     syncPresence();
     syncTaskbarTray();
-    if (automixS.mixing || automixS.starting) return;
+    if (automixS.mixing || automixS.starting) {
+      const mixElapsedMs = performance.now() - (automixS.startTime || 0);
+      if (automixS.mixing && mixElapsedMs > ((automixS.duration || 6) + 3) * 1000) {
+        const nextIdx = S.order[automixS.targetPos];
+        const nextTrack = nextIdx != null ? S.queue[nextIdx] : null;
+        if (nextTrack && standbyAudio.src && !standbyAudio.error) {
+          finishAutoMix(automixS.targetPos, nextTrack);
+          return;
+        }
+        cancelAutoMix();
+      } else {
+        return;
+      }
+    }
     next(true);
   });
 
@@ -6425,6 +6565,7 @@ function bindDeckEvents(deckEl) {
 
   function handleUnrecoverableError(t, token) {
     clearStallWatch();
+    stopHeartbeatWatch();
     S.playing = false;
     updatePlayBtn();
     syncPresence();

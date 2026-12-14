@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, Menu, Tray, nativeImage, session, Notification, shell, powerSaveBlocker } = require('electron');
+const { app, BrowserWindow, ipcMain, Menu, Tray, nativeImage, session, Notification, shell, powerSaveBlocker, powerMonitor } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const http = require('http');
@@ -185,6 +185,7 @@ function updatePlayerStatus(p) {
     title: p.title || '',
     artist: p.artist || ''
   };
+  setPlaybackAppSuspension(currentPlaybackStatus.playing);
   updateThumbar(currentPlaybackStatus.playing);
   updateTrayMenu();
   return true;
@@ -854,7 +855,23 @@ function forwardProxyRequest(req, res, targetUrl, redirectsLeft = 4, boundedAtte
     const streamStartedAt = Date.now();
     let streamedBytes = 0;
     let finishedCleanly = false;
+    let chunkIdleTimer = null;
+    const armChunkIdle = () => {
+      if (chunkIdleTimer) clearTimeout(chunkIdleTimer);
+      chunkIdleTimer = setTimeout(() => {
+        try { upRes.destroy(new Error('Upstream audio stream stalled')); } catch {}
+      }, 15000);
+    };
+    const clearChunkIdle = () => {
+      if (chunkIdleTimer) {
+        clearTimeout(chunkIdleTimer);
+        chunkIdleTimer = null;
+      }
+    };
+    armChunkIdle();
+
     upRes.on('data', (chunk) => {
+      armChunkIdle();
       streamedBytes += chunk.length;
       if (!res.writableEnded && !res.destroyed) {
         res.write(chunk);
@@ -864,6 +881,7 @@ function forwardProxyRequest(req, res, targetUrl, redirectsLeft = 4, boundedAtte
     const handleStreamStop = (cleanEnd) => {
       if (finishedCleanly) return;
       finishedCleanly = true;
+      clearChunkIdle();
       recordTransferSample(streamedBytes, Date.now() - streamStartedAt);
 
       const needMoreBytes = expectedResponseBytes > 0 && streamedBytes < expectedResponseBytes;
@@ -871,7 +889,7 @@ function forwardProxyRequest(req, res, targetUrl, redirectsLeft = 4, boundedAtte
       if (
         truncated &&
         streamedBytes > 0 &&
-        resumedCount < 4 &&
+        resumedCount < 8 &&
         !res.writableEnded &&
         !res.destroyed &&
         code >= 200 &&
@@ -888,6 +906,10 @@ function forwardProxyRequest(req, res, targetUrl, redirectsLeft = 4, boundedAtte
       }
 
       responseEnded = true;
+      if (truncated && streamedBytes > 0 && expectedResponseBytes > 0 && !res.destroyed) {
+        try { res.destroy(); } catch {}
+        return;
+      }
       try { if (!res.writableEnded) res.end(); } catch {}
     };
 
@@ -961,7 +983,11 @@ ipcMain.handle('ytm:stream', wrap(async (p) => {
   const s = (store.getSettings && store.getSettings()) || {};
   const pref = precache.normalizeQualityPreference(s.audioQuality);
   const quality = precache.normalizeTier((p && p.quality) || (pref === 'auto' ? 'high' : pref));
-  const cached = p && p.id
+  const forceRefresh = !!(p && p.forceRefresh);
+  if (forceRefresh && p && p.id && typeof preCacheStore.evictTrack === 'function') {
+    try { preCacheStore.evictTrack(p.id); } catch {}
+  }
+  const cached = (!forceRefresh && p && p.id)
     ? preCacheStore.getCachedEntry(p.id, quality, { allowAny: pref === 'auto' })
     : null;
   if (cached) {
@@ -975,10 +1001,14 @@ ipcMain.handle('ytm:stream', wrap(async (p) => {
       return { urls: [localUrl], cached: true, quality: cached.quality };
     }
   }
-  const res = await ytm.stream(p && p.id, { ...(p || {}), quality });
+  const res = await ytm.stream(p && p.id, { ...(p || {}), quality, forceRefresh });
   if (!res || !Array.isArray(res.urls)) return res;
   await ensureAudioProxy();
   return { urls: registerProxyUrls(res.urls), cached: false, quality };
+}));
+ipcMain.handle('ytm:invalidate-stream', wrap((p) => {
+  if (p && p.id) ytm.invalidateStream(p.id);
+  return true;
 }));
 ipcMain.handle('ytm:precache', wrap(async (p) => {
   if (!p || !p.id) return { ok: false };
@@ -1092,6 +1122,27 @@ authSync.on('library-merged', (lib) => {
 let isMiniMode = false;
 let normalBounds = null;
 let lyricsWakeLockId = null;
+let playbackWakeLockId = null;
+
+function setPlaybackAppSuspension(enable) {
+  const on = !!enable;
+  try {
+    if (on) {
+      if (playbackWakeLockId === null || !powerSaveBlocker.isStarted(playbackWakeLockId)) {
+        playbackWakeLockId = powerSaveBlocker.start('prevent-app-suspension');
+      }
+      return true;
+    }
+    if (playbackWakeLockId !== null && powerSaveBlocker.isStarted(playbackWakeLockId)) {
+      powerSaveBlocker.stop(playbackWakeLockId);
+    }
+    playbackWakeLockId = null;
+    return false;
+  } catch (e) {
+    log('Playback suspension lock update failed:', (e && e.message) || e);
+    return false;
+  }
+}
 
 function setKeepAwake(enable) {
   const on = !!enable;
@@ -1226,11 +1277,22 @@ app.whenReady().then(() => {
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow();
   });
+
+  try {
+    powerMonitor.on('resume', () => {
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.webContents.send('power:resume');
+      }
+    });
+  } catch (e) {
+    log('powerMonitor listener skipped:', (e && e.message) || e);
+  }
 });
 
 app.on('before-quit', () => {
   appIsQuitting = true;
   setKeepAwake(false);
+  setPlaybackAppSuspension(false);
   presenceManager.destroy().catch(() => {});
   if (updateInterval) clearInterval(updateInterval);
   if (audioProxyServer) {

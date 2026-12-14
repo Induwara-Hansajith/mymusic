@@ -260,6 +260,12 @@ class AudioPlayerService {
   Timer? _interruptionResumeWatch;
   int _midTrackRecoveryCount = 0;
   String? _recoveringTrackId;
+  bool _isRecoveringPlayback = false;
+  bool _autoAdvancePending = false;
+  bool _isAppForeground = true;
+  Timer? _playbackHeartbeatTimer;
+  Duration _lastHeartbeatPos = Duration.zero;
+  DateTime _lastHeartbeatMovedAt = DateTime.fromMillisecondsSinceEpoch(0);
 
   final _trackChangeController = StreamController<Track?>.broadcast();
   Stream<Track?> get currentTrackStream => _trackChangeController.stream;
@@ -334,6 +340,14 @@ class AudioPlayerService {
     MediaNotificationBridge.onSkipToPrevious = () => unawaited(previous());
     MediaNotificationBridge.onToggleLike = () => unawaited(toggleCurrentTrackFavorite());
     MediaNotificationBridge.onSkipToQueueItem = (idx) => unawaited(playQueueIndex(idx));
+    MediaNotificationBridge.shouldSurviveTaskRemoval = () =>
+        _isLoading ||
+        _tryingPlaybackCandidates ||
+        _isRecoveringPlayback ||
+        _autoAdvancePending ||
+        _pausedByInterruption ||
+        _isMixing ||
+        _player.playing;
     MediaNotificationBridge.onSetRepeatMode = (mode) async {
       final mapped = mode == AudioServiceRepeatMode.one
           ? LoopMode.one
@@ -399,22 +413,7 @@ class AudioPlayerService {
             _pausedByInterruption = true;
             _userManuallyPaused = false;
             unawaited(_player.pause().catchError((_) {}));
-            _interruptionResumeWatch?.cancel();
-            _interruptionResumeWatch = Timer(const Duration(milliseconds: 2800), () async {
-              if (!_pausedByInterruption || _userManuallyPaused || _player.playing) {
-                return;
-              }
-              try {
-                final env = await _nativeChannel
-                    .invokeMapMethod<String, dynamic>('getAudioEnvironment');
-                final otherMusic = env?['isMusicActive'] == true;
-                final inCall = env?['isInCall'] == true;
-                if (!otherMusic && !inCall && _pausedByInterruption && !_userManuallyPaused) {
-                  _pausedByInterruption = false;
-                  await _resumeFromInterruption();
-                }
-              } catch (_) {}
-            });
+            _scheduleInterruptionResumeCheck(0);
             break;
           case InterruptionAction.resumeFromInterruption:
             _pausedByInterruption = false;
@@ -454,6 +453,7 @@ class AudioPlayerService {
         _playerStateRelay.add(state);
         _syncNotificationState();
         _syncNotifVisualizerTimer();
+        _syncPlaybackHeartbeatTimer();
 
         if (state.processingState == ProcessingState.buffering && state.playing) {
           if (!_wasBuffering) {
@@ -462,11 +462,13 @@ class AudioPlayerService {
           }
           if (!_tryingPlaybackCandidates &&
               _bufferingStallWatch == null &&
-              deck.position.inMilliseconds > 1500 &&
               _currentTrack != null) {
             final stallTrackId = _currentTrack!.id;
             final stallReqId = _playRequestId;
-            _bufferingStallWatch = Timer(const Duration(seconds: 9), () {
+            final stallWait = deck.position.inMilliseconds > 1500
+                ? const Duration(seconds: 9)
+                : const Duration(seconds: 12);
+            _bufferingStallWatch = Timer(stallWait, () {
               _bufferingStallWatch = null;
               if (_usingDeckA != isDeckA ||
                   _playRequestId != stallReqId ||
@@ -510,7 +512,12 @@ class AudioPlayerService {
           _bufferingStallWatch?.cancel();
           _bufferingStallWatch = null;
           final pos = deck.position;
-          final dur = deck.duration;
+          final fallbackDur = (_currentTrack != null && _currentTrack!.durationSec > 0)
+              ? Duration(seconds: _currentTrack!.durationSec)
+              : null;
+          final dur = (deck.duration != null && deck.duration! > Duration.zero)
+              ? deck.duration
+              : fallbackDur;
           if (!_tryingPlaybackCandidates &&
               isPrematureCompletion(
                 position: pos,
@@ -522,8 +529,16 @@ class AudioPlayerService {
           } else if (dur != null &&
               dur.inSeconds > 5 &&
               pos.inSeconds >= dur.inSeconds - 3) {
+            _autoAdvancePending = true;
+            _syncNotificationState();
             next(auto: true);
           } else if (dur != null && dur.inSeconds > 15 && pos.inSeconds > 3) {
+            _autoAdvancePending = true;
+            _syncNotificationState();
+            next(auto: true);
+          } else if (dur == null && pos.inSeconds > 5) {
+            _autoAdvancePending = true;
+            _syncNotificationState();
             next(auto: true);
           }
         }
@@ -565,6 +580,8 @@ class AudioPlayerService {
           if (_currentTrack != null &&
               pos.inSeconds >= 3 &&
               _midTrackRecoveryCount < 2) {
+            _isRecoveringPlayback = true;
+            _syncNotificationState();
             _recoverMidTrackPlayback(pos, reason: 'Mid-track stream error');
             return;
           }
@@ -729,6 +746,18 @@ class AudioPlayerService {
     }
     _notifFrameBusy = true;
     try {
+      bool screenInteractive = _isAppForeground;
+      if (!screenInteractive) {
+        try {
+          screenInteractive =
+              await _nativeChannel.invokeMethod<bool>('isScreenInteractive') ?? true;
+        } on MissingPluginException {
+          screenInteractive = true;
+        } catch (_) {
+          screenInteractive = true;
+        }
+      }
+      if (!screenInteractive) return;
       final posSec = _player.position.inMilliseconds / 1000.0;
       final uri = await _notifViz.renderToFileUri(
         track: track,
@@ -772,8 +801,16 @@ class AudioPlayerService {
         isLiked = _storage.isFavorite(track.id);
       }
     } catch (_) {}
+    final keepAlive = !forceIdle &&
+        (_isLoading ||
+            _tryingPlaybackCandidates ||
+            _isRecoveringPlayback ||
+            _autoAdvancePending ||
+            _isMixing);
     MediaNotificationBridge.updatePlaybackState(
-      playing: _isLoading ? true : _player.playing,
+      playing: (_isLoading || _isRecoveringPlayback || _autoAdvancePending)
+          ? true
+          : _player.playing,
       processingState: _player.processingState,
       isLoading: _isLoading,
       position: effectivePosition,
@@ -783,8 +820,126 @@ class AudioPlayerService {
       shuffleEnabled: _shuffleEnabled || _player.shuffleModeEnabled,
       queueIndex: _currentIndex >= 0 ? _currentIndex : null,
       forceIdle: forceIdle,
+      keepForegroundAlive: keepAlive,
       isLiked: isLiked,
     );
+  }
+
+  void _scheduleInterruptionResumeCheck(int attempt) {
+    _interruptionResumeWatch?.cancel();
+    if (!_pausedByInterruption || _userManuallyPaused || _player.playing) {
+      return;
+    }
+    if (attempt >= 4) {
+      _pausedByInterruption = false;
+      return;
+    }
+    final delayMs = attempt == 0 ? 2800 : 4000;
+    _interruptionResumeWatch = Timer(Duration(milliseconds: delayMs), () async {
+      if (!_pausedByInterruption || _userManuallyPaused || _player.playing) {
+        return;
+      }
+      try {
+        final env = await _nativeChannel
+            .invokeMapMethod<String, dynamic>('getAudioEnvironment');
+        final otherMusic = env?['isMusicActive'] == true;
+        final inCall = env?['isInCall'] == true;
+        if (!otherMusic && !inCall && _pausedByInterruption && !_userManuallyPaused) {
+          _pausedByInterruption = false;
+          await _resumeFromInterruption();
+          return;
+        }
+      } catch (_) {}
+      if (_pausedByInterruption && !_userManuallyPaused && !_player.playing) {
+        _scheduleInterruptionResumeCheck(attempt + 1);
+      }
+    });
+  }
+
+  void _syncPlaybackHeartbeatTimer() {
+    final shouldRun = _player.playing &&
+        !_isLoading &&
+        !_tryingPlaybackCandidates &&
+        !_isRecoveringPlayback &&
+        !_isMixing &&
+        _currentTrack != null;
+    if (!shouldRun) {
+      _playbackHeartbeatTimer?.cancel();
+      _playbackHeartbeatTimer = null;
+      return;
+    }
+    if (_playbackHeartbeatTimer != null && _playbackHeartbeatTimer!.isActive) return;
+    _lastHeartbeatPos = _player.position;
+    _lastHeartbeatMovedAt = DateTime.now();
+    _playbackHeartbeatTimer = Timer.periodic(const Duration(seconds: 4), (_) {
+      if (!_player.playing ||
+          _isLoading ||
+          _tryingPlaybackCandidates ||
+          _isRecoveringPlayback ||
+          _isMixing ||
+          _currentTrack == null) {
+        return;
+      }
+      final pos = _player.position;
+      if (pos != _lastHeartbeatPos) {
+        _lastHeartbeatPos = pos;
+        _lastHeartbeatMovedAt = DateTime.now();
+        return;
+      }
+      final stalledForMs =
+          DateTime.now().difference(_lastHeartbeatMovedAt).inMilliseconds;
+      if (stalledForMs >= 12000 && _midTrackRecoveryCount < 2) {
+        _lastHeartbeatMovedAt = DateTime.now();
+        unawaited(_recoverMidTrackPlayback(pos, reason: 'Frozen playback heartbeat'));
+      }
+    });
+  }
+
+  void setAppForeground(bool inForeground) {
+    _isAppForeground = inForeground;
+    if (inForeground) {
+      unawaited(NetworkQualityService.instance.refreshNetworkProfile(force: true));
+      if (_player.playing && !_isLoading && _notifVizMode != 'off') {
+        unawaited(_renderAndPushNotifVizFrame());
+      }
+      if (_player.playing &&
+          _player.processingState == ProcessingState.buffering &&
+          _bufferingStallWatch == null &&
+          !_tryingPlaybackCandidates &&
+          !_isRecoveringPlayback) {
+        unawaited(_recoverMidTrackPlayback(_player.position, reason: 'Resumed stalled stream'));
+      }
+    }
+  }
+
+  Future<bool> isBatteryOptimizationIgnored() async {
+    try {
+      return await _nativeChannel.invokeMethod<bool>('isBatteryOptimizationIgnored') ?? true;
+    } on MissingPluginException {
+      return true;
+    } catch (_) {
+      return true;
+    }
+  }
+
+  Future<bool> requestIgnoreBatteryOptimization() async {
+    try {
+      return await _nativeChannel.invokeMethod<bool>('requestIgnoreBatteryOptimization') ?? false;
+    } on MissingPluginException {
+      return false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Future<bool> openBatterySettings() async {
+    try {
+      return await _nativeChannel.invokeMethod<bool>('openBatterySettings') ?? false;
+    } on MissingPluginException {
+      return false;
+    } catch (_) {
+      return false;
+    }
   }
 
   void _recordRecentAutoPlay(String cleanId) {
@@ -918,6 +1073,10 @@ class AudioPlayerService {
     final dur = _player.duration;
     if (track == null) return;
 
+    if (pos != _lastHeartbeatPos) {
+      _lastHeartbeatPos = pos;
+      _lastHeartbeatMovedAt = DateTime.now();
+    }
     _syncNotificationLyricState(pos);
 
     final sec = pos.inSeconds;
@@ -1340,6 +1499,41 @@ class AudioPlayerService {
     final inDeck = _standbyPlayer;
     bool swappedMeta = false;
     bool inDeckFailed = false;
+    StreamSubscription<PlaybackEvent>? inDeckErrSub;
+
+    Future<void> fallbackToDirectPlay() async {
+      await inDeckErrSub?.cancel();
+      inDeckErrSub = null;
+      _isMixing = false;
+      _autoAdvancePending = true;
+      _standbyTrack = null;
+      try {
+        await inDeck.stop();
+        await inDeck.setVolume(0.0);
+      } catch (_) {}
+      unawaited(_clearDeckMixFilter(outDeck));
+      unawaited(_clearDeckMixFilter(inDeck));
+      if (swappedMeta &&
+          ((outDeck == _playerA && !_usingDeckA) ||
+              (outDeck == _playerB && _usingDeckA))) {
+        _usingDeckA = !_usingDeckA;
+      }
+      _syncNotificationState();
+      await playTrack(
+        nextTrack,
+        index: nextIdx,
+        fadeIn: true,
+        isAutoAdvance: true,
+      );
+    }
+
+    inDeckErrSub = inDeck.playbackEventStream.listen(
+      (_) {},
+      onError: (Object e, StackTrace st) {
+        inDeckFailed = true;
+        debugPrint('[AudioPlayerService] Dual-deck inDeck stream error: $e');
+      },
+    );
 
     try {
       await Future.wait([
@@ -1349,7 +1543,10 @@ class AudioPlayerService {
         inDeck.setPitch(_pitchLock ? 1.0 : _speed),
         inDeck.setVolume(0.0),
       ]);
-      if (mixId != _mixGeneration || !_isMixing) return;
+      if (mixId != _mixGeneration || !_isMixing) {
+        await inDeckErrSub?.cancel();
+        return;
+      }
 
       try {
         final session = await AudioSession.instance;
@@ -1369,14 +1566,9 @@ class AudioPlayerService {
 
     if (inDeckFailed) {
       if (mixId == _mixGeneration) {
-        _isMixing = false;
-        _standbyTrack = null;
-        await playTrack(
-          nextTrack,
-          index: nextIdx,
-          fadeIn: true,
-          isAutoAdvance: true,
-        );
+        await fallbackToDirectPlay();
+      } else {
+        await inDeckErrSub?.cancel();
       }
       return;
     }
@@ -1390,21 +1582,13 @@ class AudioPlayerService {
     _mixTimer = Timer.periodic(Duration(milliseconds: stepMs), (timer) async {
       if (finished || !_isMixing || mixId != _mixGeneration) {
         timer.cancel();
+        unawaited(inDeckErrSub?.cancel() ?? Future<void>.value());
         return;
       }
-      if (inDeckFailed && !swappedMeta) {
+      if (inDeckFailed) {
         finished = true;
         timer.cancel();
-        _isMixing = false;
-        _standbyTrack = null;
-        unawaited(_clearDeckMixFilter(outDeck));
-        unawaited(_clearDeckMixFilter(inDeck));
-        await playTrack(
-          nextTrack,
-          index: nextIdx,
-          fadeIn: true,
-          isAutoAdvance: true,
-        );
+        await fallbackToDirectPlay();
         return;
       }
       if (tickBusy) return;
@@ -1439,6 +1623,12 @@ class AudioPlayerService {
         }
 
         if (!swappedMeta && t >= 0.5) {
+          if (inDeckFailed || inDeck.processingState == ProcessingState.idle) {
+            finished = true;
+            timer.cancel();
+            await fallbackToDirectPlay();
+            return;
+          }
           swappedMeta = true;
           final prevIdx = _currentIndex;
           _usingDeckA = !_usingDeckA;
@@ -1477,6 +1667,12 @@ class AudioPlayerService {
         if (step >= totalSteps) {
           finished = true;
           timer.cancel();
+          await inDeckErrSub?.cancel();
+          inDeckErrSub = null;
+          if (inDeckFailed || inDeck.processingState == ProcessingState.idle) {
+            await fallbackToDirectPlay();
+            return;
+          }
           _isMixing = false;
           _autoMixTriggeredForTrack = false;
           try {
@@ -1488,6 +1684,7 @@ class AudioPlayerService {
           try {
             await inDeck.setVolume(_volume);
           } catch (_) {}
+          _syncPlaybackHeartbeatTimer();
           _dspStateController.add(null);
         }
       } finally {
@@ -1966,6 +2163,8 @@ class AudioPlayerService {
         await _applySpeedAndPitch();
       }
       _isLoading = false;
+      _isRecoveringPlayback = false;
+      _autoAdvancePending = false;
       _consecutiveErrors = 0;
       _dspStateController.add(null);
 
@@ -2033,6 +2232,8 @@ class AudioPlayerService {
     }
     if (_midTrackRecoveryCount >= 2) return;
     _midTrackRecoveryCount++;
+    _isRecoveringPlayback = true;
+    _syncNotificationState();
     debugPrint(
       '[AudioPlayerService] $reason at ${resumePos.inSeconds}s for ${track.title} (attempt $_midTrackRecoveryCount)',
     );
@@ -2059,9 +2260,13 @@ class AudioPlayerService {
     Duration? initialPosition,
   }) async {
     final reqId = ++_playRequestId;
+    _autoAdvancePending = false;
+    _isRecoveringPlayback = isRecovery;
     _preCacheDebounce?.cancel();
     _bufferingStallWatch?.cancel();
     _bufferingStallWatch = null;
+    _playbackHeartbeatTimer?.cancel();
+    _playbackHeartbeatTimer = null;
     _duckRestoreWatch?.cancel();
     _interruptionResumeWatch?.cancel();
     _pausedByInterruption = false;
@@ -2291,23 +2496,32 @@ class AudioPlayerService {
         await _player.stop();
       } catch (_) {}
       _isLoading = false;
+      _isRecoveringPlayback = false;
       _isMixing = false;
       _consecutiveErrors++;
       _lastError = 'Could not play "${track.title}". Check network or try another track.';
       _errorController.add(_lastError);
-      _syncNotificationState(forceIdle: true);
-      if (isAutoAdvance &&
+      final canAutoSkip = isAutoAdvance &&
           _consecutiveErrors < 3 &&
-          (_currentIndex + 1 < _queue.length || _radioEnabled)) {
+          (_currentIndex + 1 < _queue.length ||
+              _radioEnabled ||
+              _player.loopMode != LoopMode.off);
+      if (canAutoSkip) {
+        _autoAdvancePending = true;
+        _syncNotificationState();
         Future<void>.delayed(const Duration(milliseconds: 450), () {
           if (reqId == _playRequestId) {
             unawaited(next(auto: true));
           }
         });
+      } else {
+        _autoAdvancePending = false;
+        _syncNotificationState(forceIdle: true);
       }
     } finally {
       if (reqId == _playRequestId) {
         _tryingPlaybackCandidates = false;
+        _isRecoveringPlayback = false;
       }
     }
   }
@@ -2549,8 +2763,12 @@ class AudioPlayerService {
   Future<void> stop() async {
     _pausedByInterruption = false;
     _userManuallyPaused = false;
+    _isRecoveringPlayback = false;
+    _autoAdvancePending = false;
     _bufferingStallWatch?.cancel();
     _bufferingStallWatch = null;
+    _playbackHeartbeatTimer?.cancel();
+    _playbackHeartbeatTimer = null;
     _duckRestoreWatch?.cancel();
     _interruptionResumeWatch?.cancel();
     await saveSessionNow();
@@ -2598,14 +2816,20 @@ class AudioPlayerService {
   }
 
   Future<void> next({bool auto = false, bool fadeInAfter = false}) async {
-    if (_queue.isEmpty) return;
+    if (_queue.isEmpty) {
+      _autoAdvancePending = false;
+      if (auto) _syncNotificationState(forceIdle: true);
+      return;
+    }
     if (auto && _consecutiveErrors >= 3) {
+      _autoAdvancePending = false;
       _isMixing = false;
       try {
         await _player.setVolume(_volume);
       } catch (_) {}
       _lastError = 'Stopped auto-advance after repeated stream failures.';
       _errorController.add(_lastError);
+      _syncNotificationState(forceIdle: true);
       _dspStateController.add(null);
       return;
     }
@@ -2619,7 +2843,9 @@ class AudioPlayerService {
       }
       if (nextIdx >= _queue.length) {
         if (auto && _player.loopMode == LoopMode.off) {
+          _autoAdvancePending = false;
           _isMixing = false;
+          _syncNotificationState(forceIdle: true);
           _dspStateController.add(null);
           return;
         }

@@ -7,6 +7,7 @@ import 'package:http/http.dart' as http;
 import 'package:youtube_explode_dart/youtube_explode_dart.dart';
 import '../models/track.dart';
 import '../models/ytm_models.dart';
+import 'network_quality_service.dart';
 import 'saavn_service.dart';
 import 'ytm_innertube_service.dart';
 
@@ -27,6 +28,15 @@ class _CachedStreamList {
   final DateTime expiresAt;
 
   const _CachedStreamList({required this.urls, required this.expiresAt});
+
+  bool get isExpired => DateTime.now().isAfter(expiresAt);
+}
+
+class _CachedFormatList {
+  final List<_DirectFormat> formats;
+  final DateTime expiresAt;
+
+  const _CachedFormatList({required this.formats, required this.expiresAt});
 
   bool get isExpired => DateTime.now().isAfter(expiresAt);
 }
@@ -86,6 +96,23 @@ class YoutubeService {
       return const {'User-Agent': safariClientUserAgent};
     }
     return const {'User-Agent': androidClientUserAgent};
+  }
+
+  /// Checks whether a signed CDN stream URL's `expire=` query timestamp is
+  /// already expired or within [margin] of expiring.
+  static bool isStreamUrlExpiringSoon(
+    String url, {
+    Duration margin = const Duration(minutes: 10),
+    DateTime? now,
+  }) {
+    final uri = Uri.tryParse(url);
+    final rawExp = uri?.queryParameters['expire'];
+    if (rawExp == null || rawExp.isEmpty) return false;
+    final expSec = int.tryParse(rawExp);
+    if (expSec == null || expSec <= 0) return false;
+    final current = now ?? DateTime.now();
+    final expiresAt = DateTime.fromMillisecondsSinceEpoch(expSec * 1000);
+    return !expiresAt.isAfter(current.add(margin));
   }
 
   static Future<ConnectionTask<Socket>> _connectPreferringIpv4(
@@ -186,8 +213,19 @@ class YoutubeService {
   final http.Client _http = http.Client();
   final HttpClient _probeClient = HttpClient();
   final Map<String, _CachedStreamList> _streamCache = {};
-  final Map<String, List<_DirectFormat>> _formatCache = {};
+  final Map<String, _CachedFormatList> _formatCache = {};
+  int _cachedNetworkEpoch = NetworkQualityService.instance.networkEpoch;
   _WatchSession? _watchSession;
+
+  void _invalidateOnNetworkChange() {
+    final epoch = NetworkQualityService.instance.networkEpoch;
+    if (epoch != _cachedNetworkEpoch) {
+      _cachedNetworkEpoch = epoch;
+      _streamCache.clear();
+      _formatCache.clear();
+      _watchSession = null;
+    }
+  }
 
   static const Track trackVioletHour = Track(
     id: '4NRXx6U8ABQ',
@@ -857,15 +895,23 @@ class YoutubeService {
   }
 
   Future<List<_DirectFormat>> _resolveAllFormats(String cleanId) async {
-    if (_formatCache.containsKey(cleanId)) {
-      final cached = _formatCache[cleanId]!;
-      if (cached.isNotEmpty) return cached;
+    _invalidateOnNetworkChange();
+    final cachedEntry = _formatCache[cleanId];
+    if (cachedEntry != null) {
+      final valid = !cachedEntry.isExpired &&
+          cachedEntry.formats.isNotEmpty &&
+          cachedEntry.formats.every((f) => !isStreamUrlExpiringSoon(f.url));
+      if (valid) return cachedEntry.formats;
+      _formatCache.remove(cleanId);
     }
 
     // 1. Fast IPv4-first Innertube direct player (VISIONOS + ANDROID with watch-page session)
     final direct = await _fetchDirectInnertubeFormats(cleanId);
     if (direct.isNotEmpty) {
-      _formatCache[cleanId] = direct;
+      _formatCache[cleanId] = _CachedFormatList(
+        formats: direct,
+        expiresAt: DateTime.now().add(const Duration(hours: 4)),
+      );
       return direct;
     }
 
@@ -908,7 +954,10 @@ class YoutubeService {
             ),
         ];
         if (out.isNotEmpty) {
-          _formatCache[cleanId] = out;
+          _formatCache[cleanId] = _CachedFormatList(
+            formats: out,
+            expiresAt: DateTime.now().add(const Duration(hours: 4)),
+          );
           return out;
         }
       } catch (e) {
@@ -930,11 +979,15 @@ class YoutubeService {
     final cleanQuality = quality.trim().toLowerCase().isEmpty
         ? 'high'
         : quality.trim().toLowerCase();
+    _invalidateOnNetworkChange();
     final cacheKey = '$cleanId:$cleanQuality';
 
     if (_streamCache.containsKey(cacheKey)) {
       final cached = _streamCache[cacheKey]!;
-      if (!cached.isExpired && cached.urls.isNotEmpty) {
+      final fresh = !cached.isExpired &&
+          cached.urls.isNotEmpty &&
+          cached.urls.every((u) => !isStreamUrlExpiringSoon(u));
+      if (fresh) {
         return cached.urls;
       }
       _streamCache.remove(cacheKey);
@@ -1134,10 +1187,17 @@ class YoutubeService {
 
   void _pruneCache() {
     _streamCache.removeWhere((_, v) => v.isExpired);
+    _formatCache.removeWhere((_, v) => v.isExpired);
     if (_streamCache.length > 50) {
       final keysToRemove = _streamCache.keys.take(_streamCache.length - 40).toList();
       for (final k in keysToRemove) {
         _streamCache.remove(k);
+      }
+    }
+    if (_formatCache.length > 50) {
+      final keysToRemove = _formatCache.keys.take(_formatCache.length - 40).toList();
+      for (final k in keysToRemove) {
+        _formatCache.remove(k);
       }
     }
   }

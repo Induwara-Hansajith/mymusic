@@ -7,6 +7,7 @@ import '../../providers/library_provider.dart';
 import '../../providers/player_provider.dart';
 import '../../providers/theme_provider.dart';
 import '../../services/app_update_service.dart';
+import '../../services/audio_player_service.dart';
 import '../../services/auth_sync_service.dart';
 import '../../services/download_service.dart';
 import '../../services/dynamic_lyrics_config.dart';
@@ -26,7 +27,7 @@ class SettingsScreen extends StatefulWidget {
   State<SettingsScreen> createState() => _SettingsScreenState();
 }
 
-class _SettingsScreenState extends State<SettingsScreen> {
+class _SettingsScreenState extends State<SettingsScreen> with WidgetsBindingObserver {
   final AuthSyncService _auth = AuthSyncService();
   final ScrollController _scrollCtrl = ScrollController();
   final TextEditingController _customWpCtrl = TextEditingController();
@@ -36,12 +37,14 @@ class _SettingsScreenState extends State<SettingsScreen> {
   bool _discordShowTimestamps = true;
   bool _discordShowWhenPaused = false;
   bool _discordShowButtons = true;
+  bool _batteryUnrestricted = true;
 
   static Set<String> get _validLyricsStyles => DynamicLyricsConfig.allValidLyricStyles;
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     final s = StorageService().getSettingsMap();
     _selectedOutputName = s['outputDeviceName']?.toString() ?? 'Default output · Auto-route';
     _discordPresence = s['discordPresence'] != false;
@@ -51,6 +54,21 @@ class _SettingsScreenState extends State<SettingsScreen> {
     _discordAppIdCtrl.text = s['discordAppId']?.toString() ?? '';
     _customWpCtrl.text = s['wallpaper']?.toString() ?? '';
     _auth.addListener(_onAuthChanged);
+    _refreshBatteryStatus();
+  }
+
+  Future<void> _refreshBatteryStatus() async {
+    final ignored = await AudioPlayerService().isBatteryOptimizationIgnored();
+    if (mounted && _batteryUnrestricted != ignored) {
+      setState(() => _batteryUnrestricted = ignored);
+    }
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      _refreshBatteryStatus();
+    }
   }
 
   void _onAuthChanged() {
@@ -59,6 +77,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _auth.removeListener(_onAuthChanged);
     _scrollCtrl.dispose();
     _customWpCtrl.dispose();
@@ -1229,6 +1248,103 @@ class _SettingsScreenState extends State<SettingsScreen> {
               ),
             );
           },
+        ),
+
+        const SizedBox(height: 14),
+
+        // 8b. Background Playback & Battery Survival
+        GlassContainer(
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Icon(Icons.battery_saver_rounded, color: theme.accentLight, size: 20),
+                  const SizedBox(width: 8),
+                  const Expanded(
+                    child: Text(
+                      'Background Playback & Battery',
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(color: AppTheme.text, fontSize: 16, fontWeight: FontWeight.bold),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              Wrap(
+                spacing: 8,
+                runSpacing: 6,
+                children: [
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+                    decoration: BoxDecoration(
+                      color: (_batteryUnrestricted
+                              ? const Color(0xFF34D399)
+                              : Colors.amberAccent)
+                          .withValues(alpha: 0.14),
+                      borderRadius: BorderRadius.circular(999),
+                      border: Border.all(
+                        color: (_batteryUnrestricted
+                                ? const Color(0xFF34D399)
+                                : Colors.amberAccent)
+                            .withValues(alpha: 0.45),
+                      ),
+                    ),
+                    child: Text(
+                      _batteryUnrestricted
+                          ? 'Unrestricted · Protected from Power Manager'
+                          : 'Battery Optimized · Android may stop music',
+                      style: TextStyle(
+                        color: _batteryUnrestricted
+                            ? const Color(0xFF34D399)
+                            : Colors.amberAccent,
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              const Text(
+                'If music pauses when the screen is locked or when switching apps, allow Unrestricted battery usage so Android and OEM power managers keep audio and Wi-Fi alive.',
+                style: TextStyle(color: AppTheme.muted, fontSize: 12),
+              ),
+              const SizedBox(height: 10),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  if (!_batteryUnrestricted)
+                    ElevatedButton.icon(
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: theme.accent,
+                        foregroundColor: Colors.white,
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(999)),
+                      ),
+                      icon: const Icon(Icons.shield_outlined, size: 17),
+                      label: const Text('Allow Unrestricted'),
+                      onPressed: () async {
+                        await AudioPlayerService().requestIgnoreBatteryOptimization();
+                        await Future<void>.delayed(const Duration(milliseconds: 350));
+                        await _refreshBatteryStatus();
+                      },
+                    ),
+                  OutlinedButton.icon(
+                    style: OutlinedButton.styleFrom(
+                      side: const BorderSide(color: AppTheme.glassBorder),
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(999)),
+                    ),
+                    icon: const Icon(Icons.tune_rounded, size: 16, color: AppTheme.text),
+                    label: const Text('App Battery Settings', style: TextStyle(color: AppTheme.text)),
+                    onPressed: () => AudioPlayerService().openBatterySettings(),
+                  ),
+                ],
+              ),
+            ],
+          ),
         ),
 
         const SizedBox(height: 14),

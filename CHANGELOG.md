@@ -2,6 +2,22 @@
 
 All notable releases for My Music (Desktop for Windows and Linux, and Android via `mobile/`) follow semantic version tags in git.
 
+## [1.4.1] - 2026-12-14
+
+### Fixed
+- **Mobile (Android) Background Playback & Power-Manager Survival:**
+  - Enabled `android:stopWithTask="false"` and `REQUEST_IGNORE_BATTERY_OPTIMIZATIONS` in `AndroidManifest.xml`, preserved `androidStopForegroundOnPause: false` in `MediaNotificationBridge`, mapped transient `ProcessingState.idle` recoveries to `AudioProcessingState.loading` (`keepForegroundAlive`), and guarded `onTaskRemoved()` via `shouldSurviveTaskRemoval` so Android cached-app RAM eviction or transient errors do not stop `AudioService`.
+  - Enabled ExoPlayer `C.WAKE_MODE_NETWORK` (`WifiLock` + wake lock) in vendored `just_audio` `AudioPlayer.java` so streaming stays connected while the screen is off.
+  - Added Android battery optimization status checks, native opt-out prompt (`Allow Unrestricted` / `App Battery Settings`), and screen-interactive queries in `MainActivity.kt`, exposed via the new **Background Playback & Battery** card in `SettingsScreen`.
+  - Added YouTube `expire=` URL checks and network-switch invalidation (`networkEpoch`) in `YoutubeService`, 1 MB bounded-Range `403` fallback + 8x resume attempts + truncated-socket destruction in `LocalAudioProxy`, and 4s/12s frozen-playback heartbeats, 0ms buffering stall watchdogs, premature-completion recovery, multi-step interruption resume checks, screen-off visualizer throttling, and dual-deck AutoMix recovery in `AudioPlayerService`.
+- **Desktop (Windows & Linux) Power, AutoMix & Stream Recovery:**
+  - Held `powerSaveBlocker('prevent-app-suspension')` during active playback and forwarded `powerMonitor` `'resume'` events to the renderer (`main.js` / `preload.js`) alongside 15s proxy chunk-inactivity timeouts, 8x Range resumes, and truncated socket destruction.
+  - Added a 40ms `setInterval` fallback alongside `requestAnimationFrame` in `startAutoMix()` (`src/renderer/app.js`) so minimized or display-off crossfades never stall at track end, plus frozen-playback heartbeats, audio device reconnect/resume recovery, online error recovery, `PreCacheStore.evictTrack()`, and YouTube `expire=` validation + `invalidateStream()` (`src/lib/ytm.js`).
+
+### Verified
+- Added `test/test-playback-survival.mjs` (URL expiry, stream cache invalidation, and stale pre-cache eviction) and `mobile/test/background_survival_test.dart` (foreground survival, `onTaskRemoved`, URL expiry, premature completion, interruption decisions, bounded-Range 403 proxy fallback, native battery channel, and `SettingsScreen` card).
+- Verified Desktop checks (`npm run check`, `70/70` `node --test` cases across `18` suites, `test-features.mjs`, `npm run smoke`, 5 CDP E2E suites) and Mobile checks (`flutter analyze --no-pub lib test` with `0` issues, `56/56` `flutter test --no-pub` cases).
+
 ## [1.4.0] - 2026-12-13
 
 ### Added

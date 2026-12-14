@@ -17,6 +17,7 @@ class LocalAudioProxy {
   }
 
   static const int _chunkSize = 512 * 1024;
+  static const int _directBoundedSlice = 1024 * 1024;
   static const String _androidYtUa =
       'com.google.android.youtube/20.10.38 (Linux; U; Android 11) gzip';
   static const String _safariYtUa =
@@ -191,11 +192,29 @@ class LocalAudioProxy {
 
   Future<void> _serveDirect(HttpRequest req, _ProxyTarget target) async {
     final range = req.headers.value(HttpHeaders.rangeHeader);
-    final up = await _openUpstream(
+    int startOffset = 0;
+    if (range != null) {
+      final m = RegExp(r'bytes=(\d+)-').firstMatch(range);
+      if (m != null) startOffset = int.tryParse(m.group(1) ?? '0') ?? 0;
+    }
+
+    var boundedRetry = false;
+    var up = await _openUpstream(
       target.url,
       method: req.method == 'HEAD' ? 'HEAD' : 'GET',
       rangeHeader: range,
     );
+
+    if (up.statusCode == 403 &&
+        (range == null || RegExp(r'^bytes=\d+-$').hasMatch(range))) {
+      await up.drain<void>().catchError((_) {});
+      boundedRetry = true;
+      up = await _openUpstream(
+        target.url,
+        method: req.method == 'HEAD' ? 'HEAD' : 'GET',
+        rangeHeader: 'bytes=$startOffset-${startOffset + _directBoundedSlice - 1}',
+      );
+    }
 
     req.response.statusCode = up.statusCode;
     req.response.headers.set(HttpHeaders.acceptRangesHeader, 'bytes');
@@ -212,53 +231,85 @@ class LocalAudioProxy {
       return;
     }
 
-    int startOffset = 0;
-    if (range != null) {
-      final m = RegExp(r'bytes=(\d+)-').firstMatch(range);
-      if (m != null) startOffset = int.tryParse(m.group(1) ?? '0') ?? 0;
-    }
     int expectedBytes = int.tryParse(cl ?? '0') ?? 0;
     if (expectedBytes <= 0 && up.contentLength > 0) {
       expectedBytes = up.contentLength;
     }
+    if (cr != null) {
+      final crm = RegExp(r'bytes\s+(\d+)-(\d+)/(\d+)').firstMatch(cr);
+      if (crm != null) {
+        startOffset = int.tryParse(crm.group(1) ?? '') ?? startOffset;
+        final endPos = int.tryParse(crm.group(2) ?? '') ?? 0;
+        if (expectedBytes <= 0 && endPos >= startOffset) {
+          expectedBytes = endPos - startOffset + 1;
+        }
+      }
+    }
 
     final sw = Stopwatch()..start();
     int totalBytes = 0;
+    bool streamEndedCleanly = false;
     try {
       await for (final chunk in up.timeout(const Duration(seconds: 15))) {
         req.response.add(chunk);
         totalBytes += chunk.length;
       }
+      streamEndedCleanly = true;
     } catch (_) {}
 
     // Seamlessly resume upstream Range if TCP dropped before full Content-Length
     int resumeAttempts = 0;
-    while (expectedBytes > 0 &&
-        totalBytes < expectedBytes &&
-        resumeAttempts < 3 &&
+    while (((expectedBytes > 0 && totalBytes < expectedBytes) ||
+            (!streamEndedCleanly && totalBytes > 0)) &&
+        resumeAttempts < 8 &&
         up.statusCode >= 200 &&
         up.statusCode < 300) {
       resumeAttempts++;
       final resumeOffset = startOffset + totalBytes;
-      final endOffset = startOffset + expectedBytes - 1;
+      final endOffset = expectedBytes > 0
+          ? (startOffset + expectedBytes - 1)
+          : (resumeOffset + _directBoundedSlice - 1);
+      final sliceEnd = boundedRetry
+          ? (resumeOffset + _directBoundedSlice - 1).clamp(resumeOffset, endOffset)
+          : endOffset;
+      final nextRange = (expectedBytes > 0 || boundedRetry)
+          ? 'bytes=$resumeOffset-$sliceEnd'
+          : 'bytes=$resumeOffset-';
       try {
         final nextUp = await _openUpstream(
           target.url,
-          rangeHeader: 'bytes=$resumeOffset-$endOffset',
+          rangeHeader: nextRange,
         );
+        if (nextUp.statusCode == 403 && !boundedRetry) {
+          await nextUp.drain<void>().catchError((_) {});
+          boundedRetry = true;
+          continue;
+        }
         if (nextUp.statusCode != 206 && nextUp.statusCode != 200) {
           await nextUp.drain<void>().catchError((_) {});
           break;
         }
-        final before = totalBytes;
-        await for (final chunk in nextUp.timeout(const Duration(seconds: 15))) {
-          req.response.add(chunk);
-          totalBytes += chunk.length;
+        if (nextUp.statusCode == 200 && totalBytes > 0) {
+          await nextUp.drain<void>().catchError((_) {});
+          break;
         }
+        final before = totalBytes;
+        bool stepClean = false;
+        try {
+          await for (final chunk in nextUp.timeout(const Duration(seconds: 15))) {
+            req.response.add(chunk);
+            totalBytes += chunk.length;
+          }
+          stepClean = true;
+        } catch (_) {}
         await req.response.flush();
         if (totalBytes <= before) break;
+        if (expectedBytes <= 0 && stepClean && !boundedRetry) {
+          streamEndedCleanly = true;
+          break;
+        }
       } catch (_) {
-        await Future<void>.delayed(const Duration(milliseconds: 250));
+        await Future<void>.delayed(Duration(milliseconds: 250 * resumeAttempts));
       }
     }
 
@@ -268,6 +319,21 @@ class LocalAudioProxy {
         bytes: totalBytes,
         elapsed: sw.elapsed,
       );
+    }
+    if (expectedBytes > 0 &&
+        totalBytes < expectedBytes &&
+        up.statusCode >= 200 &&
+        up.statusCode < 300) {
+      // Destroy socket on unrecoverable truncation so ExoPlayer recovers instead of treating it as EOF.
+      try {
+        final sock = await req.response.detachSocket(writeHeaders: false);
+        sock.destroy();
+      } catch (_) {
+        try {
+          await req.response.close();
+        } catch (_) {}
+      }
+      return;
     }
     await req.response.close();
   }

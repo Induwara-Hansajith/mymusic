@@ -20,6 +20,8 @@ class NetworkQualityService extends ChangeNotifier {
   bool _isMetered = false;
   bool _isCellular = false;
   bool _isWifi = false;
+  int _networkEpoch = 0;
+  bool _hasPolledOnce = false;
   int? _nativeDownstreamKbps;
   double? _measuredThroughputKbps;
   final List<DateTime> _recentStalls = [];
@@ -33,6 +35,7 @@ class NetworkQualityService extends ChangeNotifier {
   bool get isMetered => _isMetered;
   bool get isCellular => _isCellular;
   bool get isWifi => _isWifi;
+  int get networkEpoch => _networkEpoch;
   int? get nativeDownstreamKbps => _nativeDownstreamKbps;
   double? get measuredThroughputKbps => _measuredThroughputKbps;
   int get recentStallCount {
@@ -155,10 +158,21 @@ class NetworkQualityService extends ChangeNotifier {
           'getNetworkProfile',
         );
         if (raw == null) return;
-        _isConnected = raw['isConnected'] as bool? ?? true;
-        _isMetered = raw['isMetered'] as bool? ?? false;
-        _isCellular = raw['isCellular'] as bool? ?? false;
-        _isWifi = raw['isWifi'] as bool? ?? false;
+        final nextConnected = raw['isConnected'] as bool? ?? true;
+        final nextMetered = raw['isMetered'] as bool? ?? false;
+        final nextCellular = raw['isCellular'] as bool? ?? false;
+        final nextWifi = raw['isWifi'] as bool? ?? false;
+        if (_hasPolledOnce &&
+            (nextWifi != _isWifi ||
+                nextCellular != _isCellular ||
+                (!_isConnected && nextConnected))) {
+          _networkEpoch++;
+        }
+        _hasPolledOnce = true;
+        _isConnected = nextConnected;
+        _isMetered = nextMetered;
+        _isCellular = nextCellular;
+        _isWifi = nextWifi;
         final kbps = (raw['downstreamKbps'] as num?)?.toInt();
         if (kbps != null && kbps > 0) {
           _nativeDownstreamKbps = kbps;

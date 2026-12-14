@@ -83,9 +83,12 @@ class _MyMusicAppState extends State<MyMusicApp> with WidgetsBindingObserver {
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.paused ||
+    if (state == AppLifecycleState.resumed) {
+      AudioPlayerService().setAppForeground(true);
+    } else if (state == AppLifecycleState.paused ||
         state == AppLifecycleState.inactive ||
         state == AppLifecycleState.detached) {
+      AudioPlayerService().setAppForeground(false);
       unawaited(AudioPlayerService().saveSessionNow());
     }
   }
