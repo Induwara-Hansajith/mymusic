@@ -11,12 +11,14 @@ import '../ui/theme.dart';
 
 class ThemeProvider extends ChangeNotifier {
   final StorageService _storage = StorageService();
-  final Map<String, List<double>> _paletteCache = {};
+  final Map<String, ({double primary, double secondary, Color exact})> _paletteCache = {};
 
-  double _hue = 258.0;
-  double _secondaryHue = 298.0;
+  double _hue = AppTheme.defaultOrchidHue;
+  double _secondaryHue = 314.0;
+  Color? _sampledAccent;
   dynamic _accentHueSetting = 'auto';
   bool _ambientColors = true;
+  bool _isLightMode = false;
   String _wallpaper = '';
   double _wallpaperDim = 60.0;
   String _lyricsStyle = 'random';
@@ -35,6 +37,8 @@ class ThemeProvider extends ChangeNotifier {
   double get secondaryHue => _secondaryHue;
   dynamic get accentHueSetting => _accentHueSetting;
   bool get ambientColors => _ambientColors;
+  bool get isLightMode => _isLightMode;
+  String get themeMode => _isLightMode ? 'light' : 'dark';
   String get wallpaper => _wallpaper;
   double get wallpaperDim => _wallpaperDim;
   String get lyricsStyle => _lyricsStyle;
@@ -45,15 +49,23 @@ class ThemeProvider extends ChangeNotifier {
   String get notifViz => _notifViz;
   bool get legacyMode => _legacyMode;
 
-  Color get accent => AppTheme.accentFromHue(_hue);
+  Color get accent => _sampledAccent ?? AppTheme.accentFromHue(_hue);
+  Color get accentContrast => AppTheme.contrastInkFor(accent);
   Color get accentLight => AppTheme.accentLightFromHue(_hue);
   Color get accentDark => AppTheme.accentDarkFromHue(_hue);
   Color get accent2 => AppTheme.accentFromHue(_secondaryHue);
+
+  Color get canvasBg => AppTheme.canvasBg(_isLightMode);
+  Color get cardBg => AppTheme.cardBg(_isLightMode);
+  Color get textPrimary => AppTheme.textPrimary(_isLightMode);
+  Color get textMuted => AppTheme.textMuted(_isLightMode);
+  Color get borderSubtle => AppTheme.borderSubtle(_isLightMode);
 
   void load() {
     final s = _storage.getSettingsMap();
     _accentHueSetting = s['accentHue'] ?? 'auto';
     _ambientColors = s['ambientColors'] != false;
+    _isLightMode = s['themeMode'] == 'light';
     _wallpaper = s['wallpaper'] as String? ?? '';
     _wallpaperDim = (s['wallpaperDim'] as num?)?.toDouble() ?? 60.0;
     _lyricsStyle = s['lyricsStyle'] as String? ?? 'random';
@@ -64,58 +76,74 @@ class ThemeProvider extends ChangeNotifier {
     _notifViz = s['notifViz'] as String? ?? 'random';
     _legacyMode = s['legacyMode'] == true;
 
-    if (_accentHueSetting != 'auto' && _accentHueSetting is num) {
-      _hue = (_accentHueSetting as num).toDouble().clamp(0, 360);
+    if (!_ambientColors && _accentHueSetting is num) {
+      _hue = (_accentHueSetting as num).toDouble();
       _secondaryHue = (_hue + 40) % 360;
+      _sampledAccent = null;
+    } else if (_accentHueSetting is num) {
+      _hue = (_accentHueSetting as num).toDouble();
+      _secondaryHue = (_hue + 40) % 360;
+      _sampledAccent = null;
     } else {
-      _hue = 258.0;
-      _secondaryHue = 298.0;
+      _hue = AppTheme.defaultOrchidHue;
+      _secondaryHue = 314.0;
+      _sampledAccent = null;
     }
     notifyListeners();
   }
+
+  Future<void> setThemeMode(String mode) async {
+    final nextLight = mode == 'light';
+    if (_isLightMode == nextLight) return;
+    _isLightMode = nextLight;
+    await _storage.patchSettings({'themeMode': _isLightMode ? 'light' : 'dark'});
+    AuthSyncService().scheduleAutoPush();
+    notifyListeners();
+  }
+
+  Future<void> toggleThemeMode() => setThemeMode(_isLightMode ? 'dark' : 'light');
 
   Future<void> setWallpaper(String url) async {
     _wallpaper = url;
     await _storage.patchSettings({'wallpaper': url});
+    AuthSyncService().scheduleAutoPush();
     notifyListeners();
   }
 
   Future<void> setWallpaperDim(double dim) async {
-    _wallpaperDim = dim.clamp(0.0, 90.0);
+    _wallpaperDim = dim.clamp(0.0, 95.0);
     await _storage.patchSettings({'wallpaperDim': _wallpaperDim});
+    AuthSyncService().scheduleAutoPush();
     notifyListeners();
   }
 
-  Future<void> setAmbientColors(bool on) async {
-    _ambientColors = on;
-    if (on) {
-      _accentHueSetting = 'auto';
-    }
-    await _storage.patchSettings({
-      'ambientColors': on,
-      'accentHue': _accentHueSetting,
-    });
-    if (!on) {
-      _hue = 258.0;
-      _secondaryHue = 298.0;
+  Future<void> setAmbientColors(bool enabled) async {
+    _ambientColors = enabled;
+    await _storage.patchSettings({'ambientColors': enabled});
+    AuthSyncService().scheduleAutoPush();
+    if (!enabled) {
+      _hue = AppTheme.defaultOrchidHue;
+      _secondaryHue = 314.0;
+      _sampledAccent = null;
     }
     notifyListeners();
   }
 
-  Future<void> setAccentHue(dynamic hueVal) async {
-    if (hueVal == 'auto') {
-      _accentHueSetting = 'auto';
+  Future<void> setAccentHue(dynamic hueSetting) async {
+    _accentHueSetting = hueSetting;
+    _sampledAccent = null;
+    if (hueSetting == 'auto') {
       _ambientColors = true;
-      await _storage.patchSettings({'accentHue': 'auto', 'ambientColors': true});
-    } else {
-      final numHue = (hueVal is num ? hueVal.toDouble() : double.tryParse('$hueVal') ?? 258.0)
-          .clamp(0.0, 360.0);
-      _accentHueSetting = numHue.round();
-      _ambientColors = false;
-      _hue = numHue;
-      _secondaryHue = (numHue + 40) % 360;
       await _storage.patchSettings({
-        'accentHue': _accentHueSetting,
+        'accentHue': 'auto',
+        'ambientColors': true,
+      });
+    } else {
+      _ambientColors = false;
+      _hue = (hueSetting as num).toDouble();
+      _secondaryHue = (_hue + 40) % 360;
+      await _storage.patchSettings({
+        'accentHue': hueSetting,
         'ambientColors': false,
       });
     }
@@ -134,7 +162,7 @@ class ThemeProvider extends ChangeNotifier {
     _lyricsStyle = style;
     final preset = DynamicLyricsConfig.getPresetByStyleId(style);
     if (preset != null) {
-      _dynamicLyricsConfig = preset.config.copyWith(presetName: preset.name);
+      _dynamicLyricsConfig = preset.config.copyWith(presetName: preset.name, outline: false);
       await _storage.patchSettings({
         'lyricsStyle': style,
         'dynamicLyricsConfig': _dynamicLyricsConfig.toJson(),
@@ -150,13 +178,13 @@ class ThemeProvider extends ChangeNotifier {
     DynamicLyricsConfig config, {
     String? styleId,
   }) async {
-    _dynamicLyricsConfig = config;
+    _dynamicLyricsConfig = config.copyWith(outline: false);
     if (styleId != null && DynamicLyricsConfig.allValidLyricStyles.contains(styleId)) {
       _lyricsStyle = styleId;
     }
     await _storage.patchSettings({
       if (styleId != null) 'lyricsStyle': _lyricsStyle,
-      'dynamicLyricsConfig': config.toJson(),
+      'dynamicLyricsConfig': _dynamicLyricsConfig.toJson(),
     });
     AuthSyncService().scheduleAutoPush();
     notifyListeners();
@@ -188,21 +216,108 @@ class ThemeProvider extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// Mirrors desktop `extractPaletteFromUrl` + `applyAccent`:
-  /// samples pixels of album cover artwork and shifts the UI hue & aurora orbs.
+  /// Sets an exact vibrant color directly (used in tests or preset previews).
+  void applyExactAccentForTest(Color color) {
+    final hsl = HSLColor.fromColor(color);
+    _hue = hsl.hue;
+    _secondaryHue = (_hue + 42.0) % 360;
+    _sampledAccent = color;
+    notifyListeners();
+  }
+
+  /// Extracts dominant rich color from RGBA pixels, ignoring near-black, near-white,
+  /// and washed-out gray tones, falling back to calm orchid purple when empty.
+  static ({double primary, double secondary, Color exact})? extractPaletteFromRgba(
+    List<int> bytes,
+  ) {
+    final bins = List<double>.filled(36, 0.0);
+    final binR = List<double>.filled(36, 0.0);
+    final binG = List<double>.filled(36, 0.0);
+    final binB = List<double>.filled(36, 0.0);
+    final binW = List<double>.filled(36, 0.0);
+
+    for (int i = 0; i + 3 < bytes.length; i += 4) {
+      final r = bytes[i] / 255.0;
+      final g = bytes[i + 1] / 255.0;
+      final b = bytes[i + 2] / 255.0;
+      final maxC = math.max(r, math.max(g, b));
+      final minC = math.min(r, math.min(g, b));
+      final d = maxC - minC;
+      final light = (maxC + minC) / 2.0;
+      final sat = maxC == minC ? 0.0 : d / (1.0 - (2.0 * light - 1.0).abs()).clamp(0.001, 1.0);
+      // Ignore near-black, near-white, and washed-out gray tones
+      if (d < 0.14 || sat < 0.20 || light < 0.08 || light > 0.90 || maxC < 0.14 || minC > 0.88) {
+        continue;
+      }
+
+      double h;
+      if (maxC == r) {
+        h = ((g - b) / d) % 6;
+      } else if (maxC == g) {
+        h = (b - r) / d + 2;
+      } else {
+        h = (r - g) / d + 4;
+      }
+      h = (h * 60 + 360) % 360;
+      final weight = sat * sat * maxC;
+      final bin = ((h / 10).floor()) % 36;
+      bins[bin] += weight;
+      binR[bin] += bytes[i] * weight;
+      binG[bin] += bytes[i + 1] * weight;
+      binB[bin] += bytes[i + 2] * weight;
+      binW[bin] += weight;
+    }
+
+    int bestBin = 0;
+    double bestScore = -1;
+    for (int b = 0; b < 36; b++) {
+      if (bins[b] > bestScore) {
+        bestScore = bins[b];
+        bestBin = b;
+      }
+    }
+
+    if (bestScore <= 0 || binW[bestBin] <= 0) return null;
+
+    final primary = bestBin * 10.0 + 5.0;
+    int secBin = bestBin;
+    double secScore = -1;
+    for (int b = 0; b < 36; b++) {
+      final dist = math.min((b - bestBin).abs(), 36 - (b - bestBin).abs());
+      if (dist >= 4 && bins[b] > secScore) {
+        secScore = bins[b];
+        secBin = b;
+      }
+    }
+    final sec = secScore > 0 ? secBin * 10.0 + 5.0 : (primary + 42.0) % 360;
+    final avgR = (binR[bestBin] / binW[bestBin]).round().clamp(0, 255);
+    final avgG = (binG[bestBin] / binW[bestBin]).round().clamp(0, 255);
+    final avgB = (binB[bestBin] / binW[bestBin]).round().clamp(0, 255);
+
+    return (
+      primary: primary,
+      secondary: sec,
+      exact: Color.fromARGB(255, avgR, avgG, avgB),
+    );
+  }
+
+  /// Samples pixels of album cover artwork and shifts the UI hue & aurora orbs,
+  /// falling back to calm orchid purple when artwork cannot be sampled.
   Future<void> applyAccentFromThumb(String? thumbUrl) async {
     if (!_ambientColors || _accentHueSetting != 'auto') return;
     if (thumbUrl == null || thumbUrl.isEmpty) {
-      _hue = 258.0;
-      _secondaryHue = 298.0;
+      _hue = AppTheme.defaultOrchidHue;
+      _secondaryHue = 314.0;
+      _sampledAccent = null;
       notifyListeners();
       return;
     }
 
     if (_paletteCache.containsKey(thumbUrl)) {
       final cached = _paletteCache[thumbUrl]!;
-      _hue = cached[0];
-      _secondaryHue = cached[1];
+      _hue = cached.primary;
+      _secondaryHue = cached.secondary;
+      _sampledAccent = cached.exact;
       notifyListeners();
       return;
     }
@@ -211,7 +326,10 @@ class ThemeProvider extends ChangeNotifier {
       final resp = await http
           .get(Uri.parse(thumbUrl))
           .timeout(const Duration(seconds: 5));
-      if (resp.statusCode != 200 || resp.bodyBytes.isEmpty) return;
+      if (resp.statusCode != 200 || resp.bodyBytes.isEmpty) {
+        _fallbackToOrchid();
+        return;
+      }
 
       final codec = await ui.instantiateImageCodec(
         resp.bodyBytes,
@@ -221,59 +339,30 @@ class ThemeProvider extends ChangeNotifier {
       final frame = await codec.getNextFrame();
       final bd = await frame.image.toByteData(format: ui.ImageByteFormat.rawRgba);
       frame.image.dispose();
-      if (bd == null) return;
-
-      final bytes = bd.buffer.asUint8List();
-      final bins = List<double>.filled(36, 0.0);
-      for (int i = 0; i + 3 < bytes.length; i += 4) {
-        final r = bytes[i] / 255.0;
-        final g = bytes[i + 1] / 255.0;
-        final b = bytes[i + 2] / 255.0;
-        final maxC = math.max(r, math.max(g, b));
-        final minC = math.min(r, math.min(g, b));
-        final d = maxC - minC;
-        if (d < 0.12 || maxC < 0.12 || minC > 0.92) continue;
-
-        double h;
-        if (maxC == r) {
-          h = ((g - b) / d) % 6;
-        } else if (maxC == g) {
-          h = (b - r) / d + 2;
-        } else {
-          h = (r - g) / d + 4;
-        }
-        h = (h * 60 + 360) % 360;
-        final sat = d / (maxC == 0 ? 1 : maxC);
-        final bin = ((h / 10).floor()) % 36;
-        bins[bin] += sat * maxC;
+      if (bd == null) {
+        _fallbackToOrchid();
+        return;
       }
 
-      int bestBin = 0;
-      double bestScore = -1;
-      for (int b = 0; b < 36; b++) {
-        if (bins[b] > bestScore) {
-          bestScore = bins[b];
-          bestBin = b;
-        }
-      }
-
-      if (bestScore > 0) {
-        final primary = bestBin * 10.0 + 5.0;
-        int secBin = bestBin;
-        double secScore = -1;
-        for (int b = 0; b < 36; b++) {
-          final dist = math.min((b - bestBin).abs(), 36 - (b - bestBin).abs());
-          if (dist >= 4 && bins[b] > secScore) {
-            secScore = bins[b];
-            secBin = b;
-          }
-        }
-        final sec = secScore > 0 ? secBin * 10.0 + 5.0 : (primary + 42.0) % 360;
-        _paletteCache[thumbUrl] = [primary, sec];
-        _hue = primary;
-        _secondaryHue = sec;
+      final parsed = extractPaletteFromRgba(bd.buffer.asUint8List());
+      if (parsed != null) {
+        _paletteCache[thumbUrl] = parsed;
+        _hue = parsed.primary;
+        _secondaryHue = parsed.secondary;
+        _sampledAccent = parsed.exact;
         notifyListeners();
+      } else {
+        _fallbackToOrchid();
       }
-    } catch (_) {}
+    } catch (_) {
+      _fallbackToOrchid();
+    }
+  }
+
+  void _fallbackToOrchid() {
+    _hue = AppTheme.defaultOrchidHue;
+    _secondaryHue = 314.0;
+    _sampledAccent = null;
+    notifyListeners();
   }
 }

@@ -12,6 +12,12 @@ class LyricsService {
   final Map<String, LyricsData> _cache = {};
   final Map<String, String> _transCache = {};
 
+  LyricsData? getCached(String trackId) => _cache[trackId];
+
+  void setCached(String trackId, LyricsData data) {
+    _cache[trackId] = data;
+  }
+
   Future<LyricsData> fetchLyrics({
     required String trackId,
     required String title,
@@ -147,6 +153,21 @@ class LyricsService {
       debugPrint('[LyricsService] translateText error: $e');
     }
     return clean;
+  }
+
+  Future<List<String>> translateLines(List<String> lines, {String targetLang = 'en'}) async {
+    if (lines.isEmpty) return const [];
+    final joined = lines.join('\n');
+    final translatedAll = await translateText(joined, targetLang: targetLang);
+    final split = translatedAll.split('\n');
+    if (split.length == lines.length) {
+      return split.map((e) => e.trim()).toList();
+    }
+    final out = <String>[];
+    for (final line in lines) {
+      out.add(await translateText(line, targetLang: targetLang));
+    }
+    return out;
   }
 
   String _cleanSongTitle(String raw) {

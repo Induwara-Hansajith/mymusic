@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, Menu, Tray, nativeImage, session, Notification, shell, powerSaveBlocker, powerMonitor } = require('electron');
+const { app, BrowserWindow, ipcMain, Menu, Tray, nativeImage, session, Notification, shell, screen, powerSaveBlocker, powerMonitor } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const http = require('http');
@@ -28,6 +28,8 @@ process.on('uncaughtException', (e) => console.error('[crash]', e));
 
 // Single instance lock: prevent orphaned background copies and focus existing window
 let mainWindow = null;
+let hudWindow = null;
+let lastHudPayload = null;
 let tray = null;
 let appIsQuitting = false;
 let currentPlaybackStatus = { playing: false, title: '', artist: '' };
@@ -195,9 +197,10 @@ function createWindow() {
   const win = new BrowserWindow({
     width: 1360,
     height: 860,
-    minWidth: 1000,
-    minHeight: 640,
-    backgroundColor: '#0b0d12',
+    minWidth: 1080,
+    minHeight: 680,
+    frame: false,
+    backgroundColor: '#07090e',
     title: 'My Music',
     icon: fs.existsSync(path.join(__dirname, '..', 'build', 'icon.png'))
       ? path.join(__dirname, '..', 'build', 'icon.png')
@@ -258,6 +261,13 @@ function createWindow() {
     // Single-page app: only the packaged page may ever be navigated to.
     if (url !== appUrl) e.preventDefault();
   });
+  const notifyMaxState = () => {
+    if (!win.isDestroyed()) {
+      win.webContents.send('window:maximized-changed', { maximized: win.isMaximized() });
+    }
+  };
+  win.on('maximize', notifyMaxState);
+  win.on('unmaximize', notifyMaxState);
 
   win.webContents.on('console-message', (...args) => {
     try {
@@ -1046,6 +1056,7 @@ ipcMain.handle('ytm:network-stats', wrap(() => ({
 })));
 ipcMain.handle('ytm:lyrics', wrap((p) => ytm.lyrics(p.track)));
 ipcMain.handle('ytm:translate', wrap((p) => ytm.translate(p.text, p.targetLang)));
+ipcMain.handle('ytm:romanize', wrap((p) => ytm.romanize(p.text)));
 ipcMain.handle('ytm:radio', wrap((p) => ytm.radio(p && p.id, {
   title: p && p.title,
   artist: p && p.artist,
@@ -1064,6 +1075,47 @@ ipcMain.handle('window:getFullScreen', wrap(() => {
   return !!(win && win.isFullScreen());
 }));
 ipcMain.handle('window:setKeepAwake', wrap((p) => setKeepAwake(p && p.enable)));
+ipcMain.handle('window:minimize', wrap(() => {
+  const win = mainWindow && !mainWindow.isDestroyed() ? mainWindow : BrowserWindow.getAllWindows()[0];
+  if (win && !win.isDestroyed()) win.minimize();
+  return true;
+}));
+ipcMain.handle('window:maximize', wrap(() => {
+  const win = mainWindow && !mainWindow.isDestroyed() ? mainWindow : BrowserWindow.getAllWindows()[0];
+  if (!win || win.isDestroyed()) return { maximized: false };
+  if (win.isMaximized()) win.unmaximize();
+  else win.maximize();
+  return { maximized: win.isMaximized() };
+}));
+ipcMain.handle('window:close', wrap(() => {
+  const win = mainWindow && !mainWindow.isDestroyed() ? mainWindow : BrowserWindow.getAllWindows()[0];
+  if (win && !win.isDestroyed()) win.close();
+  return true;
+}));
+ipcMain.handle('window:getState', wrap(() => {
+  const win = mainWindow && !mainWindow.isDestroyed() ? mainWindow : BrowserWindow.getAllWindows()[0];
+  return {
+    maximized: !!(win && !win.isDestroyed() && win.isMaximized()),
+    fullscreen: !!(win && !win.isDestroyed() && win.isFullScreen()),
+    hudOpen: !!(hudWindow && !hudWindow.isDestroyed())
+  };
+}));
+ipcMain.handle('hud:toggle', wrap((p) => setHudOverlayEnabled(p && typeof p.enable === 'boolean' ? p.enable : undefined)));
+ipcMain.handle('hud:sync', wrap((p) => {
+  lastHudPayload = p || null;
+  if (hudWindow && !hudWindow.isDestroyed() && lastHudPayload) {
+    hudWindow.webContents.send('hud:update', lastHudPayload);
+  }
+  return true;
+}));
+ipcMain.handle('hud:getState', wrap(() => ({
+  open: !!(hudWindow && !hudWindow.isDestroyed()),
+  ignoreMouseEvents: !!(hudWindow && !hudWindow.isDestroyed() && hudWindow._ignoreMouseEvents),
+  alwaysOnTop: !!(hudWindow && !hudWindow.isDestroyed() && hudWindow.isAlwaysOnTop()),
+  transparent: true,
+  frameless: true,
+  bounds: (hudWindow && !hudWindow.isDestroyed()) ? hudWindow.getBounds() : null
+})));
 ipcMain.handle('presence:update', wrap((p) => presenceManager.update(p)));
 ipcMain.handle('presence:get-status', wrap(() => presenceManager.getStatus()));
 ipcMain.handle('presence:refresh', wrap(() => presenceManager.refresh(true)));
@@ -1080,6 +1132,7 @@ ipcMain.handle('app:open-external', wrap(async (p) => {
 // New features: Downloader, Importer, Player Status
 ipcMain.handle('download:start', wrap((p) => downloader.downloadTrack(p.track)));
 ipcMain.handle('download:list', wrap(() => downloader.list()));
+ipcMain.handle('download:summary', wrap(() => downloader.summary()));
 ipcMain.handle('download:reveal', wrap((p) => downloader.reveal(p.path)));
 ipcMain.handle('import:url', wrap((p) => importer.resolveUrl(p.url)));
 ipcMain.handle('import:csv', wrap((p) => importer.parseCsv(p.text)));
@@ -1118,6 +1171,85 @@ authSync.on('library-merged', (lib) => {
     mainWindow.webContents.send('library:updated', lib);
   }
 });
+
+function createHudWindow() {
+  if (hudWindow && !hudWindow.isDestroyed()) return hudWindow;
+  const display = screen.getPrimaryDisplay();
+  const bounds = (display && display.workArea) ? display.workArea : { x: 0, y: 0, width: 1280, height: 720 };
+
+  const hud = new BrowserWindow({
+    x: bounds.x,
+    y: bounds.y,
+    width: bounds.width,
+    height: bounds.height,
+    transparent: true,
+    frame: false,
+    alwaysOnTop: true,
+    skipTaskbar: true,
+    focusable: false,
+    resizable: false,
+    hasShadow: false,
+    show: false,
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.js'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      spellcheck: false,
+      backgroundThrottling: false
+    }
+  });
+
+  hud._ignoreMouseEvents = true;
+  hud.setIgnoreMouseEvents(true, { forward: true });
+  try { hud.setAlwaysOnTop(true, 'screen-saver'); } catch {}
+  try { hud.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true }); } catch {}
+
+  const hudUrl = pathToFileURL(path.join(__dirname, 'renderer', 'hud.html')).href;
+  hud.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  hud.webContents.on('will-navigate', (e, url) => {
+    if (url !== hudUrl) e.preventDefault();
+  });
+
+  hud.once('ready-to-show', () => {
+    if (hud.isDestroyed()) return;
+    hud.setIgnoreMouseEvents(true, { forward: true });
+    hud.showInactive();
+    if (lastHudPayload) hud.webContents.send('hud:update', lastHudPayload);
+  });
+
+  hud.on('closed', () => {
+    if (hudWindow === hud) hudWindow = null;
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.webContents.send('hud:state-changed', { open: false });
+    }
+  });
+
+  hud.loadFile(path.join(__dirname, 'renderer', 'hud.html'));
+  hudWindow = hud;
+  return hud;
+}
+
+function setHudOverlayEnabled(enable) {
+  const currentlyOpen = !!(hudWindow && !hudWindow.isDestroyed());
+  const target = typeof enable === 'boolean' ? enable : !currentlyOpen;
+  if (target) {
+    createHudWindow();
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.webContents.send('hud:state-changed', { open: true });
+    }
+    try { store.mutate({ type: 'settings.set', patch: { hudOverlayEnabled: true } }); } catch {}
+    return { open: true, ignoreMouseEvents: true };
+  }
+  if (hudWindow && !hudWindow.isDestroyed()) {
+    hudWindow.close();
+    hudWindow = null;
+  }
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send('hud:state-changed', { open: false });
+  }
+  try { store.mutate({ type: 'settings.set', patch: { hudOverlayEnabled: false } }); } catch {}
+  return { open: false, ignoreMouseEvents: true };
+}
 
 let isMiniMode = false;
 let normalBounds = null;
@@ -1197,7 +1329,7 @@ function setMiniMode(enable) {
   } else {
     win.setAlwaysOnTop(false);
     win.setResizable(true);
-    win.setMinimumSize(1000, 640);
+    win.setMinimumSize(1080, 680);
     if (normalBounds) {
       win.setBounds(normalBounds);
     } else {
@@ -1290,6 +1422,10 @@ app.whenReady().then(() => {
 });
 
 app.on('before-quit', () => {
+  if (hudWindow && !hudWindow.isDestroyed()) {
+    try { hudWindow.destroy(); } catch {}
+    hudWindow = null;
+  }
   appIsQuitting = true;
   setKeepAwake(false);
   setPlaybackAppSuspension(false);

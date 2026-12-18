@@ -3,7 +3,10 @@
 
   <p>
     <a href="https://github.com/Induwara-Hansajith/mymusic/releases/tag/v1.4.1">
-      <img src="https://img.shields.io/badge/release-v1.4.1-f2529c?style=for-the-badge" alt="Release v1.4.1" />
+      <img src="https://img.shields.io/badge/stable-v1.4.1-f2529c?style=for-the-badge" alt="Stable Release v1.4.1" />
+    </a>
+    <a href="https://github.com/Induwara-Hansajith/mymusic/releases/tag/v1.5.0-beta.1">
+      <img src="https://img.shields.io/badge/beta-v1.5.0--beta.1-8b5cf6?style=for-the-badge" alt="Beta Pre-Release v1.5.0-beta.1" />
     </a>
     <a href="LICENSE">
       <img src="https://img.shields.io/badge/license-MIT-9d5df5?style=for-the-badge" alt="MIT License" />
@@ -43,7 +46,11 @@
 
 ## Install and download
 
-All release binaries are published on [GitHub Releases (`v1.4.1`)](https://github.com/Induwara-Hansajith/mymusic/releases/tag/v1.4.1) with cryptographic hashes in `SHA256SUMS.txt`.
+- **Stable release (recommended for everyday use):** [GitHub Releases (`v1.4.1`)](https://github.com/Induwara-Hansajith/mymusic/releases/tag/v1.4.1) with cryptographic hashes in `SHA256SUMS.txt`.
+- **Beta pre-release (preview):** [v1.5.0-beta.1](https://github.com/Induwara-Hansajith/mymusic/releases/tag/v1.5.0-beta.1) (PieStream Liquid Glass shell, Floating Click-Through Game HUD, `Music / Offline` filter, offline Sinhala/Tamil/Hindi Romanizer, outline-free Indic lyrics, dynamic contrast ink theming, Apple-style Mobile dock + `New` tab, and single-fire 50% AutoMix handoff):
+  - **Windows:** `My.Music.Setup.1.5.0-beta.1.exe` (auto-updates on the beta channel via `beta.yml`/`latest.yml`), `My.Music.Portable.1.5.0-beta.1.exe`, `My.Music-1.5.0-beta.1-win.zip`
+  - **Linux:** `curl -fsSL https://github.com/Induwara-Hansajith/mymusic/releases/download/v1.5.0-beta.1/install.sh | bash -s -- --beta` (`My.Music.1.5.0-beta.1.tar.gz`, `My.Music.1.5.0-beta.1.deb`)
+  - **Android:** [My.Music.Mobile.1.5.0-beta.1.full.apk](https://github.com/Induwara-Hansajith/mymusic/releases/download/v1.5.0-beta.1/My.Music.Mobile.1.5.0-beta.1.full.apk)
 
 ### Windows (64-bit)
 
@@ -207,7 +214,7 @@ mymusic/
 | --- | --- |
 | [SECURITY.md](SECURITY.md) | Code-signing certificates, `SHA256SUMS.txt` verification, Electron CSP/IPC boundaries, and vulnerability reporting |
 | [REFERENCES.md](REFERENCES.md) | Complete catalog of npm/Flutter dependencies, upstream APIs, RFC standards, and DSP algorithms |
-| [CHANGELOG.md](CHANGELOG.md) | Release history from `v1.1.8` through `v1.4.1` |
+| [CHANGELOG.md](CHANGELOG.md) | Release history from `v1.1.8` through `v1.5.0-beta.1` |
 | [CONTRIBUTING.md](CONTRIBUTING.md) | Setup steps, test commands, and dot-delimited release naming conventions |
 | [mobile/README.md](mobile/README.md) | Flutter Android architecture, notification visualizers, load control, and APK builds |
 | [android/README.md](android/README.md) | Legacy Kotlin/Compose Android reference (`v1.1.8`) |

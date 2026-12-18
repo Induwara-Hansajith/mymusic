@@ -26,6 +26,9 @@ class PlayerProvider extends ChangeNotifier {
   LoopMode _loopMode = LoopMode.off;
   bool _shuffleEnabled = false;
   int _lyricOffsetMs = 0;
+  bool _showRomanization = false;
+  bool _showTranslation = false;
+  List<String> _translatedLines = const [];
 
   String? _errorMessage;
   String? get errorMessage => _errorMessage;
@@ -65,6 +68,11 @@ class PlayerProvider extends ChangeNotifier {
   List<Track> get queue => _playerService.queue;
   int get currentIndex => _playerService.currentIndex;
   int get lyricOffsetMs => _lyricOffsetMs;
+  bool get showRomanization => _showRomanization;
+  bool get showTranslation => _showTranslation;
+  List<String> get translatedLines => _translatedLines;
+  ValueListenable<double> get mixProgressListenable => _playerService.mixProgressListenable;
+  int get midpointHandoffCount => _playerService.midpointHandoffCount;
 
   double get volume => _playerService.volume;
   bool get autoMixEnabled => _playerService.autoMixEnabled;
@@ -129,11 +137,25 @@ class PlayerProvider extends ChangeNotifier {
       );
     }
 
+    _showRomanization = _storage.getSettingsMap()['lyricsRomanization'] == true;
+    _showTranslation = _storage.getSettingsMap()['lyricsTranslation'] == true;
+
     _trackSub = _playerService.currentTrackStream.listen((track) {
       _currentTrack = track;
       _isLoading = _computeIsLoading();
       _lyricOffsetMs = track != null ? _storage.getLyricOffsetMs(track.id) : 0;
-      _fetchLyricsForCurrentTrack();
+      _translatedLines = const [];
+      if (track != null) {
+        final preloaded = _lyricsService.getCached(track.id);
+        if (preloaded != null) {
+          _lyrics = preloaded;
+          _activeLyricIndexNotifier.value = currentLyricIndex;
+          notifyListeners();
+          if (_showTranslation) unawaited(_translateCurrentLyrics());
+          return;
+        }
+      }
+      unawaited(_fetchLyricsForCurrentTrack());
       notifyListeners();
     });
 
@@ -219,6 +241,43 @@ class PlayerProvider extends ChangeNotifier {
     notifyListeners();
   }
 
+  Future<void> toggleRomanization() async {
+    _showRomanization = !_showRomanization;
+    await _storage.patchSettings({'lyricsRomanization': _showRomanization});
+    notifyListeners();
+  }
+
+  Future<void> toggleTranslation() async {
+    _showTranslation = !_showTranslation;
+    await _storage.patchSettings({'lyricsTranslation': _showTranslation});
+    if (_showTranslation && _translatedLines.isEmpty) {
+      await _translateCurrentLyrics();
+    }
+    notifyListeners();
+  }
+
+  Future<void> _translateCurrentLyrics() async {
+    if (_lyrics.synced.isEmpty) return;
+    final lines = _lyrics.synced.map((e) => e.text).toList();
+    final res = await _lyricsService.translateLines(lines, targetLang: 'en');
+    _translatedLines = res;
+    notifyListeners();
+  }
+
+  bool stepAutoMixMidpointForTest({
+    required double progress,
+    required Track incomingTrack,
+    required int incomingIndex,
+    required bool alreadySwapped,
+  }) {
+    return _playerService.executeMidpointHandoffStep(
+      progress: progress,
+      incomingTrack: incomingTrack,
+      incomingIndex: incomingIndex,
+      alreadySwapped: alreadySwapped,
+    );
+  }
+
   Future<void> _fetchLyricsForCurrentTrack() async {
     final track = _currentTrack;
     if (track == null) {
@@ -235,7 +294,11 @@ class PlayerProvider extends ChangeNotifier {
       durationSec: track.durationSec,
     );
     _activeLyricIndexNotifier.value = currentLyricIndex;
-    notifyListeners();
+    if (_showTranslation && _lyrics.synced.isNotEmpty) {
+      await _translateCurrentLyrics();
+    } else {
+      notifyListeners();
+    }
   }
 
   Future<void> adjustLyricOffset(int deltaMs) async {

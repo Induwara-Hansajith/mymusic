@@ -16,7 +16,6 @@ import '../../services/storage_service.dart';
 import '../theme.dart';
 import '../screens/equalizer_screen.dart';
 import '../screens/settings_screen.dart';
-import 'desktop_widgets.dart';
 import 'dynamic_lyrics_studio_v5.dart';
 import 'thumb_image.dart';
 
@@ -33,6 +32,8 @@ class NowPlayingSheet extends StatefulWidget {
 class _NowPlayingSheetState extends State<NowPlayingSheet>
     with SingleTickerProviderStateMixin {
   int _tab = 0; // 0: Now Playing, 1: Lyrics, 2: Up Next
+  bool _dragging = false;
+  double _dragValue = 0.0;
   late AnimationController _animCtrl;
   final ScrollController _lyricsCtrl = ScrollController();
 
@@ -271,6 +272,7 @@ class _NowPlayingSheetState extends State<NowPlayingSheet>
     }
 
     final accent = theme.accent;
+    final isLight = theme.isLightMode && !theme.legacyMode;
     final lowRes = library.lowResourceMode;
     final legacy = theme.legacyMode;
     final isDynamicLyricsTab = !legacy &&
@@ -279,30 +281,34 @@ class _NowPlayingSheetState extends State<NowPlayingSheet>
     final runBgViz = !lowRes && theme.fsViz != 'off' && !isDynamicLyricsTab;
     if (!runBgViz && _animCtrl.isAnimating) _animCtrl.stop();
     if (runBgViz && !_animCtrl.isAnimating) _animCtrl.repeat();
+    final canvasColor = (_tab == 1) ? AppTheme.bg : AppTheme.canvasBg(isLight);
+    final fg = (_tab == 1) ? AppTheme.text : AppTheme.textPrimary(isLight);
+    final sub = (_tab == 1) ? AppTheme.muted : AppTheme.textMuted(isLight);
 
     return Container(
-      height: MediaQuery.of(context).size.height *
-          (isDynamicLyricsTab ? 1.0 : (_tab == 1 ? 0.985 : 0.96)),
+      height: MediaQuery.of(context).size.height * (legacy && _tab != 1 ? 0.96 : 1.0),
       decoration: BoxDecoration(
-        color: AppTheme.bg,
-        borderRadius: isDynamicLyricsTab
-            ? BorderRadius.zero
-            : BorderRadius.vertical(top: Radius.circular(legacy ? 24 : 30)),
+        color: canvasColor,
+        borderRadius: (legacy && !isDynamicLyricsTab)
+            ? const BorderRadius.vertical(top: Radius.circular(24))
+            : BorderRadius.zero,
       ),
       clipBehavior: Clip.antiAlias,
       child: Stack(
         children: [
-          // Blurred / Gradient Backdrop + Fullscreen Canvas Visualizer
+          // PieStream Radial Halo Backdrop transitioning smoothly over 660ms
           Positioned.fill(
-            child: Container(
+            child: AnimatedContainer(
+              duration: AppTheme.themeTransitionDuration,
+              curve: Curves.easeOutCubic,
               decoration: BoxDecoration(
                 gradient: RadialGradient(
-                  center: const Alignment(0, -0.4),
-                  radius: 1.15,
+                  center: const Alignment(0, -0.36),
+                  radius: 1.08,
                   colors: [
-                    accent.withValues(alpha: 0.28),
-                    theme.accent2.withValues(alpha: 0.14),
-                    AppTheme.bg,
+                    accent.withValues(alpha: isLight ? 0.26 : 0.34),
+                    theme.accent2.withValues(alpha: isLight ? 0.10 : 0.16),
+                    canvasColor,
                   ],
                 ),
               ),
@@ -333,86 +339,153 @@ class _NowPlayingSheetState extends State<NowPlayingSheet>
             child: SafeArea(
               child: Column(
               children: [
-                // Desktop `.fs-header`
+                // PieStream Sheet Header: Dismiss Chevron (left) + Menu Button (right)
                 Padding(
-                  padding: const EdgeInsets.fromLTRB(12, 8, 12, 6),
+                  padding: const EdgeInsets.fromLTRB(12, 8, 12, 4),
                   child: Row(
                     children: [
                       IconButton(
                         style: IconButton.styleFrom(
-                          backgroundColor: Colors.white.withValues(alpha: 0.08),
+                          backgroundColor: (isLight && _tab == 0)
+                              ? const Color(0x0D0F172A)
+                              : Colors.white.withValues(alpha: 0.08),
                         ),
-                        icon: const Icon(Icons.keyboard_arrow_down_rounded, color: AppTheme.text, size: 26),
-                        onPressed: () => Navigator.pop(context),
+                        icon: Icon(
+                          _tab == 0
+                              ? Icons.keyboard_arrow_down_rounded
+                              : Icons.arrow_back_rounded,
+                          color: fg,
+                          size: 25,
+                        ),
+                        onPressed: () {
+                          if (_tab != 0 && !legacy) {
+                            setState(() => _tab = 0);
+                          } else {
+                            Navigator.pop(context);
+                          }
+                        },
                       ),
                       const SizedBox(width: 10),
                       Expanded(
                         child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
+                          crossAxisAlignment: CrossAxisAlignment.center,
                           children: [
-                            const Text(
-                              'PLAYING FROM',
+                            Text(
+                              _tab == 1
+                                  ? 'DYNAMIC LYRICS'
+                                  : (_tab == 2 ? 'UP NEXT QUEUE' : 'NOW PLAYING'),
                               style: TextStyle(
-                                color: AppTheme.muted,
-                                fontSize: 9.5,
-                                fontWeight: FontWeight.w700,
-                                letterSpacing: 1.0,
+                                color: sub,
+                                fontSize: 10,
+                                fontWeight: FontWeight.w800,
+                                letterSpacing: 1.1,
                               ),
                             ),
                             Text(
                               player.contextTitle,
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(color: AppTheme.text, fontSize: 13, fontWeight: FontWeight.bold),
+                              style: TextStyle(
+                                color: fg,
+                                fontSize: 12.5,
+                                fontWeight: FontWeight.w700,
+                              ),
                             ),
                           ],
                         ),
                       ),
-                      // Fullscreen Background Visualizer Picker
                       PopupMenuButton<String>(
-                        color: const Color(0xFF101420),
-                        tooltip: 'Background Visualizer',
-                        icon: Icon(Icons.auto_awesome_mosaic_outlined, color: theme.accentLight, size: 21),
-                        onSelected: (v) => theme.setFsViz(v),
-                        itemBuilder: (_) => _fsVizOptions
-                            .map((o) => PopupMenuItem(
-                                  value: o['id'],
-                                  child: Row(
-                                    children: [
-                                      if (theme.fsViz == o['id'])
-                                        Icon(Icons.check, color: accent, size: 16)
-                                      else
-                                        const SizedBox(width: 16),
-                                      const SizedBox(width: 8),
-                                      Text(o['name']!, style: const TextStyle(color: AppTheme.text, fontSize: 13)),
-                                    ],
-                                  ),
-                                ))
-                            .toList(),
+                        color: isLight ? Colors.white : const Color(0xFF101420),
+                        tooltip: 'Player Menu',
+                        icon: Icon(Icons.more_horiz_rounded, color: fg, size: 22),
+                        onSelected: (v) {
+                          if (v == 'queue') {
+                            setState(() => _tab = 2);
+                          } else if (v == 'lyrics') {
+                            setState(() => _tab = 1);
+                          } else if (v == 'stage') {
+                            setState(() => _tab = 0);
+                          } else if (v.startsWith('viz:')) {
+                            theme.setFsViz(v.substring(4));
+                          }
+                          else if (v == 'eq') {
+                            Navigator.push(
+                              context,
+                              MaterialPageRoute(builder: (_) => const EqualizerScreen()),
+                            );
+                          } else if (v == 'automix') {
+                            player.toggleAutoMix();
+                          } else if (v == 'radio') {
+                            player.toggleRadio();
+                          } else if (v == 'output') {
+                            final cur = StorageService().getSettingsMap()['outputDeviceName'] as String? ?? 'Default output · Auto-route';
+                            showAudioOutputDeviceSheet(
+                              context,
+                              selectedName: cur,
+                              onSelected: (name) => StorageService().patchSettings({'outputDeviceName': name}),
+                            );
+                          }
+                        },
+                        itemBuilder: (_) => [
+                          PopupMenuItem(
+                            value: 'queue',
+                            child: Text('Up Next Queue', style: TextStyle(color: AppTheme.textPrimary(isLight))),
+                          ),
+                          PopupMenuItem(
+                            value: 'eq',
+                            child: Text('8D & Live DJ EQ', style: TextStyle(color: AppTheme.textPrimary(isLight))),
+                          ),
+                          PopupMenuItem(
+                            value: 'automix',
+                            child: Text(
+                              player.autoMixEnabled ? 'AutoMix: ON' : 'AutoMix: OFF',
+                              style: TextStyle(color: AppTheme.textPrimary(isLight)),
+                            ),
+                          ),
+                          PopupMenuItem(
+                            value: 'radio',
+                            child: Text(
+                              player.radioEnabled ? 'Autoplay Radio: ON' : 'Autoplay Radio: OFF',
+                              style: TextStyle(color: AppTheme.textPrimary(isLight)),
+                            ),
+                          ),
+                          PopupMenuItem(
+                            value: 'output',
+                            child: Text('Audio Output Device', style: TextStyle(color: AppTheme.textPrimary(isLight))),
+                          ),
+                          for (final o in _fsVizOptions)
+                            PopupMenuItem(
+                              value: 'viz:${o['id']}',
+                              child: Text(
+                                'Visualizer: ${o['name']}',
+                                style: TextStyle(
+                                  color: theme.fsViz == o['id'] ? accent : AppTheme.textPrimary(isLight),
+                                ),
+                              ),
+                            ),
+                        ],
                       ),
                     ],
                   ),
                 ),
 
-                // Desktop `.fs-view-tabs` (Now Playing | Lyrics | Up Next)
-                Container(
-                  margin: const EdgeInsets.symmetric(horizontal: 20, vertical: 4),
-                  padding: const EdgeInsets.all(4),
-                  decoration: theme.legacyMode
-                      ? BoxDecoration(
-                          color: Colors.white.withValues(alpha: 0.06),
-                          borderRadius: BorderRadius.circular(999),
-                          border: Border.all(color: AppTheme.glassBorder),
-                        )
-                      : AppTheme.liquidGlassDecoration(borderRadius: 999, strong: true),
-                  child: Row(
-                    children: [
-                      _fsTabBtn(0, 'Now Playing', accent),
-                      _fsTabBtn(1, 'Lyrics', accent),
-                      _fsTabBtn(2, 'Up Next', accent),
-                    ],
+                if (legacy)
+                  Container(
+                    margin: const EdgeInsets.symmetric(horizontal: 20, vertical: 4),
+                    padding: const EdgeInsets.all(4),
+                    decoration: BoxDecoration(
+                      color: Colors.white.withValues(alpha: 0.06),
+                      borderRadius: BorderRadius.circular(999),
+                      border: Border.all(color: AppTheme.glassBorder),
+                    ),
+                    child: Row(
+                      children: [
+                        _fsTabBtn(0, 'Now Playing', accent),
+                        _fsTabBtn(1, 'Lyrics', accent),
+                        _fsTabBtn(2, 'Up Next', accent),
+                      ],
+                    ),
                   ),
-                ),
 
                 Expanded(
                   child: _buildActiveBody(context, player, library, theme, track),
@@ -471,7 +544,7 @@ class _NowPlayingSheetState extends State<NowPlayingSheet>
     );
   }
 
-  // ---------------- TAB 1: NOW PLAYING STAGE ----------------
+  // ---------------- TAB 1: NOW PLAYING STAGE (PIESTREAM RADIAL-HALO) ----------------
   Widget _buildStageTab(
     BuildContext context,
     PlayerProvider player,
@@ -480,371 +553,438 @@ class _NowPlayingSheetState extends State<NowPlayingSheet>
     Track track,
   ) {
     final accent = theme.accent;
+    final contrastInk = AppTheme.contrastInkFor(accent);
+    final isLight = theme.isLightMode && !theme.legacyMode;
+    final fg = AppTheme.textPrimary(isLight);
+    final sub = AppTheme.textMuted(isLight);
     final durMs = player.duration.inMilliseconds.toDouble();
     final isFav = library.isFavorite(track.id);
     final isDl = library.isDownloaded(track.id);
 
-    return SingleChildScrollView(
-      padding: const EdgeInsets.fromLTRB(22, 10, 22, 18),
-      child: Column(
-        children: [
-          // Artwork with MIXING badge
-          RepaintBoundary(
-            child: Stack(
-              children: [
-                Container(
-                  width: 260,
-                  height: 260,
-                  decoration: BoxDecoration(
-                    borderRadius: BorderRadius.circular(20),
-                    boxShadow: [
-                      BoxShadow(
-                        color: accent.withValues(alpha: 0.35),
-                        blurRadius: 28,
-                        offset: const Offset(0, 12),
-                      ),
-                    ],
-                  ),
-                  child: ClipRRect(
-                    borderRadius: BorderRadius.circular(20),
-                    child: ThumbImage(
-                      url: track.thumb,
-                      size: 320,
-                      preferMaxRes: true,
-                      cropLetterbox: true,
-                      fallbackIcon: Icons.music_note_rounded,
-                    ),
-                  ),
-                ),
-              if (player.isMixing)
-                Positioned(
-                  top: 12,
-                  right: 12,
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+    return GestureDetector(
+      behavior: HitTestBehavior.translucent,
+      onVerticalDragEnd: (details) {
+        if ((details.primaryVelocity ?? 0) < -360) {
+          setState(() => _tab = 1);
+        }
+      },
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.fromLTRB(22, 8, 22, 18),
+        child: Column(
+          children: [
+            // Centered Square Album Art with Wide Soft Radial Halo
+            RepaintBoundary(
+              child: Stack(
+                alignment: Alignment.center,
+                children: [
+                  AnimatedContainer(
+                    duration: AppTheme.themeTransitionDuration,
+                    curve: Curves.easeOutCubic,
+                    width: 286,
+                    height: 286,
                     decoration: BoxDecoration(
-                      color: const Color(0xFF10B981),
-                      borderRadius: BorderRadius.circular(999),
-                    ),
-                    child: const Text(
-                      'MIXING',
-                      style: TextStyle(color: Colors.white, fontSize: 10, fontWeight: FontWeight.w900),
-                    ),
-                  ),
-                ),
-            ],
-            ),
-          ),
-          const SizedBox(height: 18),
-
-          // Title, Artist & Favorite
-          Row(
-            children: [
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      track.title,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(color: AppTheme.text, fontSize: 20, fontWeight: FontWeight.w800),
-                    ),
-                    const SizedBox(height: 3),
-                    Text(
-                      track.artist,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(color: AppTheme.muted, fontSize: 14),
-                    ),
-                  ],
-                ),
-              ),
-              IconButton(
-                icon: Icon(
-                  isFav ? Icons.favorite_rounded : Icons.favorite_border_rounded,
-                  color: isFav ? accent : AppTheme.muted,
-                  size: 26,
-                ),
-                onPressed: () => library.toggleFavorite(track),
-              ),
-            ],
-          ),
-
-          const SizedBox(height: 8),
-
-          // Seek Slider isolated so 200ms position ticks don't rebuild the sheet
-          RepaintBoundary(
-            child: ValueListenableBuilder<Duration>(
-              valueListenable: player.positionListenable,
-              builder: (ctx, pos, _) {
-                final posMs = pos.inMilliseconds.toDouble();
-                final sliderVal = durMs > 0 ? posMs.clamp(0.0, durMs) : 0.0;
-                return Column(
-                  children: [
-                    SliderTheme(
-                      data: SliderTheme.of(ctx).copyWith(
-                        trackHeight: 4,
-                        thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 6),
-                        overlayShape: SliderComponentShape.noOverlay,
-                      ),
-                      child: Slider(
-                        value: sliderVal,
-                        min: 0,
-                        max: durMs > 0 ? durMs : 1.0,
-                        activeColor: accent,
-                        inactiveColor: AppTheme.line,
-                        onChanged: (v) => player.seek(Duration(milliseconds: v.round())),
-                      ),
-                    ),
-                    Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
-                      child: Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                        children: [
-                          Text(_fmt(pos), style: const TextStyle(color: AppTheme.muted, fontSize: 11.5)),
-                          Text(_fmt(player.duration), style: const TextStyle(color: AppTheme.muted, fontSize: 11.5)),
+                      shape: BoxShape.circle,
+                      gradient: RadialGradient(
+                        colors: [
+                          accent.withValues(alpha: isLight ? 0.36 : 0.48),
+                          accent.withValues(alpha: isLight ? 0.12 : 0.16),
+                          Colors.transparent,
                         ],
                       ),
                     ),
-                  ],
-                );
-              },
+                  ),
+                  Container(
+                    width: 254,
+                    height: 254,
+                    decoration: BoxDecoration(
+                      borderRadius: BorderRadius.circular(24),
+                      boxShadow: [
+                        BoxShadow(
+                          color: accent.withValues(alpha: 0.34),
+                          blurRadius: 34,
+                          offset: const Offset(0, 14),
+                        ),
+                      ],
+                    ),
+                    child: ClipRRect(
+                      borderRadius: BorderRadius.circular(24),
+                      child: ThumbImage(
+                        url: track.thumb,
+                        size: 360,
+                        preferMaxRes: true,
+                        cropLetterbox: true,
+                        fallbackIcon: Icons.music_note_rounded,
+                      ),
+                    ),
+                  ),
+                  if (player.isMixing)
+                    Positioned(
+                      top: 38,
+                      right: 40,
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFF10B981),
+                          borderRadius: BorderRadius.circular(999),
+                        ),
+                        child: const Text(
+                          'MIXING',
+                          style: TextStyle(color: Colors.white, fontSize: 10, fontWeight: FontWeight.w900),
+                        ),
+                      ),
+                    ),
+                ],
+              ),
             ),
-          ),
+            const SizedBox(height: 14),
 
-          const SizedBox(height: 8),
-
-          // Transport Controls
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              IconButton(
-                icon: Icon(
-                  Icons.shuffle_rounded,
-                  color: player.shuffleEnabled ? accent : AppTheme.muted,
-                  size: 22,
-                ),
-                onPressed: () => player.toggleShuffle(),
-              ),
-              IconButton(
-                icon: const Icon(Icons.skip_previous_rounded, color: AppTheme.text, size: 34),
-                onPressed: () => player.previous(),
-              ),
-              GestureDetector(
-                onTap: () => player.togglePlay(),
-                child: Container(
-                  width: 64,
-                  height: 64,
-                  decoration: BoxDecoration(
-                    color: accent,
-                    shape: BoxShape.circle,
-                    boxShadow: [BoxShadow(color: accent.withValues(alpha: 0.5), blurRadius: 22)],
-                  ),
-                  child: Center(
-                    child: player.isLoading
-                        ? const SizedBox(
-                            width: 24,
-                            height: 24,
-                            child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2.5),
-                          )
-                        : Icon(
-                            player.isPlaying ? Icons.pause_rounded : Icons.play_arrow_rounded,
-                            color: Colors.white,
-                            size: 36,
-                          ),
-                  ),
-                ),
-              ),
-              IconButton(
-                icon: const Icon(Icons.skip_next_rounded, color: AppTheme.text, size: 34),
-                onPressed: () => player.next(),
-              ),
-              IconButton(
-                icon: Icon(
-                  player.loopMode == LoopMode.one ? Icons.repeat_one_rounded : Icons.repeat_rounded,
-                  color: player.loopMode != LoopMode.off ? accent : AppTheme.muted,
-                  size: 22,
-                ),
-                onPressed: () => player.cycleLoopMode(),
-              ),
-            ],
-          ),
-
-          const SizedBox(height: 12),
-
-          // Lyrics Preview Card (taps to Lyrics tab)
-          InkWell(
-            onTap: () => setState(() => _tab = 1),
-            borderRadius: BorderRadius.circular(14),
-            child: GlassContainer(
-              padding: const EdgeInsets.all(14),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            // Title / Artist / Micro-Badges + Heart
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        'LYRICS PREVIEW',
-                        style: TextStyle(color: theme.accentLight, fontSize: 10.5, fontWeight: FontWeight.w800, letterSpacing: 0.9),
+                        track.title,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(color: fg, fontSize: 21, fontWeight: FontWeight.w900),
                       ),
-                      const Icon(Icons.open_in_full_rounded, color: AppTheme.muted, size: 15),
+                      const SizedBox(height: 3),
+                      Text(
+                        track.artist,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(color: sub, fontSize: 14),
+                      ),
+                      const SizedBox(height: 8),
+                      Wrap(
+                        spacing: 6,
+                        runSpacing: 4,
+                        children: [
+                          _npBadge('LOSSLESS', isLight),
+                          _npBadge('LYRICS', isLight),
+                          _npBadge('AUTOMIX', isLight),
+                          if (isDl) _npBadge('OFFLINE', isLight, green: true),
+                        ],
+                      ),
                     ],
                   ),
-                  const SizedBox(height: 6),
-                  ValueListenableBuilder<int>(
-                    valueListenable: player.activeLyricIndexListenable,
-                    builder: (_, activeIdx, _) {
-                      final synced = player.lyrics.synced;
-                      final previewLine = (synced.isNotEmpty && activeIdx >= 0 && activeIdx < synced.length)
-                          ? synced[activeIdx].text
-                          : (player.lyrics.plain != null && player.lyrics.plain!.isNotEmpty
-                              ? player.lyrics.plain!.split('\n').first
-                              : 'No lyrics for this one yet');
-                      return AnimatedSwitcher(
-                        duration: const Duration(milliseconds: 260),
-                        switchInCurve: Curves.easeOutCubic,
-                        switchOutCurve: Curves.easeInCubic,
-                        layoutBuilder: (currentChild, previousChildren) => Stack(
-                          alignment: Alignment.centerLeft,
-                          children: [
-                            ...previousChildren,
-                            ?currentChild,
-                          ],
-                        ),
-                        child: Text(
-                          previewLine,
-                          key: ValueKey(previewLine),
-                          maxLines: 2,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(
-                            color: AppTheme.text,
-                            fontSize: 15,
-                            fontWeight: FontWeight.bold,
-                          ),
-                        ),
-                      );
-                    },
+                ),
+                IconButton(
+                  icon: Icon(
+                    isFav ? Icons.favorite_rounded : Icons.favorite_border_rounded,
+                    color: isFav ? accent : sub,
+                    size: 27,
+                  ),
+                  onPressed: () => library.toggleFavorite(track),
+                ),
+              ],
+            ),
+
+            const SizedBox(height: 12),
+
+            // Subtle Translucent Status Strip (AutoMix crossfade status)
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
+              decoration: BoxDecoration(
+                color: isLight
+                    ? const Color(0x0D0F172A)
+                    : Colors.white.withValues(alpha: 0.06),
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(color: AppTheme.borderSubtle(isLight)),
+              ),
+              child: Row(
+                children: [
+                  Icon(Icons.auto_awesome_rounded, color: accent, size: 16),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      player.isMixing
+                          ? 'AutoMix Crossfade Active · Midpoint Handoff'
+                          : (player.autoMixEnabled
+                              ? 'AutoMix Ready · Crossfade ${player.crossfadeDuration}s'
+                              : 'AutoMix Off · Standard Queue'),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        color: fg,
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
+                  Text(
+                    isDl ? 'OFFLINE' : 'STREAM',
+                    style: TextStyle(
+                      color: isDl ? const Color(0xFF10B981) : accent,
+                      fontSize: 10.5,
+                      fontWeight: FontWeight.w800,
+                      letterSpacing: 0.7,
+                    ),
                   ),
                 ],
               ),
             ),
-          ),
 
-          const SizedBox(height: 12),
+            const SizedBox(height: 12),
 
-          // Volume Slider
-          Row(
-            children: [
-              const Icon(Icons.volume_down_rounded, color: AppTheme.muted, size: 19),
-              Expanded(
-                child: Slider(
-                  value: player.volume.clamp(0.0, 1.0),
-                  min: 0.0,
-                  max: 1.0,
-                  activeColor: accent,
-                  inactiveColor: AppTheme.line,
-                  onChanged: (v) => player.setVolume(v),
+            // Compact Utility Row: Shuffle | Like | Download | Lyrics
+            Row(
+              children: [
+                Expanded(
+                  child: _utilityBtn(
+                    icon: Icons.shuffle_rounded,
+                    label: 'Shuffle',
+                    active: player.shuffleEnabled,
+                    accent: accent,
+                    isLight: isLight,
+                    onTap: () => player.toggleShuffle(),
+                  ),
                 ),
-              ),
-              const Icon(Icons.volume_up_rounded, color: AppTheme.muted, size: 19),
-            ],
-          ),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: _utilityBtn(
+                    icon: isFav ? Icons.favorite_rounded : Icons.favorite_border_rounded,
+                    label: 'Like',
+                    active: isFav,
+                    accent: accent,
+                    isLight: isLight,
+                    onTap: () => library.toggleFavorite(track),
+                  ),
+                ),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: _utilityBtn(
+                    icon: isDl ? Icons.check_circle_rounded : Icons.download_rounded,
+                    label: isDl ? 'Offline' : 'Download',
+                    active: isDl,
+                    accent: isDl ? const Color(0xFF10B981) : accent,
+                    isLight: isLight,
+                    onTap: () async {
+                      if (!isDl) {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          SnackBar(content: Text('Downloading "${track.title}"…')),
+                        );
+                        await DownloadService().downloadTrack(track);
+                        if (context.mounted) library.refreshDownloaded();
+                      }
+                    },
+                  ),
+                ),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: _utilityBtn(
+                    icon: Icons.lyrics_rounded,
+                    label: 'Lyrics',
+                    active: false,
+                    accent: accent,
+                    isLight: isLight,
+                    onTap: () => setState(() => _tab = 1),
+                  ),
+                ),
+              ],
+            ),
 
-          // Desktop Bottom Actions: Output Device | Live DJ / EQ | AutoMix | Download | Radio
-          Wrap(
-            spacing: 8,
-            runSpacing: 8,
-            alignment: WrapAlignment.center,
-            children: [
-              _chipBtn(
-                icon: Icons.headphones_rounded,
-                label: 'Output',
-                active: false,
-                accent: accent,
-                onTap: () {
-                  final cur = StorageService().getSettingsMap()['outputDeviceName'] as String? ?? 'Default output · Auto-route';
-                  showAudioOutputDeviceSheet(
-                    context,
-                    selectedName: cur,
-                    onSelected: (name) => StorageService().patchSettings({'outputDeviceName': name}),
+            const SizedBox(height: 10),
+
+            // Full-width Seek Scrubber with Timestamps
+            SliderTheme(
+              data: SliderThemeData(
+                trackHeight: 4,
+                thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 6),
+                overlayShape: const RoundSliderOverlayShape(overlayRadius: 14),
+                activeTrackColor: accent,
+                inactiveTrackColor: AppTheme.borderSubtle(isLight),
+                thumbColor: fg,
+              ),
+              child: ValueListenableBuilder<Duration>(
+                valueListenable: player.positionListenable,
+                builder: (_, pos, _) {
+                  final posMs = pos.inMilliseconds.toDouble();
+                  return Column(
+                    children: [
+                      Slider(
+                        value: _dragging ? _dragValue : (durMs > 0 ? posMs.clamp(0.0, durMs) : 0.0),
+                        min: 0.0,
+                        max: durMs > 0 ? durMs : 1.0,
+                        onChangeStart: (v) => setState(() {
+                          _dragging = true;
+                          _dragValue = v;
+                        }),
+                        onChanged: (v) => setState(() => _dragValue = v),
+                        onChangeEnd: (v) {
+                          setState(() => _dragging = false);
+                          player.seek(Duration(milliseconds: v.round()));
+                        },
+                      ),
+                      Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
+                        child: Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            Text(_fmt(pos), style: TextStyle(color: sub, fontSize: 11.5)),
+                            Text(_fmt(player.duration), style: TextStyle(color: sub, fontSize: 11.5)),
+                          ],
+                        ),
+                      ),
+                    ],
                   );
                 },
               ),
-              _chipBtn(
-                icon: Icons.tune_rounded,
-                label: 'Live DJ & EQ',
-                active: player.dj8DMode != 'off' || player.eqPreset != 'flat',
-                accent: accent,
-                onTap: () => Navigator.push(
-                  context,
-                  MaterialPageRoute(builder: (_) => const EqualizerScreen()),
+            ),
+
+            const SizedBox(height: 6),
+
+            // Large Primary Transport Controls
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+              children: [
+                IconButton(
+                  icon: Icon(Icons.skip_previous_rounded, color: fg, size: 38),
+                  onPressed: () => player.previous(),
+                ),
+                GestureDetector(
+                  onTap: () => player.togglePlay(),
+                  child: AnimatedContainer(
+                    duration: AppTheme.themeTransitionDuration,
+                    curve: Curves.easeOutCubic,
+                    width: 68,
+                    height: 68,
+                    decoration: BoxDecoration(
+                      color: accent,
+                      shape: BoxShape.circle,
+                      boxShadow: [BoxShadow(color: accent.withValues(alpha: 0.45), blurRadius: 24)],
+                    ),
+                    child: Center(
+                      child: player.isLoading
+                          ? SizedBox(
+                              width: 24,
+                              height: 24,
+                              child: CircularProgressIndicator(color: contrastInk, strokeWidth: 2.5),
+                            )
+                          : Icon(
+                              player.isPlaying ? Icons.pause_rounded : Icons.play_arrow_rounded,
+                              color: contrastInk,
+                              size: 38,
+                            ),
+                    ),
+                  ),
+                ),
+                IconButton(
+                  icon: Icon(Icons.skip_next_rounded, color: fg, size: 38),
+                  onPressed: () => player.next(),
+                ),
+              ],
+            ),
+
+            const SizedBox(height: 16),
+
+            // Swipe-Up Bottom Prompt Opening Live Dynamic Lyrics Drawer
+            InkWell(
+              borderRadius: BorderRadius.circular(16),
+              onTap: () => setState(() => _tab = 1),
+              child: Container(
+                width: double.infinity,
+                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+                decoration: BoxDecoration(
+                  color: isLight
+                      ? const Color(0x0A0F172A)
+                      : Colors.white.withValues(alpha: 0.05),
+                  borderRadius: BorderRadius.circular(16),
+                  border: Border.all(color: AppTheme.borderSubtle(isLight)),
+                ),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Icon(Icons.keyboard_arrow_up_rounded, color: accent, size: 20),
+                    const SizedBox(width: 6),
+                    Flexible(
+                      child: Text(
+                        'Swipe up for Dynamic Lyrics',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          color: fg,
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
               ),
-              _chipBtn(
-                icon: Icons.auto_awesome_rounded,
-                label: 'AutoMix',
-                active: player.autoMixEnabled,
-                accent: accent,
-                onTap: () => player.toggleAutoMix(),
-              ),
-              _chipBtn(
-                icon: Icons.radio_rounded,
-                label: 'Autoplay',
-                active: player.radioEnabled,
-                accent: accent,
-                onTap: () => player.toggleRadio(),
-              ),
-              _chipBtn(
-                icon: isDl ? Icons.download_done_rounded : Icons.download_rounded,
-                label: isDl ? 'Offline' : 'Save',
-                active: isDl,
-                accent: accent,
-                onTap: () async {
-                  if (!isDl) {
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      SnackBar(content: Text('Downloading "${track.title}"…')),
-                    );
-                    await DownloadService().downloadTrack(track);
-                    if (context.mounted) library.refreshDownloaded();
-                  }
-                },
-              ),
-            ],
-          ),
-        ],
+            ),
+          ],
+        ),
       ),
     );
   }
 
-  Widget _chipBtn({
+  Widget _npBadge(String text, bool isLight, {bool green = false}) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+      decoration: BoxDecoration(
+        color: green
+            ? const Color(0xFF10B981).withValues(alpha: 0.14)
+            : (isLight ? const Color(0x0D0F172A) : Colors.white.withValues(alpha: 0.08)),
+        borderRadius: BorderRadius.circular(999),
+        border: Border.all(
+          color: green
+              ? const Color(0xFF10B981).withValues(alpha: 0.40)
+              : AppTheme.borderSubtle(isLight),
+        ),
+      ),
+      child: Text(
+        text,
+        style: TextStyle(
+          color: green ? const Color(0xFF10B981) : AppTheme.textMuted(isLight),
+          fontSize: 9.5,
+          fontWeight: FontWeight.w800,
+          letterSpacing: 0.5,
+        ),
+      ),
+    );
+  }
+
+  Widget _utilityBtn({
     required IconData icon,
     required String label,
     required bool active,
     required Color accent,
+    required bool isLight,
     required VoidCallback onTap,
   }) {
-    return GestureDetector(
+    final fg = AppTheme.textPrimary(isLight);
+    final sub = AppTheme.textMuted(isLight);
+    return InkWell(
+      borderRadius: BorderRadius.circular(14),
       onTap: onTap,
       child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+        padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 8),
         decoration: BoxDecoration(
-          color: active ? accent.withValues(alpha: 0.2) : AppTheme.bg3,
-          borderRadius: BorderRadius.circular(999),
-          border: Border.all(color: active ? accent : AppTheme.glassBorder),
+          color: active ? accent.withValues(alpha: 0.16) : Colors.transparent,
+          borderRadius: BorderRadius.circular(14),
+          border: Border.all(
+            color: active ? accent.withValues(alpha: 0.55) : AppTheme.borderSubtle(isLight),
+          ),
         ),
-        child: Row(
+        child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(icon, size: 15, color: active ? accent : AppTheme.muted),
-            const SizedBox(width: 5),
+            Icon(icon, size: 19, color: active ? accent : fg),
+            const SizedBox(height: 3),
             Text(
               label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
               style: TextStyle(
-                color: active ? AppTheme.text : AppTheme.muted,
-                fontSize: 12,
-                fontWeight: FontWeight.w600,
+                color: active ? fg : sub,
+                fontSize: 10.5,
+                fontWeight: FontWeight.w700,
               ),
             ),
           ],
@@ -911,18 +1051,7 @@ class _NowPlayingSheetState extends State<NowPlayingSheet>
       _lastLyricsTab = 1;
     }
 
-    final displayLyrics = _translated
-        ? LyricsData(
-            synced: List.generate(
-              synced.length,
-              (i) => LyricLine(
-                timeSec: synced[i].timeSec,
-                text: _translatedLines[i] ?? synced[i].text,
-              ),
-            ),
-            plain: _translatedLines[0] ?? player.lyrics.plain,
-          )
-        : player.lyrics;
+
 
     return Padding(
       padding: const EdgeInsets.fromLTRB(12, 4, 12, 10),
@@ -989,29 +1118,45 @@ class _NowPlayingSheetState extends State<NowPlayingSheet>
                   },
                 ),
               ),
-              const SizedBox(width: 6),
+              const SizedBox(width: 5),
+              OutlinedButton(
+                style: OutlinedButton.styleFrom(
+                  backgroundColor: player.showRomanization ? accent.withValues(alpha: 0.22) : AppTheme.bg3,
+                  side: BorderSide(color: player.showRomanization ? accent : AppTheme.glassBorder),
+                  minimumSize: const Size(0, 32),
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 6),
+                ),
+                onPressed: () => player.toggleRomanization(),
+                child: const Text('Rom', style: TextStyle(color: AppTheme.text, fontSize: 11, fontWeight: FontWeight.w700)),
+              ),
+              const SizedBox(width: 4),
               OutlinedButton.icon(
                 style: OutlinedButton.styleFrom(
                   backgroundColor: _translated ? accent.withValues(alpha: 0.22) : AppTheme.bg3,
                   side: BorderSide(color: _translated ? accent : AppTheme.glassBorder),
-                  padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 9),
+                  minimumSize: const Size(0, 32),
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 6),
                 ),
                 icon: _translating
                     ? const SizedBox(
-                        width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2))
+                        width: 13, height: 13, child: CircularProgressIndicator(strokeWidth: 2))
                     : Icon(Icons.translate_rounded,
-                        size: 15, color: _translated ? Colors.white : AppTheme.text),
+                        size: 14, color: _translated ? Colors.white : AppTheme.text),
                 label: Text(_translated ? 'Orig' : 'Trans',
-                    style: const TextStyle(color: AppTheme.text, fontSize: 11.5)),
+                    style: const TextStyle(color: AppTheme.text, fontSize: 11)),
                 onPressed: _translating ? null : () => _toggleTranslate(player, track),
               ),
               if (!legacy) ...[
-                const SizedBox(width: 6),
+                const SizedBox(width: 4),
                 OutlinedButton(
                   style: OutlinedButton.styleFrom(
                     backgroundColor: isDynamicStyle ? accent.withValues(alpha: 0.22) : AppTheme.bg3,
                     side: BorderSide(color: isDynamicStyle ? accent : AppTheme.glassBorder),
-                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
+                    minimumSize: const Size(0, 32),
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 6),
                   ),
                   onPressed: () => showDynamicStudioCustomizerSheet(
                     context,
@@ -1021,7 +1166,7 @@ class _NowPlayingSheetState extends State<NowPlayingSheet>
                         theme.setDynamicLyricsConfig(next, styleId: styleId ?? 'dynamic-stage'),
                   ),
                   child: const Text('Studio v5',
-                      style: TextStyle(color: AppTheme.text, fontSize: 11.5, fontWeight: FontWeight.w700)),
+                      style: TextStyle(color: AppTheme.text, fontSize: 11, fontWeight: FontWeight.w700)),
                 ),
               ],
             ],
@@ -1132,7 +1277,12 @@ class _NowPlayingSheetState extends State<NowPlayingSheet>
                     borderRadius: BorderRadius.circular(16),
                     child: DynamicLyricsStageV5(
                       track: track,
-                      lyrics: displayLyrics,
+                      lyrics: player.lyrics,
+                      showRomanization: player.showRomanization,
+                      showTranslation: _translated,
+                      translatedLines: _translated
+                          ? List.generate(synced.length, (i) => _translatedLines[i] ?? '')
+                          : null,
                       position: player.position,
                       positionListenable: player.positionListenable,
                       isPlaying: player.isPlaying,
@@ -1765,6 +1915,41 @@ class _NowPlayingSheetState extends State<NowPlayingSheet>
           borderRadius: BorderRadius.circular(6),
         ),
         child: Text(label, style: const TextStyle(color: AppTheme.text, fontSize: 11.5, fontWeight: FontWeight.w600)),
+      ),
+    );
+  }
+
+  Widget _chipBtn({
+    required IconData icon,
+    required String label,
+    required bool active,
+    required Color accent,
+    required VoidCallback onTap,
+  }) {
+    return GestureDetector(
+      onTap: onTap,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+        decoration: BoxDecoration(
+          color: active ? accent.withValues(alpha: 0.2) : AppTheme.bg3,
+          borderRadius: BorderRadius.circular(999),
+          border: Border.all(color: active ? accent : AppTheme.glassBorder),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(icon, size: 15, color: active ? accent : AppTheme.muted),
+            const SizedBox(width: 5),
+            Text(
+              label,
+              style: TextStyle(
+                color: active ? AppTheme.text : AppTheme.muted,
+                fontSize: 12,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }

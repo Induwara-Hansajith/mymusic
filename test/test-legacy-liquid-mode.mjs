@@ -105,9 +105,9 @@ async function run() {
       const pb = getComputedStyle(document.getElementById('playerbar'));
       const sb = getComputedStyle(document.getElementById('sidebar'));
       const fsLyricsBefore = getComputedStyle(document.getElementById('fs-view-lyrics'), '::before').content;
-      const heroTitle = document.getElementById('homeHeroGreeting')?.textContent?.trim() || '';
-      const heroQuote = document.querySelector('.home-hero-quote-text')?.textContent?.trim() || '';
-      const heroAuthor = document.querySelector('.home-hero-quote-author')?.textContent?.trim() || '';
+      const heroTitle = document.querySelector('.piestream-hero-title')?.textContent?.trim() || '';
+      const hasCarousel = !!document.getElementById('homePeekingCarousel');
+      const hasYml = !!document.querySelector('.yml-section');
       return {
         liquidGlass: b.contains('liquid-glass-ui'),
         legacyMode: b.contains('legacy-mode'),
@@ -115,8 +115,8 @@ async function run() {
         sbRadius: sb.borderRadius,
         fsLyricsBefore,
         heroTitle,
-        heroQuote,
-        heroAuthor
+        hasCarousel,
+        hasYml
       };
     })()`);
     assert.equal(defaultUi.liquidGlass, true, 'Default UI must enable body.liquid-glass-ui');
@@ -124,9 +124,9 @@ async function run() {
     assert.notEqual(defaultUi.pbRadius, '0px', 'Floating Liquid Glass playerbar should be rounded');
     assert.notEqual(defaultUi.sbRadius, '0px', 'Floating Liquid Glass sidebar should be rounded');
     assert.equal(defaultUi.fsLyricsBefore, 'none', 'Fullscreen lyrics stage must keep dark outer bezel removed');
-    assert.match(defaultUi.heroTitle, /^Good (morning|afternoon|evening)/, 'Welcome card must show time-based greeting');
-    assert.ok(defaultUi.heroQuote.length > 10, 'Welcome card must include a quote under the greeting');
-    assert.match(defaultUi.heroAuthor, /^—\s+\S+/, 'Welcome card quote must include author attribution');
+    assert.ok(defaultUi.heroTitle.length > 0, 'PieStream Hero Banner must show active track title');
+    assert.equal(defaultUi.hasCarousel, true, 'Liquid Glass Home must render Peeking Carousel');
+    assert.equal(defaultUi.hasYml, true, 'Liquid Glass Home must render You may also like section');
 
     // 2. Settings view -> check UI Experience card & pick Studio v5 preset
     await client.eval(`document.querySelector('[data-nav="settings"]')?.click()`);
@@ -288,15 +288,15 @@ async function run() {
     assert.equal(scrollStability.appIdVal, '123456789012345678', 'Unsaved input value must not be wiped');
     assert.equal(scrollStability.syncBadge, 'Synchronized with cloud', 'Account sync badge must still update in-place');
 
-    // 8. Navigate to Home after signing in -> Welcome card must show greeting + user name + quote
+    // 8. Navigate to Home after signing in -> Liquid Glass Hero & Carousel remain rendered
     await client.eval(`document.querySelector('[data-nav="home"]')?.click()`);
     await sleep(300);
     const signedHero = await client.eval(`(() => ({
-      title: document.getElementById('homeHeroGreeting')?.textContent?.trim() || '',
-      quote: document.querySelector('.home-hero-quote-text')?.textContent?.trim() || ''
+      title: document.querySelector('.piestream-hero-title')?.textContent?.trim() || '',
+      hasCarousel: !!document.getElementById('homePeekingCarousel')
     }))()`);
-    assert.match(signedHero.title, /^Good (morning|afternoon|evening), Scroll Tester$/, 'Welcome card must greet signed-in user by name');
-    assert.ok(signedHero.quote.length > 10, 'Welcome card must keep quote visible');
+    assert.ok(signedHero.title.length > 0, 'PieStream Hero must show track title');
+    assert.equal(signedHero.hasCarousel, true, 'Peeking Carousel must remain visible');
 
     console.log('ALL LIQUID GLASS & LEGACY MODE E2E CHECKS PASSED!');
   } finally {

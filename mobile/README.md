@@ -28,8 +28,8 @@ mobile/
 │   ├── services/               # AudioPlayerService, LocalAudioProxy, AudioPreCacheService, NetworkQualityService, AuthSyncService, AppUpdateService
 │   └── ui/                     # Screens (Home, Search, Library, Equalizer, Settings, Wrapped) and widgets (NowPlayingSheet, MiniPlayer)
 ├── packages/just_audio/        # Local just_audio override for AndroidLoadControl support
-├── pubspec.yaml                # Flutter dependencies (current release 1.4.1+142)
-└── test/                       # Auth loopback, playback resolution, background survival, pre-cache, and widget tests (56 cases)
+├── pubspec.yaml                # Flutter dependencies (current beta 1.5.0-beta.1+150)
+└── test/                       # Auth loopback, playback resolution, background survival, pre-cache, and widget tests (61 cases)
 ```
 
 ## Development, testing, and release builds
@@ -43,7 +43,7 @@ flutter pub get
 # Static analysis (must exit with zero issues)
 flutter analyze
 
-# Run all 56 unit and widget tests
+# Run all 61 unit and widget tests
 flutter test
 
 # Build signed release APK (output: build/app/outputs/flutter-apk/app-release.apk)

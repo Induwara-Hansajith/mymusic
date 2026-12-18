@@ -69,7 +69,16 @@ const I = {
   shield: '<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>',
   lock: '<rect x="3" y="11" width="18" height="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/>',
   panelLeft: '<rect x="3" y="3" width="18" height="18" rx="2"/><path d="M9 3v18"/>',
-  sparkles: '<path d="M12 3l1.8 4.2L18 9l-4.2 1.8L12 15l-1.8-4.2L6 9l4.2-1.8zM19 15l.9 2.1L22 18l-2.1.9L19 21l-.9-2.1L16 18l2.1-.9z"/>'
+  sparkles: '<path d="M12 3l1.8 4.2L18 9l-4.2 1.8L12 15l-1.8-4.2L6 9l4.2-1.8zM19 15l.9 2.1L22 18l-2.1.9L19 21l-.9-2.1L16 18l2.1-.9z"/>',
+  sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/>',
+  moon: '<path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/>',
+  hud: '<rect x="2" y="4" width="20" height="16" rx="3"/><path d="M6 8h5M6 12h3M14 16h4"/>',
+  chevronLeft: '<path d="M15 18l-6-6 6-6"/>',
+  chevronRight: '<path d="M9 18l6-6-6-6"/>',
+  grid: '<rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/>',
+  list: '<path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/>',
+  theater: '<rect x="2" y="4" width="20" height="16" rx="2"/><path d="M7 15h10"/>',
+  library: '<path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/>'
 };
 const FILLED = new Set(['play', 'pause', 'next', 'prev']);
 const icon = (n, cls = '') =>
@@ -359,6 +368,19 @@ const S = {
   lyrics: null, lyricsId: null,
   lyricsOpen: false,
   translatedLyrics: new Map(), showTranslated: false,
+  showRomanization: false,
+  contentFilter: 'music',
+  themeMode: 'dark',
+  hudOpen: false,
+  theaterMode: false,
+  offlineSummary: { items: [], totalBytes: 0, dir: '' },
+  homeCarouselIdx: 0,
+  homeCarouselList: [],
+  libraryTab: 'offline',
+  libraryLayout: 'list',
+  quickSearchOpen: false,
+  quickSearchQuery: '',
+  quickSearchRemote: [],
   search: { q: '', filter: 'songs', results: {}, loadingMore: false, observer: null, tok: 0 },
   errStreak: 0,
   homeTok: 0,
@@ -468,7 +490,15 @@ async function boot() {
       settings().lowResourceMode = !!isLowEnd;
     }
     applyLowResourceMode(settings().lowResourceMode);
+    S.themeMode = settings().themeMode === 'light' ? 'light' : 'dark';
+    S.contentFilter = settings().contentFilter === 'offline' ? 'offline' : 'music';
+    S.showRomanization = !!settings().lyricsRomanization;
+    S.showTranslated = !!settings().lyricsTranslation;
     applyUiThemeMode(settings().legacyMode);
+    applyThemeMode(S.themeMode, { save: false });
+    refreshOfflineSummary().then(() => {
+      if (S.view === 'home' || S.view === 'library') render();
+    }).catch(() => {});
     if (settings().ambientColors !== false && (settings().accentHue == null || settings().accentHue === 0)) {
       settings().accentHue = 'auto';
     }
@@ -480,6 +510,15 @@ async function boot() {
       window.api.on('cmd:toggle', () => togglePlay());
       window.api.on('cmd:next', () => next());
       window.api.on('cmd:prev', () => prev());
+      window.api.on('window:maximized-changed', (p) => {
+        const b = $('#winMaxBtn');
+        if (b) b.textContent = (p && p.maximized) ? '❐' : '□';
+      });
+      window.api.on('hud:state-changed', (p) => {
+        S.hudOpen = !!(p && p.open);
+        $('#btnHudToggle')?.classList.toggle('active', S.hudOpen);
+        if (S.hudOpen) syncHudOverlay(true);
+      });
       window.api.on('updates:available', (info) => {
         if (info && info.manual) {
           showUpdatePrompt(info);
@@ -712,6 +751,40 @@ function buildLyricsStyleOptionsHtml(selectedVal) {
 function buildShell() {
   const collapsed = !!settings().sidebarCollapsed;
   applySidebarCollapsed(collapsed);
+  const titlebarEl = $('#titlebar');
+  if (titlebarEl) {
+    titlebarEl.innerHTML = `
+      <div class="titlebar-left">
+        <button id="tbBack" class="win-ctrl-btn nav-arrow-btn" data-action="history-back" title="Back">${icon('back')}</button>
+        <button id="tbFwd" class="win-ctrl-btn nav-arrow-btn" data-action="history-fwd" title="Forward">${icon('fwd')}</button>
+        <div class="titlebar-brand">
+          <span class="titlebar-brand-dot"></span>
+          <span>My Music</span>
+        </div>
+        <span id="titlebarCrumb" class="titlebar-crumb">Home</span>
+      </div>
+      <div class="titlebar-right">
+        <button id="btnQuickSearch" class="titlebar-pill-btn" data-action="open-quick-search" title="Quick Search (Ctrl+K)">
+          ${icon('search')}<span>Search</span><span class="titlebar-kbd">Ctrl+K</span>
+        </button>
+        <button id="btnHudToggle" class="titlebar-pill-btn ${S.hudOpen ? 'active' : ''}" data-action="toggle-hud" title="Toggle Floating Game HUD Overlay">
+          ${icon('hud')}<span>Game HUD</span>
+        </button>
+        <button id="btnThemeToggle" class="titlebar-pill-btn" data-action="toggle-theme-mode" title="Switch Dark / Light Mode">
+          ${S.themeMode === 'light' ? icon('moon') : icon('sun')}<span>${S.themeMode === 'light' ? 'Light' : 'Dark'}</span>
+        </button>
+        <button id="tbAuthBtn" class="topbar-auth-btn" data-action="open-auth-modal" title="Account &amp; Cloud Sync">
+          <div class="topbar-auth-avatar">${icon('user')}</div>
+          <span id="tbAuthName" class="topbar-auth-name">${esc((S.user && (S.user.name || S.user.email)) || 'Sign In')}</span>
+        </button>
+        <div class="win-ctrl-group">
+          <button id="winMinBtn" class="win-ctrl-btn" data-action="win-minimize" title="Minimize">─</button>
+          <button id="winMaxBtn" class="win-ctrl-btn" data-action="win-maximize" title="Maximize">□</button>
+          <button id="winCloseBtn" class="win-ctrl-btn close" data-action="win-close" title="Close">✕</button>
+        </div>
+      </div>`;
+  }
+
   $('#sidebar').innerHTML = `
     <div class="brand">
       <div class="brand-left">
@@ -720,22 +793,16 @@ function buildShell() {
       </div>
       <button id="btnSidebarToggle" class="iconbtn sidebar-collapse-btn" data-action="toggle-sidebar" title="Collapse / Expand Sidebar">${icon('panelLeft')}</button>
     </div>
-    <div class="nav-section-label">Discover</div>
-    <nav>
+    <div id="contentFilterToggle" class="sidebar-filter-toggle" role="tablist" aria-label="Content Filter">
+      <button type="button" class="sf-seg-btn ${S.contentFilter !== 'offline' ? 'active' : ''}" data-action="set-content-filter" data-filter="music">Music</button>
+      <button type="button" class="sf-seg-btn ${S.contentFilter === 'offline' ? 'active' : ''}" data-action="set-content-filter" data-filter="offline">Offline</button>
+    </div>
+    <nav class="sidebar-main-nav">
       <button class="navbtn" data-nav="home" title="Home">${icon('home')}<span class="nav-label">Home</span></button>
-      <button class="navbtn" data-nav="search" title="Search">${icon('search')}<span class="nav-label">Search</span></button>
-    </nav>
-    <div class="nav-section-label">Your Library</div>
-    <nav>
-      <button class="navbtn" data-nav="liked" title="Liked Songs">${icon('heart')}<span class="nav-label">Liked Songs</span></button>
-      <button class="navbtn" data-nav="recent" title="Recently Played">${icon('clock')}<span class="nav-label">Recently Played</span></button>
-      <button class="navbtn" data-nav="downloads" title="Downloads">${icon('download')}<span class="nav-label">Downloads</span></button>
-      <button class="navbtn" data-nav="stats" title="Stats">${icon('stats')}<span class="nav-label">Stats</span></button>
-    </nav>
-    <div class="nav-section-label">Studio</div>
-    <nav>
-      <button class="navbtn" data-action="open-eq" title="Live DJ &amp; 8D Audio Studio">${icon('dj')}<span class="nav-label">8D &amp; DJ Studio</span><span id="navDjBadge" class="nav-dj-badge hidden"></span></button>
-      <button class="navbtn" data-nav="settings" title="Settings">${icon('settings')}<span class="nav-label">Settings</span></button>
+      <button class="navbtn" data-nav="new" title="New &amp; Discovery">${icon('sparkles')}<span class="nav-label">New</span></button>
+      <button class="navbtn" data-nav="lyrics" title="Lyrics Stage">${icon('lyrics')}<span class="nav-label">Lyrics</span></button>
+      <button class="navbtn" data-nav="automix" title="AutoMix Studio">${icon('automix')}<span class="nav-label">AutoMix</span></button>
+      <button class="navbtn" data-nav="library" title="Library &amp; Offline">${icon('library')}<span class="nav-label">Library</span></button>
     </nav>
     <div class="pl-head">
       <span class="pl-head-label">Playlists</span>
@@ -744,7 +811,12 @@ function buildShell() {
         <button data-action="pl-create" title="New playlist">${icon('plus')}</button>
       </div>
     </div>
-    <div id="plList"></div>`;
+    <div id="plList"></div>
+    <div class="sidebar-footer-utils">
+      <button class="navbtn" data-action="open-eq" title="Live DJ &amp; 8D Audio Studio">${icon('dj')}<span class="nav-label">8D &amp; DJ Studio</span><span id="navDjBadge" class="nav-dj-badge hidden"></span></button>
+      <button class="navbtn" data-nav="stats" title="Listening Stats">${icon('stats')}<span class="nav-label">Stats</span></button>
+      <button class="navbtn" data-nav="settings" title="Settings">${icon('settings')}<span class="nav-label">Settings</span></button>
+    </div>`;
 
   $('#btnBack').innerHTML = icon('back');
   $('#btnFwd').innerHTML = icon('fwd');
@@ -1290,10 +1362,10 @@ function buildShell() {
                       </div>
 
                       <div class="stl-select-grid-2">
-                        <button id="stl-toggle-outline" type="button" class="stl-toggle-row" title="Contrast Outline (auto-disabled for Indic ligatures)">
-                          <span>Latin Outline</span>
-                          <span class="stl-status-pill">OFF</span>
-                        </button>
+                        <div class="stl-toggle-row" style="opacity:0.78;cursor:default;">
+                          <span>Outline-Free Glow</span>
+                          <span class="stl-status-pill">ON</span>
+                        </div>
                         <label class="stl-field stl-inline-select">
                           <span>Glow</span>
                           <select id="stl-ctrl-glow">
@@ -1408,6 +1480,10 @@ const saveLastQueue = debounce(() => {
 // ---------- router ----------
 const VIEWS = {
   home: () => renderHome(),
+  new: (tok) => renderNewView(tok),
+  lyrics: () => renderLyricsTabView(),
+  automix: () => renderAutoMixTabView(),
+  library: (tok) => renderLibraryTabView(tok),
   search: () => renderSearch(),
   album: () => renderAlbum(),
   artist: () => renderArtist(),
@@ -1461,6 +1537,10 @@ function navFwd() {
 
 const VIEW_LABELS = {
   home: 'Home',
+  new: 'New',
+  lyrics: 'Lyrics',
+  automix: 'AutoMix',
+  library: 'Library',
   search: 'Search',
   album: 'Album',
   artist: 'Artist',
@@ -1477,11 +1557,11 @@ function updateNavActive() {
   $$('#sidebar .navbtn').forEach(b => b.classList.toggle('on', !!b.dataset.nav && (b.dataset.nav === S.view || (S.view === 'localpl' && b.dataset.nav === 'search'))));
   renderSidebarPlaylists();
   const bc = $('#topbarBreadcrumb');
-  if (bc) {
-    let label = VIEW_LABELS[S.view] || 'Home';
-    if (S.view === 'search' && S.params && S.params.q) label = `Search • ${S.params.q}`;
-    bc.textContent = label;
-  }
+  const label = (S.view === 'search' && S.params && S.params.q) ? `Search • ${S.params.q}` : (VIEW_LABELS[S.view] || 'Home');
+  if (bc) bc.textContent = label;
+  const tbCrumb = $('#titlebarCrumb');
+  if (tbCrumb) tbCrumb.textContent = label;
+  if (S.view !== 'lyrics' && S.theaterMode) toggleTheaterMode(false);
   toggleMobileMenu(false);
 }
 
@@ -1729,6 +1809,14 @@ function updateHomeHeroGreeting() {
 }
 
 function renderHome() {
+  if (!isLegacyMode()) {
+    renderLiquidHome();
+    return;
+  }
+  renderLegacyHome();
+}
+
+function renderLegacyHome() {
   resetHomeInfiniteState();
   const curMood = S.homeInfinite.mood;
   const rec = S.store.recent.slice(0, 8);
@@ -3057,11 +3145,22 @@ async function startAutoMix(nextPos, isQuick = false) {
         standbyAudio.volume = Math.max(0, Math.min(1, mVol * inCurve * energyBoost));
       }
 
-      // Cross-dissolve artwork, title, and swap lyrics model at midpoint (t = 0.5)
+      // Single-fire AutoMix midpoint handoff at t = 0.5 (never flickers twice)
       if (p >= 0.5 && !automixS.swappedMeta) {
         automixS.swappedMeta = true;
+        window.__mymusicMidpointSwaps = (window.__mymusicMidpointSwaps || 0) + 1;
+        if (typeof dynLyricsRenderer !== 'undefined' && dynLyricsRenderer) {
+          dynLyricsRenderer.triggerExitOnCurrent();
+        }
+        if (typeof tabDynRenderer !== 'undefined' && tabDynRenderer) {
+          tabDynRenderer.triggerExitOnCurrent();
+        }
+        S.oi = nextPos;
         S.curTrack = nextTrack;
-        setNowPlaying(nextTrack);
+        setNowPlaying(nextTrack, {
+          preloadedLyrics: automixS.preloadedLyrics || undefined,
+          fromMidpointHandoff: true
+        });
         renderQueuePanel();
 
         const npThumb = $('#np-thumb');
@@ -3073,14 +3172,6 @@ async function startAutoMix(nextPos, isQuick = false) {
         if (fsThumb) {
           fsThumb.classList.add('mixing-dissolve');
           setTimeout(() => fsThumb.classList.remove('mixing-dissolve'), 550);
-        }
-
-        // Midpoint lyrics swap: swap active lyrics to nextTrack preloaded lyrics
-        if (automixS.preloadedLyrics) {
-          S.lyrics = automixS.preloadedLyrics;
-          S.lyricsId = nextTrack.id;
-          if (S.fsOpen && S.fsTab === 'lyrics') renderFsLyrics(nextTrack);
-          if (S.lyricsOpen) renderLyricsContent(nextTrack);
         }
       }
 
@@ -3165,8 +3256,10 @@ function finishAutoMix(nextPos, nextTrack) {
   saveLastQueue();
   recordListening(nextTrack, curAudio.duration || 0);
 
-  // Always refresh now playing/queue on completion so UI index matches S.oi
-  setNowPlaying(nextTrack);
+  // Midpoint handoff already committed metadata, theme, carousel & lyrics once; only fallback if skipped
+  if (!automixS.swappedMeta) {
+    setNowPlaying(nextTrack, { preloadedLyrics: automixS.preloadedLyrics || undefined });
+  }
   renderQueuePanel();
 
   // Hide mixing UI indicators
@@ -3530,6 +3623,8 @@ function updatePlayBtn() {
   $('#pb-play').innerHTML = icon(S.playing ? 'pause' : 'play');
   const fsPlay = $('#fs-play');
   if (fsPlay) fsPlay.innerHTML = icon(S.playing ? 'pause' : 'play');
+  if (S.view === 'home' && typeof updateHomeHeroAndCarouselDom === 'function') updateHomeHeroAndCarouselDom();
+  if (typeof syncHudOverlay === 'function') syncHudOverlay(true);
 }
 
 function upgradeThumbUrl(url, highRes = true) {
@@ -3624,7 +3719,9 @@ function preloadQueueThumbs() {
   }
 }
 
-function setNowPlaying(t, restoreOnly = false) {
+function setNowPlaying(t, opts = false) {
+  const restoreOnly = typeof opts === 'boolean' ? opts : !!(opts && opts.restoreOnly);
+  const preloadedLyrics = (opts && typeof opts === 'object' && opts.preloadedLyrics) ? opts.preloadedLyrics : null;
   if (!t) return;
   if (!t.thumb && t.id && /^[A-Za-z0-9_-]{11}$/.test(t.id)) {
     t.thumb = `https://i.ytimg.com/vi/${t.id}/maxresdefault.jpg`;
@@ -3633,11 +3730,11 @@ function setNowPlaying(t, restoreOnly = false) {
 
   const isTrackChange = S.lyricsId !== t.id;
   if (isTrackChange) {
-    S.lyrics = null;
+    S.lyrics = preloadedLyrics || null;
     S.lyricsId = t.id;
-    S.showTranslated = false;
     S._lastLy = -1;
     S._lastFsLy = -1;
+    if (!preloadedLyrics) {
 
     if (typeof CosmicEngine !== 'undefined') {
       CosmicEngine.clear();
@@ -3666,6 +3763,7 @@ function setNowPlaying(t, restoreOnly = false) {
 
     const fsBody = $('#fs-lyrics-body');
     if (fsBody) fsBody.innerHTML = '<div class="fs-lyrics-empty">Loading lyrics…</div>';
+    }
   }
 
   const thumb = $('#np-thumb');
@@ -3706,7 +3804,16 @@ function setNowPlaying(t, restoreOnly = false) {
 
   // highlight the card/row in any visible list
   $$('#content .tcard, #content .trow').forEach(row => row.classList.toggle('playing', row.dataset.tid === t.id));
-  if ((S.lyricsOpen || S.fsOpen) && !restoreOnly) loadLyrics(t);
+  if (preloadedLyrics) {
+    if (S.fsOpen && S.fsTab === 'lyrics') renderFsLyrics(t);
+    if (S.lyricsOpen) renderLyricsContent(t);
+    if (S.view === 'lyrics') renderLyricsTabStage(t);
+  } else if ((S.lyricsOpen || S.fsOpen || S.view === 'lyrics' || S.hudOpen) && !restoreOnly) {
+    loadLyrics(t);
+  }
+  syncHomeWithActiveTrack(t);
+  if (S.view === 'automix') drawAutoMixCanvasPreview();
+  syncHudOverlay(true);
   syncPresence();
   syncTaskbarTray();
 }
@@ -3781,7 +3888,7 @@ const vizS = {
   droplets: [],
   particles: []
 };
-const ACC_DEFAULT_HUE = 258;
+const ACC_DEFAULT_HUE = 276;
 const accCache = new Map();          // thumb url -> hue (null = use default)
 let curAccThumb = null;
 
@@ -3845,6 +3952,12 @@ function applyUiThemeMode(legacy) {
   }
   if (S.lyricsOpen && curTrack() && typeof renderLyricsContent === 'function') {
     renderLyricsContent(curTrack());
+  }
+  if (typeof applyThemeMode === 'function') {
+    applyThemeMode(S.themeMode || 'dark', { save: false });
+  }
+  if (S.view === 'home' && typeof render === 'function') {
+    render();
   }
 }
 
@@ -5613,7 +5726,6 @@ function initDynamicLyricsStage() {
     sw.addEventListener('click', () => applyDynamicStudioPatch({ accentColor: sw.dataset.stlColor }, false, 'Custom Mix', 'dynamic-stage'));
   });
   $('#stl-custom-color-picker')?.addEventListener('input', (e) => applyDynamicStudioPatch({ accentColor: e.target.value }, false, 'Custom Mix', 'dynamic-stage'));
-  $('#stl-toggle-outline')?.addEventListener('click', () => applyDynamicStudioPatch({ outline: !dynLyricsRenderer.config.outline }, false, 'Custom Mix', 'dynamic-stage'));
   $('#stl-ctrl-glow')?.addEventListener('change', (e) => applyDynamicStudioPatch({ glowStrength: e.target.value }, false, 'Custom Mix', 'dynamic-stage'));
   $('#stl-toggle-notes-sparkles')?.addEventListener('click', () => applyDynamicStudioPatch({ notesAndSparkles: !dynLyricsRenderer.config.notesAndSparkles }, false, 'Custom Mix', 'dynamic-stage'));
   $('#stl-toggle-beat-shockwave')?.addEventListener('click', () => applyDynamicStudioPatch({ beatShockwave: !dynLyricsRenderer.config.beatShockwave }, false, 'Custom Mix', 'dynamic-stage'));
@@ -5769,8 +5881,14 @@ function renderFsLyrics(t) {
     const activeCfg = getDynamicConfigForStyle(curStyle);
     if (dynLyricsRenderer) {
       const dur = (curAudio && Number.isFinite(curAudio.duration) && curAudio.duration > 0) ? curAudio.duration : (t && t.duration) || 0;
-      dynLyricsRenderer.applyConfig(activeCfg, false);
-      dynLyricsRenderer.setLyricsData(r, dur, r === null ? 'Loading lyrics…' : 'No lyrics found for this track');
+      dynLyricsRenderer.applyConfig({ ...activeCfg, outline: false }, false);
+      dynLyricsRenderer.setSublineOptions({
+        showRomanization: !!S.showRomanization,
+        showTranslation: !!S.showTranslated,
+        translatedLines: (t && S.translatedLyrics.get(t.id)?.synced) ? S.translatedLyrics.get(t.id).synced.map(x => x.text) : null,
+        romanizerFn: typeof window !== 'undefined' ? window.romanizeText : null
+      });
+      dynLyricsRenderer.setLyricsData(S.lyrics || r, dur, r === null ? 'Loading lyrics…' : 'No lyrics found for this track');
       dynActiveAccent = dynLyricsRenderer.getResolvedAccent();
       renderDynamicLrcList(dynLyricsRenderer.lines);
       syncDynamicStudioUI();
@@ -6169,8 +6287,8 @@ function extractHueFromPixels(data) {
     const r = data[i] / 255, g = data[i + 1] / 255, b = data[i + 2] / 255;
     const mx = Math.max(r, g, b), mn = Math.min(r, g, b), l = (mx + mn) / 2;
     const sat = mx === mn ? 0 : (mx - mn) / (1 - Math.abs(2 * l - 1) || 1);
-    // catch dark-but-colorful and vibrant pixels
-    if (sat < 0.16 || l < 0.04 || l > 0.95) continue;
+    // Ignore near-black, near-white, and washed-out gray tones
+    if (sat < 0.20 || (mx - mn) < 0.14 || l < 0.08 || l > 0.90 || mx < 0.14 || mn > 0.88) continue;
     let hh;
     if (mx === r) hh = ((g - b) / (mx - mn)) * 60;
     else if (mx === g) hh = 120 + ((b - r) / (mx - mn)) * 60;
@@ -6318,24 +6436,61 @@ function setHue(input, secHue) {
   const s = document.documentElement.style;
   const isAmbient = settings().ambientColors !== false;
 
+  const accLight = (typeof input === 'object' && input && input.light != null)
+    ? input.light
+    : ((h >= 205 && h <= 265) ? 50 : (h >= 30 && h <= 75 ? 58 : 56));
   s.setProperty('--hue', h);
   s.setProperty('--accent-hue', h);
   s.setProperty('--hue-2', h2);
-  s.setProperty('--accent', `hsl(${h}, 78%, 62%)`);
+  s.setProperty('--accent', `hsl(${h}, 78%, ${accLight}%)`);
   s.setProperty('--accent-2', `hsl(${h2}, 72%, 52%)`);
   s.setProperty('--accent-3', `hsl(${(h + 120) % 360}, 80%, 58%)`);
   s.setProperty('--playing', `hsl(${h}, 85%, 72%)`);
   s.setProperty('--accent-soft', `hsla(${h}, 85%, 60%, 0.28)`);
   s.setProperty('--accent-glow', `hsla(${h}, 90%, 62%, 0.52)`);
-  s.setProperty('--glass-brd', `hsla(${h}, 50%, 80%, 0.12)`);
-  s.setProperty('--glass-brd-hover', `hsla(${h}, 60%, 85%, 0.24)`);
+  const contrastInk = (typeof MyMusicUiViews !== 'undefined')
+    ? MyMusicUiViews.computeContrastInkFromHsl(h, 78, accLight)
+    : '#ffffff';
+  const [rRgb, gRgb, bRgb] = (typeof MyMusicUiViews !== 'undefined')
+    ? MyMusicUiViews.hslToRgb(h, 78, accLight)
+    : [168, 85, 247];
+  const accentHex = (typeof MyMusicUiViews !== 'undefined')
+    ? MyMusicUiViews.rgbToHex(rRgb, gRgb, bRgb)
+    : '#a855f7';
+  S.activeAccentHex = accentHex;
+  S.activeAccentContrast = contrastInk;
+  s.setProperty('--accent-hex', accentHex);
+  s.setProperty('--accent-contrast', contrastInk);
+  const isLight = S.themeMode === 'light' && !isLegacyMode();
+
+  s.setProperty('--glass-brd', isLight ? 'rgba(15, 23, 42, 0.11)' : `hsla(${h}, 50%, 80%, 0.12)`);
+  s.setProperty('--glass-brd-hover', isLight ? 'rgba(15, 23, 42, 0.24)' : `hsla(${h}, 60%, 85%, 0.24)`);
   if (dynLyricsRenderer && dynLyricsRenderer.config && dynLyricsRenderer.config.accentColor === 'auto') {
     dynLyricsRenderer.applyConfig({}, false);
     dynActiveAccent = dynLyricsRenderer.getResolvedAccent();
     syncDynamicStudioUI();
   }
+  if (typeof tabDynRenderer !== 'undefined' && tabDynRenderer && tabDynRenderer.config && tabDynRenderer.config.accentColor === 'auto') {
+    tabDynRenderer.applyConfig({}, false);
+  }
 
-  if (isAmbient) {
+  if (isLight) {
+    s.setProperty('--bg', isAmbient ? `hsl(${h}, 32%, 96%)` : '#f3f5fa');
+    s.setProperty('--bg2', '#ffffff');
+    s.setProperty('--bg3', 'rgba(15, 23, 42, 0.06)');
+    s.setProperty('--panel', 'rgba(255, 255, 255, 0.78)');
+    s.setProperty('--panel-card', 'rgba(255, 255, 255, 0.90)');
+    s.setProperty('--panel-opaque', 'rgba(255, 255, 255, 0.94)');
+    s.setProperty('--sidebar-bg', isAmbient ? `hsla(${h}, 36%, 97%, 0.80)` : 'rgba(255, 255, 255, 0.76)');
+    s.setProperty('--playerbar-bg', 'rgba(255, 255, 255, 0.86)');
+    if (isAmbient) {
+      s.setProperty('--ambient-wash', `hsla(${h}, 75%, 82%, 0.30)`);
+      s.setProperty('--ambient-wash-2', `hsla(${h2}, 70%, 84%, 0.22)`);
+    } else {
+      s.removeProperty('--ambient-wash');
+      s.removeProperty('--ambient-wash-2');
+    }
+  } else if (isAmbient) {
     // Dynamic background and surface theming derived from song cover art
     s.setProperty('--bg', `hsl(${h}, 30%, 5.5%)`);
     s.setProperty('--bg2', `hsl(${h}, 22%, 8.5%)`);
@@ -6360,6 +6515,7 @@ function setHue(input, secHue) {
     s.removeProperty('--ambient-wash');
     s.removeProperty('--ambient-wash-2');
   }
+  if (typeof syncHudOverlay === 'function') syncHudOverlay();
 }
 
 // ---------- Discord RPC & Mini mode ----------
@@ -6899,6 +7055,8 @@ async function loadLyrics(t) {
     renderLyricsContent(t);
     updateFsLyricsPreview(t);
     if (S.fsTab === 'lyrics') renderFsLyrics(t);
+    if (S.view === 'lyrics') renderLyricsTabStage(t);
+    syncHudOverlay(true);
   } catch {
     if (S.lyricsId === t.id) {
       S.lyrics = { synced: null, plain: null };
@@ -6956,11 +7114,11 @@ function syncLyricsKeepAwake() {
 
 function checkLyricsLoop() {
   syncLyricsKeepAwake();
-  const shouldRun = (S.lyricsOpen || S.fsOpen) && S.playing && curAudio && !curAudio.paused;
+  const shouldRun = (S.lyricsOpen || S.fsOpen || S.view === 'lyrics' || S.hudOpen) && S.playing && curAudio && !curAudio.paused;
   if (!shouldRun && dynFxCanvas) dynFxCanvas.clear();
   if (shouldRun && !lyricsRafId) {
     function tick() {
-      if ((S.lyricsOpen || S.fsOpen) && S.playing && curAudio && !curAudio.paused) {
+      if ((S.lyricsOpen || S.fsOpen || S.view === 'lyrics' || S.hudOpen) && S.playing && curAudio && !curAudio.paused) {
         highlightLyric(curAudio.currentTime);
         lyricsRafId = requestAnimationFrame(tick);
       } else {
@@ -7123,6 +7281,13 @@ function highlightLyric(time) {
     }
   } else {
     dynLastFxTs = 0;
+  }
+
+  if (S.view === 'lyrics' && typeof tabDynRenderer !== 'undefined' && tabDynRenderer) {
+    tabDynRenderer.update(adjustedTime);
+  }
+  if (S.hudOpen) {
+    syncHudOverlay(false);
   }
 
   // Keep preview card updated even on Stage tab or Dynamic mode (without redundant writes)
@@ -7720,11 +7885,30 @@ function bindShellEvents() {
   document.addEventListener('keydown', (e) => {
     const typing = Boolean(e.target && typeof e.target.matches === 'function' && e.target.matches('input, textarea'));
     if ((e.key === '/' && !typing) || ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k')) {
-      e.preventDefault(); input.focus(); input.select();
+      e.preventDefault();
+      if (!isLegacyMode()) {
+        openQuickSearchModal();
+      } else if (input) {
+        input.focus(); input.select();
+      }
     }
     else if (e.code === 'Space' && !typing && !e.target.closest('button')) { e.preventDefault(); togglePlay(); }
-    else if (!typing && e.key === 'ArrowRight' && audio.duration) audio.currentTime += 5;
-    else if (!typing && e.key === 'ArrowLeft' && audio.duration) audio.currentTime -= 5;
+    else if (!typing && e.key === 'ArrowRight') {
+      if (!isLegacyMode() && S.view === 'home' && S.homeCarouselList.length > 1) {
+        e.preventDefault();
+        stepHomeCarousel(1);
+      } else if (audio.duration) {
+        audio.currentTime += 5;
+      }
+    }
+    else if (!typing && e.key === 'ArrowLeft') {
+      if (!isLegacyMode() && S.view === 'home' && S.homeCarouselList.length > 1) {
+        e.preventDefault();
+        stepHomeCarousel(-1);
+      } else if (audio.duration) {
+        audio.currentTime -= 5;
+      }
+    }
     else if (e.key === 'F11' && !e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey) {
       e.preventDefault();
       toggleWindowFullscreen();
@@ -7735,6 +7919,8 @@ function bindShellEvents() {
         if (S.isWindowFullscreen) toggleWindowFullscreen(false);
         return;
       }
+      if (S.theaterMode) { toggleTheaterMode(false); return; }
+      if (S.quickSearchOpen) { closeQuickSearchModal(); return; }
       if (S.fsOpen) { closeNowPlayingOverlay(); return; }
       closeMenu();
       sugg.classList.remove('open');
@@ -8039,6 +8225,50 @@ function onClick(e) {
     case 'artist': go('artist', { id: el.dataset.id }); break;
     case 'ytplaylist': go('ytplaylist', { id: el.dataset.id }); break;
     case 'local-pl': go('localpl', { id: el.dataset.id }); break;
+    case 'open-quick-search': openQuickSearchModal(); break;
+    case 'close-quick-search': closeQuickSearchModal(); break;
+    case 'toggle-hud': toggleHudOverlay(); break;
+    case 'toggle-theme-mode': toggleThemeMode(); break;
+    case 'toggle-theater': toggleTheaterMode(); break;
+    case 'win-minimize': call('window:minimize').catch(() => {}); break;
+    case 'win-maximize': call('window:maximize').then(r => { const b = $('#winMaxBtn'); if (b && r) b.textContent = r.maximized ? '❐' : '□'; }).catch(() => {}); break;
+    case 'win-close': call('window:close').catch(() => {}); break;
+    case 'set-content-filter': setContentFilter(el.dataset.filter || 'music'); break;
+    case 'carousel-prev': stepHomeCarousel(-1); break;
+    case 'carousel-next': stepHomeCarousel(1); break;
+    case 'carousel-dot': setHomeCarouselIndex(parseInt(el.dataset.idx, 10) || 0); break;
+    case 'hero-play': {
+      const t = S.homeCarouselList[S.homeCarouselIdx] || curTrack();
+      if (!t) break;
+      if (curTrack()?.id === t.id) togglePlay();
+      else playContext(S.homeCarouselList.length ? S.homeCarouselList : [t], Math.max(0, S.homeCarouselIdx));
+      break;
+    }
+    case 'hero-fav': {
+      const t = S.homeCarouselList[S.homeCarouselIdx] || curTrack();
+      if (t) toggleFav(t);
+      break;
+    }
+    case 'hero-download': {
+      const t = S.homeCarouselList[S.homeCarouselIdx] || curTrack();
+      if (t) downloadTrackAction(t);
+      break;
+    }
+    case 'row-download': {
+      const row = el.closest('.yml-row, .tcard, .trow');
+      const t = row && (S.lists[row.dataset.list] || [])[+row.dataset.idx];
+      if (t) downloadTrackAction(t);
+      break;
+    }
+    case 'tab-ly-roman': toggleRomanizationMode(); break;
+    case 'tab-ly-trans': {
+      const t = curTrack();
+      if (t) toggleTranslateLyrics(t).then(() => { if (S.view === 'lyrics') renderLyricsTabStage(t); });
+      break;
+    }
+    case 'automix-test-transition': runAutoMixTestTransition(); break;
+    case 'lib-tab': S.libraryTab = el.dataset.tab || 'offline'; render(); break;
+    case 'lib-layout': S.libraryLayout = el.dataset.layout || 'list'; render(); break;
     case 'panel-close': {
       const p = document.getElementById(el.dataset.panel);
       if (p) p.classList.add('hidden');
@@ -10497,10 +10727,10 @@ function renderSettings(tok, opts = {}) {
         <div style="display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap">
           <div>
             <div style="display:flex;align-items:center;gap:8px;margin-bottom:4px">
-              <span style="background:rgba(139, 92, 246, 0.2);color:#c4b5fd;font-weight:700;font-size:11px;padding:2px 8px;border-radius:999px;border:1px solid rgba(139, 92, 246, 0.4)">v1.4.0 UPDATE</span>
+              <span style="background:rgba(139, 92, 246, 0.2);color:#c4b5fd;font-weight:700;font-size:11px;padding:2px 8px;border-radius:999px;border:1px solid rgba(139, 92, 246, 0.4)">v1.5.0-beta.1 BETA</span>
               <h3 style="margin:0;font-size:15px;font-weight:700">What's New in MyMusic</h3>
             </div>
-            <p class="settings-desc" style="margin:0">Refractive Liquid Glass UI across all screens, one-click Legacy Mode (classic layout + old lyrics mode without the dynamic engine), Dynamic Lyrics Studio v5 Multilingual, unlimited search pagination, and Discord Rich Presence.</p>
+            <p class="settings-desc" style="margin:0">Full Liquid Glass UI/UX shell with PieStream Home and peeking carousel, click-through Floating Game HUD, Music / Offline library toggle, outline-free Sinhala/Tamil/Hindi lyrics with offline Romanizer, dynamic contrast ink theming, and single-fire 50% AutoMix handoff.</p>
           </div>
           <button id="relaunchIntroBtn" class="primarybtn" style="background:linear-gradient(135deg,#7c3aed,#06b6d4);color:#fff;font-weight:600;padding:8px 18px;border-radius:999px;border:none;cursor:pointer;display:inline-flex;align-items:center;gap:6px">
             <svg class="ic" viewBox="0 0 24 24" fill="currentColor" style="width:16px;height:16px"><polygon points="5 3 19 12 5 21 5 3"/></svg> Watch Premiere Intro
@@ -10892,3 +11122,839 @@ function syncTaskbarTray() {
   }).catch(() => {});
 }
 
+
+
+// =========================================================================
+// MY MUSIC LIQUID GLASS V2 — DESKTOP SHELL, HOME, VIEWS & HUD SYNC
+// =========================================================================
+let tabDynRenderer = null;
+let _lastHudSyncAt = 0;
+
+const DESKTOP_CURATED_SEED_TRACKS = [
+  {
+    id: '4NRXx6U8ABQ',
+    title: 'Blinding Lights',
+    artist: 'The Weeknd',
+    album: 'After Hours',
+    duration: 200,
+    thumb: 'https://i.ytimg.com/vi/4NRXx6U8ABQ/maxresdefault.jpg',
+    tagline: 'LATE NIGHT VIBES • AUTOMIX'
+  },
+  {
+    id: 'TUVcZfQe-Kw',
+    title: 'Levitating',
+    artist: 'Dua Lipa',
+    album: 'Future Nostalgia',
+    duration: 203,
+    thumb: 'https://i.ytimg.com/vi/TUVcZfQe-Kw/maxresdefault.jpg',
+    tagline: 'ORCHID POP • LOSSLESS'
+  },
+  {
+    id: 'GCdwKhTtNNw',
+    title: 'Sweater Weather',
+    artist: 'The Neighbourhood',
+    album: 'I Love You.',
+    duration: 240,
+    thumb: 'https://i.ytimg.com/vi/GCdwKhTtNNw/maxresdefault.jpg',
+    tagline: 'MIDNIGHT DRIVE • SYNCED LYRICS'
+  },
+  {
+    id: 'xpVfcZ0ZcFM',
+    title: "God's Plan",
+    artist: 'Drake',
+    album: 'Scorpion',
+    duration: 199,
+    thumb: 'https://i.ytimg.com/vi/xpVfcZ0ZcFM/maxresdefault.jpg',
+    tagline: 'STUDIO BASS • 8D READY'
+  }
+];
+
+function applyThemeMode(mode, opts = { save: true }) {
+  const next = mode === 'light' ? 'light' : 'dark';
+  S.themeMode = next;
+  const isLight = next === 'light' && !isLegacyMode();
+  document.body.classList.toggle('theme-light', isLight);
+  document.body.classList.toggle('theme-dark', !isLight);
+  const btn = $('#btnThemeToggle');
+  if (btn) {
+    btn.innerHTML = `${isLight ? icon('moon') : icon('sun')}<span>${isLight ? 'Light' : 'Dark'}</span>`;
+  }
+  if (opts && opts.save !== false && settings()) {
+    settings().themeMode = next;
+    mutate({ type: 'settings.set', patch: { themeMode: next } }).catch(() => {});
+  }
+  const curHue = settings()?.accentHue !== 'auto' && settings()?.accentHue != null
+    ? settings().accentHue
+    : (vizS.targetHue || ACC_DEFAULT_HUE);
+  setHue(curHue);
+}
+
+function toggleThemeMode() {
+  applyThemeMode(S.themeMode === 'light' ? 'dark' : 'light', { save: true });
+}
+
+async function refreshOfflineSummary() {
+  try {
+    const res = await call('download:summary');
+    if (res && Array.isArray(res.items)) {
+      S.offlineSummary = res;
+      return res;
+    }
+  } catch {}
+  try {
+    const list = await call('download:list');
+    const items = Array.isArray(list) ? list : [];
+    const totalBytes = items.reduce((a, b) => a + (Number(b.sizeBytes) || 0), 0);
+    S.offlineSummary = { items, totalBytes, dir: 'Music/My Music' };
+  } catch {}
+  return S.offlineSummary;
+}
+
+function isTrackOffline(t) {
+  if (!t) return false;
+  if (t.isOffline || t.localPath) return true;
+  return (S.offlineSummary?.items || []).some(d => d.id === t.id || (t.path && d.path === t.path));
+}
+
+function setContentFilter(nextFilter) {
+  const f = nextFilter === 'offline' ? 'offline' : 'music';
+  S.contentFilter = f;
+  if (settings()) {
+    settings().contentFilter = f;
+    mutate({ type: 'settings.set', patch: { contentFilter: f } }).catch(() => {});
+  }
+  $$('#contentFilterToggle .sf-seg-btn').forEach(btn => {
+    btn.classList.toggle('active', btn.dataset.filter === f);
+  });
+  S.homeCarouselIdx = 0;
+  refreshOfflineSummary().then(() => {
+    if (S.view === 'home' || S.view === 'new' || S.view === 'library') render();
+  });
+}
+
+async function downloadTrackAction(track) {
+  if (!track || !track.id) return;
+  if (isTrackOffline(track)) {
+    toast('Already saved in Music/My Music');
+    return;
+  }
+  toast(`Downloading "${track.title}" to Music/My Music…`);
+  try {
+    await call('download:start', { track });
+    await refreshOfflineSummary();
+    toast(`Saved "${track.title}" to Music/My Music`);
+    if (S.view === 'home' || S.view === 'library') rerenderKeepScroll();
+  } catch (err) {
+    toast('Download failed: ' + ((err && err.message) || err));
+  }
+}
+
+function getFilteredHomeTracks() {
+  const offlineItems = (S.offlineSummary && S.offlineSummary.items) ? S.offlineSummary.items : [];
+  if (S.contentFilter === 'offline') {
+    return offlineItems.map(t => ({ ...t, isOffline: true, tagline: 'OFFLINE HI-FI • MUSIC/MY MUSIC' }));
+  }
+  const seen = new Set();
+  const out = [];
+  const pushUnique = (t) => {
+    if (!t || !t.id || seen.has(t.id)) return;
+    seen.add(t.id);
+    out.push({ ...t, isOffline: isTrackOffline(t) });
+  };
+  const active = curTrack();
+  if (active) pushUnique(active);
+  for (const t of (S.store?.recent || []).slice(0, 6)) pushUnique(t);
+  for (const t of (S.store?.favorites || []).slice(0, 6)) pushUnique(t);
+  for (const t of (S.homeOnlinePool || [])) pushUnique(t);
+  for (const t of DESKTOP_CURATED_SEED_TRACKS) pushUnique(t);
+  return out;
+}
+
+function syncHomeWithActiveTrack(track) {
+  if (!track || isLegacyMode() || S.view !== 'home') return;
+  const idx = S.homeCarouselList.findIndex(x => x.id === track.id);
+  if (idx >= 0) {
+    S.homeCarouselIdx = idx;
+    updateHomeHeroAndCarouselDom();
+  }
+}
+
+function stepHomeCarousel(delta) {
+  const list = S.homeCarouselList || [];
+  if (!list.length) return;
+  S.homeCarouselIdx = (S.homeCarouselIdx + delta + list.length) % list.length;
+  const t = list[S.homeCarouselIdx];
+  updateHomeHeroAndCarouselDom();
+  if (t) applyAccent(t.thumb);
+}
+
+function setHomeCarouselIndex(idx) {
+  const list = S.homeCarouselList || [];
+  if (!list.length) return;
+  S.homeCarouselIdx = Math.max(0, Math.min(list.length - 1, idx));
+  const t = list[S.homeCarouselIdx];
+  updateHomeHeroAndCarouselDom();
+  if (t) applyAccent(t.thumb);
+}
+
+function updateHomeHeroAndCarouselDom() {
+  const list = S.homeCarouselList || [];
+  if (!list.length) return;
+  const idx = Math.max(0, Math.min(list.length - 1, S.homeCarouselIdx));
+  const cur = list[idx];
+  const prevIdx = (idx - 1 + list.length) % list.length;
+  const nextIdx = (idx + 1) % list.length;
+
+  const hero = $('#homeHeroBanner');
+  if (hero && cur) {
+    const bg = hero.querySelector('.piestream-hero-bg');
+    if (bg && cur.thumb) bg.src = upgradeThumbUrl(cur.thumb, true);
+    const tag = hero.querySelector('.piestream-hero-tagline');
+    if (tag) tag.textContent = cur.tagline || (S.contentFilter === 'offline' ? 'OFFLINE HI-FI • MUSIC/MY MUSIC' : 'LATE NIGHT VIBES • AUTOMIX');
+    const title = hero.querySelector('.piestream-hero-title');
+    if (title) title.textContent = cur.title || 'My Music';
+    const sub = hero.querySelector('.piestream-hero-sub');
+    if (sub) sub.textContent = [cur.artist, cur.album, cur.duration ? fmtDur(cur.duration) : ''].filter(Boolean).join(' · ') || 'Stream or download lossless audio';
+    const playBtn = hero.querySelector('.hero-play-pill');
+    const isPlayingThis = curTrack()?.id === cur.id && S.playing;
+    if (playBtn) playBtn.innerHTML = `${icon(isPlayingThis ? 'pause' : 'play')} <span>${isPlayingThis ? 'PAUSE' : 'PLAY NOW'}</span>`;
+    const favBtn = hero.querySelector('[data-action="hero-fav"]');
+    if (favBtn) {
+      const liked = isFav(cur);
+      favBtn.classList.toggle('liked', liked);
+      favBtn.innerHTML = icon('heart', liked ? 'filled' : '');
+    }
+    const dlBtn = hero.querySelector('[data-action="hero-download"]');
+    if (dlBtn) {
+      const dl = isTrackOffline(cur);
+      dlBtn.classList.toggle('downloaded', dl);
+      dlBtn.innerHTML = icon(dl ? 'check' : 'download');
+    }
+  }
+
+  const stage = $('#homePeekingStage');
+  if (stage) {
+    const renderCardHtml = (t, role, action) => {
+      const img = t.thumb ? upgradeThumbUrl(t.thumb, true) : '';
+      return `<button type="button" class="peek-card ${role}" data-action="${action}">
+        ${img ? `<img src="${esc(img)}" alt="${esc(t.title)}" decoding="async">` : `<div style="width:100%;height:100%;display:grid;place-items:center;background:var(--bg3)">${icon('music')}</div>`}
+        <div class="peek-card-caption">
+          <div class="peek-card-title">${esc(t.title)}</div>
+          <div class="peek-card-artist">${esc(t.artist || '')}</div>
+        </div>
+      </button>`;
+    };
+    stage.innerHTML = `
+      <button type="button" class="peek-chevron left" data-action="carousel-prev" title="Previous">${icon('chevronLeft')}</button>
+      ${list.length > 1 ? renderCardHtml(list[prevIdx], 'is-prev', 'carousel-prev') : ''}
+      ${renderCardHtml(cur, 'is-center', 'hero-play')}
+      ${list.length > 1 ? renderCardHtml(list[nextIdx], 'is-next', 'carousel-next') : ''}
+      <button type="button" class="peek-chevron right" data-action="carousel-next" title="Next">${icon('chevronRight')}</button>`;
+  }
+
+  const dots = $('#homeCarouselDots');
+  if (dots) {
+    dots.innerHTML = list.map((_, i) =>
+      `<button type="button" class="peek-dot ${i === idx ? 'active' : ''}" data-action="carousel-dot" data-idx="${i}" aria-label="Track ${i + 1}"></button>`
+    ).join('');
+  }
+}
+
+function renderYouMayAlsoLikeRow(t, listKey, i) {
+  const liked = isFav(t);
+  const offline = isTrackOffline(t);
+  const playing = curTrack()?.id === t.id;
+  const imgUrl = t.thumb ? upgradeThumbUrl(t.thumb, true) : '';
+  return `<div class="yml-row ${playing ? 'playing' : ''}" data-list="${esc(listKey)}" data-idx="${i}" data-tid="${esc(t.id)}">
+    ${imgUrl ? `<img class="yml-art" src="${esc(imgUrl)}" alt="" loading="lazy" decoding="async">` : `<div class="yml-art" style="display:grid;place-items:center;background:var(--bg3)">${icon('music')}</div>`}
+    <div class="yml-meta">
+      <div class="yml-name">${esc(t.title)}</div>
+      <div class="yml-sub">${esc(t.artist || 'Unknown Artist')}${t.duration ? ' · ' + fmtDur(t.duration) : ''}</div>
+    </div>
+    <div class="yml-badges">
+      <span class="yml-pill">LOSSLESS</span>
+      <span class="yml-pill">LYRICS</span>
+      <span class="yml-pill">AUTOMIX</span>
+      ${offline ? '<span class="yml-pill is-offline">OFFLINE</span>' : ''}
+    </div>
+    <div class="yml-actions">
+      <button type="button" class="yml-icon-btn rheart ${liked ? 'liked' : ''}" data-action="row-fav" title="Like">${icon('heart', liked ? 'filled' : '')}</button>
+      <button type="button" class="yml-icon-btn ${offline ? 'is-dl-done' : ''}" data-action="row-download" title="${offline ? 'Saved in Music/My Music' : 'Download offline'}">${icon(offline ? 'check' : 'download')}</button>
+    </div>
+  </div>`;
+}
+
+function renderLiquidHome() {
+  resetHomeInfiniteState();
+  const tracks = getFilteredHomeTracks();
+  const carouselTracks = tracks.slice(0, 8);
+  S.homeCarouselList = carouselTracks;
+  if (S.homeCarouselIdx >= carouselTracks.length) S.homeCarouselIdx = 0;
+  const activeHero = carouselTracks[S.homeCarouselIdx] || null;
+  S.lists['home-yml'] = tracks;
+
+  let html = '';
+  if (!tracks.length && S.contentFilter === 'offline') {
+    html = `
+      <div class="piestream-hero" id="homeHeroBanner">
+        <div class="piestream-hero-scrim"></div>
+        <div class="piestream-hero-content">
+          <div class="piestream-hero-tagline">OFFLINE LIBRARY • MUSIC/MY MUSIC</div>
+          <h1 class="piestream-hero-title">No offline songs yet</h1>
+          <div class="piestream-hero-sub">Switch to Music to download songs or place audio files inside your Music/My Music folder.</div>
+          <div class="piestream-hero-actions">
+            <button type="button" class="hero-play-pill" data-action="set-content-filter" data-filter="music">${icon('music')} <span>Browse Music</span></button>
+            <button type="button" class="ghostbtn" data-action="dl-open-folder" style="color:#fff;border-color:rgba(255,255,255,0.25);">${icon('folder')} Open Music/My Music</button>
+          </div>
+        </div>
+      </div>
+      <div class="yml-header"><h2 class="yml-title">You may also like</h2><span class="yml-lossless-tag">LOSSLESS</span></div>
+      <div class="am-card" style="text-align:center;color:var(--muted);">No offline audio files found in Music/My Music.</div>`;
+    set(html);
+    return;
+  }
+
+  const heroImg = activeHero?.thumb ? upgradeThumbUrl(activeHero.thumb, true) : '';
+  const isPlayingHero = !!(activeHero && curTrack()?.id === activeHero.id && S.playing);
+  const heroLiked = activeHero ? isFav(activeHero) : false;
+  const heroDl = activeHero ? isTrackOffline(activeHero) : false;
+
+  html += `
+    <section id="homeHeroBanner" class="piestream-hero">
+      ${heroImg ? `<img class="piestream-hero-bg" src="${esc(heroImg)}" alt="">` : ''}
+      <div class="piestream-hero-scrim"></div>
+      <div class="piestream-hero-content">
+        <div class="piestream-hero-tagline">${esc(activeHero?.tagline || (S.contentFilter === 'offline' ? 'OFFLINE HI-FI • MUSIC/MY MUSIC' : 'LATE NIGHT VIBES • AUTOMIX'))}</div>
+        <h1 class="piestream-hero-title">${esc(activeHero?.title || 'My Music')}</h1>
+        <div class="piestream-hero-sub">${esc([activeHero?.artist, activeHero?.album, activeHero?.duration ? fmtDur(activeHero.duration) : ''].filter(Boolean).join(' · '))}</div>
+        <div class="piestream-hero-actions">
+          <button type="button" class="hero-play-pill" data-action="hero-play">
+            ${icon(isPlayingHero ? 'pause' : 'play')} <span>${isPlayingHero ? 'PAUSE' : 'PLAY NOW'}</span>
+          </button>
+          <button type="button" class="hero-sec-btn ${heroLiked ? 'liked' : ''}" data-action="hero-fav" title="Like">${icon('heart', heroLiked ? 'filled' : '')}</button>
+          <button type="button" class="hero-sec-btn ${heroDl ? 'downloaded' : ''}" data-action="hero-download" title="${heroDl ? 'Saved Offline' : 'Download Offline'}">${icon(heroDl ? 'check' : 'download')}</button>
+        </div>
+      </div>
+    </section>
+
+    <section id="homePeekingCarousel" class="peeking-carousel-section" tabindex="0" aria-label="Track Switcher Carousel">
+      <div id="homePeekingStage" class="peeking-stage"></div>
+      <div id="homeCarouselDots" class="peek-dots"></div>
+    </section>
+
+    <section class="yml-section">
+      <div class="yml-header">
+        <h2 class="yml-title">You may also like</h2>
+        <span class="yml-lossless-tag">LOSSLESS</span>
+      </div>
+      <div class="yml-list">
+        ${tracks.slice(0, 12).map((t, i) => renderYouMayAlsoLikeRow(t, 'home-yml', i)).join('')}
+      </div>
+    </section>`;
+
+  if (S.contentFilter !== 'offline') {
+    html += `<div id="homeFeed"></div>`;
+  }
+
+  set(html);
+  updateHomeHeroAndCarouselDom();
+  bindHomeCarouselSwipe();
+  if (activeHero && !curTrack()) applyAccent(activeHero.thumb);
+
+  if (S.contentFilter !== 'offline') {
+    loadLiquidHomeOnlineSuggestions();
+  }
+}
+
+function bindHomeCarouselSwipe() {
+  const stage = $('#homePeekingStage');
+  if (!stage || stage._swipeBound) return;
+  stage._swipeBound = true;
+  let startX = null;
+  stage.addEventListener('pointerdown', (e) => {
+    if (e.target.closest('button.peek-chevron')) return;
+    startX = e.clientX;
+  });
+  stage.addEventListener('pointerup', (e) => {
+    if (startX === null) return;
+    const dx = e.clientX - startX;
+    startX = null;
+    if (Math.abs(dx) >= 42) {
+      stepHomeCarousel(dx < 0 ? 1 : -1);
+    }
+  });
+}
+
+async function loadLiquidHomeOnlineSuggestions() {
+  const tok = ++S.homeTok;
+  try {
+    const { seeds, artists } = getTasteSeeds();
+    const shelves = await call('ytm:home-suggestions', { seeds, artists, mood: 'all', page: 1 }).catch(() => []);
+    if (tok !== S.homeTok || S.view !== 'home' || S.contentFilter === 'offline') return;
+    const pool = [];
+    for (const sh of (shelves || [])) {
+      for (const s of (sh.songs || [])) pool.push(s);
+    }
+    if (pool.length) {
+      S.homeOnlinePool = pool;
+      if (!curTrack() && !S._manualCarouselPicked) {
+        const nextTracks = getFilteredHomeTracks();
+        S.homeCarouselList = nextTracks.slice(0, 8);
+        S.lists['home-yml'] = nextTracks;
+        const ymlEl = $('.yml-list');
+        if (ymlEl) ymlEl.innerHTML = nextTracks.slice(0, 12).map((t, i) => renderYouMayAlsoLikeRow(t, 'home-yml', i)).join('');
+        updateHomeHeroAndCarouselDom();
+      }
+    }
+    const feedEl = $('#homeFeed');
+    if (feedEl && shelves && shelves.length) {
+      feedEl.innerHTML = shelves.slice(0, 4).map((sh, idx) => renderShelfHtml(sh, idx, S.homeInfinite?.seenIds, S.homeInfinite?.seenTitles)).join('');
+    }
+  } catch {}
+}
+
+// ---------- New Tab View ----------
+async function renderNewView(tok) {
+  if (S.contentFilter === 'offline') {
+    await refreshOfflineSummary();
+    const items = S.offlineSummary.items || [];
+    S.lists['new-offline'] = items;
+    set(`
+      <div class="home-top-head"><h1 class="page-title">New (Offline)</h1></div>
+      ${items.length ? rowsBlock(items, 'new-offline', { isDownloads: true }) : '<div class="am-card">No offline tracks saved in Music/My Music yet.</div>'}`);
+    return;
+  }
+  const curMood = (S.homeInfinite && S.homeInfinite.mood) || 'all';
+  set(`
+    <div class="home-top-head">
+      <h1 class="page-title">New &amp; Discover</h1>
+      <button class="ghostbtn" data-action="home-refresh">${icon('sync')} Refresh</button>
+    </div>
+    <div class="home-mood-bar">
+      ${HOME_MOODS.map(m => `<button class="home-mood-chip ${curMood === m.id ? 'active' : ''}" data-action="home-mood" data-mood="${m.id}">${m.label}</button>`).join('')}
+    </div>
+    <div id="newFeed"><div class="home-skeleton">${[0,1,2].map(() => '<div class="skel-row"></div>').join('')}</div></div>`);
+  try {
+    const shelves = await call('ytm:home');
+    if (tok !== S.viewTok || S.view !== 'new') return;
+    const feed = $('#newFeed');
+    if (feed) {
+      feed.innerHTML = (shelves || []).map((sh, idx) => renderShelfHtml(sh, idx, new Set(), new Set())).join('') || '<div class="am-card">No new shelves loaded yet.</div>';
+    }
+  } catch (err) {
+    if (tok !== S.viewTok) return;
+    const feed = $('#newFeed');
+    if (feed) feed.innerHTML = `<div class="err-box">Could not load discovery feed: ${esc(err.message)}</div>`;
+  }
+}
+
+// ---------- Dedicated Lyrics Tab View + Romanization + Translation + Theater Mode ----------
+function toggleRomanizationMode() {
+  S.showRomanization = !S.showRomanization;
+  if (settings()) {
+    settings().lyricsRomanization = S.showRomanization;
+    mutate({ type: 'settings.set', patch: { lyricsRomanization: S.showRomanization } }).catch(() => {});
+  }
+  if (S.view === 'lyrics') renderLyricsTabStage(curTrack());
+  if (S.fsOpen && S.fsTab === 'lyrics') renderFsLyrics(curTrack());
+  syncHudOverlay(true);
+}
+
+function toggleTheaterMode(force) {
+  const next = typeof force === 'boolean' ? force : !S.theaterMode;
+  S.theaterMode = next;
+  document.body.classList.toggle('theater-mode', next);
+  $('#theaterExitPill')?.classList.toggle('hidden', !next);
+  $('#tabTheaterBtn')?.classList.toggle('active', next);
+}
+
+function renderLyricsTabView() {
+  const t = curTrack();
+  const curStyle = getDisplayLyricsStyleValue(settings()?.lyricsStyle || 'stl-spatial-roulette');
+  const curOff = (t && S.store?.lyricsOffsets?.[t.id]) || 0;
+  set(`
+    <div class="tab-lyrics-wrap">
+      <div class="tab-lyrics-toolbar">
+        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+          <select id="tabLyricPresetSel" class="fs-select" title="Lyrics Preset">
+            ${buildLyricsStyleOptionsHtml(curStyle)}
+          </select>
+          <span id="tabScriptBadge" class="stl-telemetry-pill stl-script-pill">Latin (English)</span>
+        </div>
+        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+          <button id="tabLyRomanBtn" type="button" class="stl-pill-btn ${S.showRomanization ? 'active' : ''}" data-action="tab-ly-roman">Romanize</button>
+          <button id="tabLyTransBtn" type="button" class="stl-pill-btn ${S.showTranslated ? 'active' : ''}" data-action="tab-ly-trans">${icon('translate')} English</button>
+          <label class="stl-pill-btn" style="display:inline-flex;align-items:center;gap:6px;">
+            <span>Sync</span>
+            <input id="tabSyncSlider" type="range" min="-2000" max="2000" step="50" value="${curOff}" style="width:92px;">
+            <span id="tabSyncReadout">${curOff}ms</span>
+          </label>
+          <button id="tabTheaterBtn" type="button" class="stl-pill-btn ${S.theaterMode ? 'active' : ''}" data-action="toggle-theater">${icon('theater')} Theater</button>
+        </div>
+      </div>
+      <div id="tabDynStageRoot" class="tab-lyrics-stage-box stl-stage-shell" data-view="app" data-env="ambient">
+        <div id="tabDynStage" class="stl-stage" data-layout="random-spawn" data-backdrop="none" data-glow="soft" data-outline="false" data-font="sans" data-colormode="accent">
+          <div id="tabDynPrev" class="stl-prev-ghost hidden"></div>
+          <div id="tabDynCountdown" class="stl-countdown hidden"><div class="stl-countdown-dots"><span class="stl-countdown-dot"></span><span class="stl-countdown-dot"></span><span class="stl-countdown-dot"></span></div></div>
+          <div id="tabDynPlain" class="stl-plain-scroll hidden"></div>
+          <div id="tabDynEmpty" class="stl-empty">Play a song to view synced lyrics</div>
+        </div>
+        <div id="tabDynNext" class="stl-next-preview hidden"></div>
+      </div>
+    </div>`);
+
+  $('#tabLyricPresetSel')?.addEventListener('change', (e) => {
+    setLyricsStyle(e.target.value);
+    renderLyricsTabStage(curTrack());
+  });
+  $('#tabSyncSlider')?.addEventListener('input', (e) => {
+    const tr = curTrack();
+    const val = parseInt(e.target.value, 10) || 0;
+    $('#tabSyncReadout').textContent = val + 'ms';
+    if (tr) {
+      if (!S.store.lyricsOffsets) S.store.lyricsOffsets = {};
+      S.store.lyricsOffsets[tr.id] = val;
+      mutate({ type: 'lyricsOffset.set', trackId: tr.id, offsetMs: val }).catch(() => {});
+    }
+  });
+
+  if (typeof DynamicLyricsEngine !== 'undefined') {
+    tabDynRenderer = new DynamicLyricsEngine.DynamicLyricsEngineV5({
+      rootEl: $('#tabDynStageRoot'),
+      stageEl: $('#tabDynStage'),
+      prevGhostEl: $('#tabDynPrev'),
+      countdownEl: $('#tabDynCountdown'),
+      countdownLabelEl: null,
+      nextPreviewEl: $('#tabDynNext'),
+      emptyEl: $('#tabDynEmpty'),
+      plainEl: $('#tabDynPlain'),
+      resolveAutoAccent: () => S.activeAccentHex || '#a855f7',
+      onTelemetry: (p) => {
+        const badge = $('#tabScriptBadge');
+        if (badge && p && p.scriptText) badge.textContent = p.scriptText;
+      }
+    });
+  }
+  if (t && !S.lyrics) loadLyrics(t);
+  else renderLyricsTabStage(t);
+  checkLyricsLoop();
+}
+
+function renderLyricsTabStage(t) {
+  if (!tabDynRenderer || S.view !== 'lyrics') return;
+  const curStyle = getEffectiveLyricsStyle(t);
+  const cfg = getDynamicConfigForStyle(curStyle);
+  tabDynRenderer.applyConfig({ ...cfg, outline: false }, false);
+  tabDynRenderer.setSublineOptions({
+    showRomanization: !!S.showRomanization,
+    showTranslation: !!S.showTranslated,
+    translatedLines: (t && S.translatedLyrics.get(t.id)?.synced) ? S.translatedLyrics.get(t.id).synced.map(x => x.text) : null,
+    romanizerFn: typeof window !== 'undefined' ? window.romanizeText : null
+  });
+  $('#tabLyRomanBtn')?.classList.toggle('active', !!S.showRomanization);
+  $('#tabLyTransBtn')?.classList.toggle('active', !!S.showTranslated);
+  const dur = (curAudio && Number.isFinite(curAudio.duration) && curAudio.duration > 0) ? curAudio.duration : (t?.duration || 0);
+  tabDynRenderer.setLyricsData(S.lyrics, dur, t ? (S.lyrics === null ? 'Loading lyrics…' : 'No lyrics found for this track') : 'Play a song to view synced lyrics');
+  tabDynRenderer.update(curAudio ? curAudio.currentTime : 0);
+}
+
+// ---------- Dedicated AutoMix Tab View ----------
+function renderAutoMixTabView() {
+  const outTrack = curTrack() || S.homeCarouselList[0] || DESKTOP_CURATED_SEED_TRACKS[0];
+  const nextIdx = S.order[S.oi + 1];
+  const inTrack = (nextIdx != null ? S.queue[nextIdx] : null) || S.homeCarouselList[1] || DESKTOP_CURATED_SEED_TRACKS[1];
+  const outBpm = typeof MyMusicUiViews !== 'undefined' ? MyMusicUiViews.computeBpmEstimate(outTrack) : 118;
+  const inBpm = typeof MyMusicUiViews !== 'undefined' ? MyMusicUiViews.computeBpmEstimate(inTrack) : 120;
+  const dur = Number(settings().crossfadeDuration) || 6;
+
+  set(`
+    <div class="am-view">
+      <div class="home-top-head">
+        <h1 class="page-title">AutoMix Studio</h1>
+        <button id="btnAutomixTest" type="button" class="hero-play-pill" data-action="automix-test-transition">
+          ${icon('automix')} <span>Test Transition</span>
+        </button>
+      </div>
+      <div class="am-card am-decks-row">
+        <div>
+          <div style="font-size:11px;font-weight:800;color:var(--accent);text-transform:uppercase;">Outgoing Deck</div>
+          <div style="font-size:16px;font-weight:800;margin-top:4px;">${esc(outTrack?.title || 'Current Track')}</div>
+          <div style="font-size:12.5px;color:var(--muted);">${esc(outTrack?.artist || '')} · ${outBpm} BPM</div>
+        </div>
+        <div style="text-align:center;">
+          <div class="yml-pill" style="font-size:11px;">TEMPO ALIGN: ${Math.round((inBpm / outBpm) * 100)}%</div>
+          <div id="amTestStatus" style="font-size:11.5px;color:var(--muted);margin-top:6px;">Ready · Midpoint swap at 50%</div>
+        </div>
+        <div style="text-align:right;">
+          <div style="font-size:11px;font-weight:800;color:var(--accent-2);text-transform:uppercase;">Incoming Deck</div>
+          <div style="font-size:16px;font-weight:800;margin-top:4px;">${esc(inTrack?.title || 'Next Track')}</div>
+          <div style="font-size:12.5px;color:var(--muted);">${esc(inTrack?.artist || '')} · ${inBpm} BPM</div>
+        </div>
+      </div>
+      <div class="am-card">
+        <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:10px;">
+          <span style="font-weight:800;">Overlapping Dual-Deck Waveforms &amp; Midpoint Envelope</span>
+          <span style="font-size:12px;color:var(--muted);">Crossfade: <b id="amDurVal">${dur}s</b></span>
+        </div>
+        <canvas id="automixWaveformCanvas" class="am-waveform-canvas"></canvas>
+        <div style="display:flex;align-items:center;gap:14px;margin-top:14px;flex-wrap:wrap;">
+          <label style="display:flex;align-items:center;gap:8px;font-size:13px;">
+            <span>Crossfade Duration</span>
+            <input id="amCrossfadeSlider" type="range" min="1" max="15" step="1" value="${dur}">
+          </label>
+          <button type="button" class="ghostbtn" data-action="toggle-automix">${settings().automix ? 'AutoMix: ON' : 'AutoMix: OFF'}</button>
+        </div>
+      </div>
+    </div>`);
+
+  $('#amCrossfadeSlider')?.addEventListener('input', (e) => {
+    const val = parseInt(e.target.value, 10) || 6;
+    settings().crossfadeDuration = val;
+    $('#amDurVal').textContent = val + 's';
+    mutate({ type: 'settings.set', patch: { crossfadeDuration: val } }).catch(() => {});
+  });
+  drawAutoMixCanvasPreview(0);
+}
+
+function drawAutoMixCanvasPreview(progress = 0) {
+  const canvas = $('#automixWaveformCanvas');
+  if (!canvas || typeof MyMusicUiViews === 'undefined') return;
+  const outTrack = curTrack() || S.homeCarouselList[0] || DESKTOP_CURATED_SEED_TRACKS[0];
+  const nextIdx = S.order[S.oi + 1];
+  const inTrack = (nextIdx != null ? S.queue[nextIdx] : null) || S.homeCarouselList[1] || DESKTOP_CURATED_SEED_TRACKS[1];
+  MyMusicUiViews.drawAutoMixWaveforms(canvas, {
+    outTrack,
+    inTrack,
+    accent: S.activeAccentHex || '#a855f7',
+    accent2: '#38bdf8',
+    isLight: S.themeMode === 'light',
+    progress
+  });
+}
+
+function runAutoMixTestTransition() {
+  const statusEl = $('#amTestStatus');
+  if (S.order[S.oi + 1] != null && S.playing && !automixS.mixing) {
+    if (statusEl) statusEl.textContent = 'Running live dual-deck transition…';
+    startAutoMix(S.oi + 1, { quick: false });
+    return;
+  }
+  const start = performance.now();
+  const durMs = 1600;
+  let swapped = false;
+  function frame(now) {
+    const p = Math.min(1, (now - start) / durMs);
+    drawAutoMixCanvasPreview(p);
+    if (statusEl) statusEl.textContent = p < 0.5 ? `Blending outgoing (${Math.round(p * 100)}%)` : `Swapped at 50% midpoint (${Math.round(p * 100)}%)`;
+    if (p >= 0.5 && !swapped) {
+      swapped = true;
+    }
+    if (p < 1 && S.view === 'automix') requestAnimationFrame(frame);
+    else if (statusEl) statusEl.textContent = 'Transition preview complete · Ready';
+  }
+  requestAnimationFrame(frame);
+}
+
+// ---------- Dedicated Library & Offline View ----------
+async function renderLibraryTabView(tok) {
+  await refreshOfflineSummary();
+  if (tok !== S.viewTok || S.view !== 'library') return;
+  const offlineItems = S.offlineSummary.items || [];
+  const totalBytes = S.offlineSummary.totalBytes || 0;
+  const sizeStr = typeof MyMusicUiViews !== 'undefined' ? MyMusicUiViews.formatBytes(totalBytes) : `${totalBytes} B`;
+  const activeTab = S.libraryTab || 'offline';
+  const layout = S.libraryLayout || 'list';
+
+  let list = offlineItems;
+  let listKey = 'lib-offline';
+  if (activeTab === 'liked') { list = S.store.favorites || []; listKey = 'lib-liked'; }
+  else if (activeTab === 'recent') { list = S.store.recent || []; listKey = 'lib-recent'; }
+  S.lists[listKey] = list;
+
+  set(`
+    <div class="lib-view">
+      <div class="home-top-head">
+        <h1 class="page-title">Library</h1>
+        <div style="display:flex;gap:8px;align-items:center;">
+          <button type="button" class="ghostbtn ${layout === 'grid' ? 'active' : ''}" data-action="lib-layout" data-layout="grid">${icon('grid')}</button>
+          <button type="button" class="ghostbtn ${layout === 'list' ? 'active' : ''}" data-action="lib-layout" data-layout="list">${icon('list')}</button>
+          <button type="button" class="dl-folder-btn" data-action="dl-open-folder">${icon('folder')} Music/My Music</button>
+        </div>
+      </div>
+      <div class="lib-storage-bar">
+        <div>
+          <div style="font-weight:800;font-size:15px;">Offline Storage · Music/My Music</div>
+          <div style="font-size:12.5px;color:var(--muted);">${offlineItems.length} saved track${offlineItems.length === 1 ? '' : 's'} · <b>${esc(sizeStr)}</b> total used</div>
+        </div>
+        <div style="display:flex;gap:6px;flex-wrap:wrap;">
+          <button type="button" class="stl-pill-btn ${activeTab === 'offline' ? 'active' : ''}" data-action="lib-tab" data-tab="offline">Offline (${offlineItems.length})</button>
+          <button type="button" class="stl-pill-btn ${activeTab === 'liked' ? 'active' : ''}" data-action="lib-tab" data-tab="liked">Liked (${(S.store.favorites || []).length})</button>
+          <button type="button" class="stl-pill-btn ${activeTab === 'recent' ? 'active' : ''}" data-action="lib-tab" data-tab="recent">Recent (${(S.store.recent || []).length})</button>
+        </div>
+      </div>
+      ${!list.length
+        ? '<div class="am-card" style="text-align:center;color:var(--muted);">No tracks in this section yet.</div>'
+        : (layout === 'grid'
+            ? rowsBlock(list, listKey, { isDownloads: activeTab === 'offline' })
+            : `<div class="yml-list">${list.map((t, i) => renderYouMayAlsoLikeRow(t, listKey, i)).join('')}</div>`)}
+    </div>`);
+}
+
+// ---------- Quick Search Command Overlay (Ctrl+K / Cmd+K) ----------
+function openQuickSearchModal() {
+  const modal = $('#quickSearchModal');
+  if (!modal) return;
+  S.quickSearchOpen = true;
+  modal.classList.remove('hidden');
+  modal.innerHTML = `
+    <div class="qs-card" role="dialog" aria-label="Quick Search">
+      <div class="qs-head">
+        ${icon('search')}
+        <input id="qsInput" class="qs-input" type="text" placeholder="Search online songs, Music/My Music offline tracks, or playlists…" value="${esc(S.quickSearchQuery || '')}">
+        <button type="button" class="iconbtn" data-action="close-quick-search">${icon('close')}</button>
+      </div>
+      <div id="qsResults" class="qs-body"></div>
+    </div>`;
+  modal.onclick = (e) => {
+    if (e.target === modal) closeQuickSearchModal();
+  };
+  const inp = $('#qsInput');
+  renderQuickSearchBody(inp.value);
+  let timer = null;
+  inp.addEventListener('input', () => {
+    S.quickSearchQuery = inp.value;
+    renderQuickSearchBody(inp.value);
+    clearTimeout(timer);
+    const q = inp.value.trim();
+    if (q.length >= 2 && S.contentFilter !== 'offline') {
+      timer = setTimeout(async () => {
+        try {
+          const res = await call('ytm:search', { query: q, filter: 'songs' });
+          if (S.quickSearchQuery.trim() === q && S.quickSearchOpen) {
+            S.quickSearchRemote = (res && res.songs) ? res.songs.slice(0, 6) : [];
+            renderQuickSearchBody(q);
+          }
+        } catch {}
+      }, 220);
+    } else {
+      S.quickSearchRemote = [];
+    }
+  });
+  inp.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      closeQuickSearchModal();
+    } else if (e.key === 'Enter' && inp.value.trim()) {
+      e.preventDefault();
+      const q = inp.value.trim();
+      closeQuickSearchModal();
+      doSearch(q);
+    }
+  });
+  setTimeout(() => inp.focus(), 20);
+}
+
+function closeQuickSearchModal() {
+  S.quickSearchOpen = false;
+  const modal = $('#quickSearchModal');
+  if (modal) {
+    modal.classList.add('hidden');
+    modal.innerHTML = '';
+  }
+}
+
+function renderQuickSearchBody(query) {
+  const body = $('#qsResults');
+  if (!body) return;
+  const q = String(query || '').trim().toLowerCase();
+  const offlineMatches = (S.offlineSummary?.items || []).filter(t =>
+    !q || (t.title || '').toLowerCase().includes(q) || (t.artist || '').toLowerCase().includes(q)
+  ).slice(0, 5);
+  const plMatches = (S.store?.playlists || []).filter(p =>
+    !q || (p.name || '').toLowerCase().includes(q)
+  ).slice(0, 4);
+  const remoteMatches = q.length >= 2 ? (S.quickSearchRemote || []) : [];
+
+  S.lists['qs-offline'] = offlineMatches;
+  S.lists['qs-remote'] = remoteMatches;
+
+  let html = '';
+  if (offlineMatches.length) {
+    html += `<div><div class="qs-group-title">Offline · Music/My Music</div>${offlineMatches.map((t, i) => `
+      <button type="button" class="qs-item" data-qs-play="qs-offline" data-idx="${i}">
+        ${t.thumb ? `<img src="${esc(t.thumb)}" alt="">` : `<div style="width:38px;height:38px;border-radius:9px;display:grid;place-items:center;background:var(--bg3)">${icon('music')}</div>`}
+        <div style="min-width:0;flex:1;"><div style="font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${esc(t.title)}</div><div style="font-size:12px;color:var(--muted);">${esc(t.artist || '')} · Offline</div></div>
+      </button>`).join('')}</div>`;
+  }
+  if (plMatches.length) {
+    html += `<div><div class="qs-group-title">Playlists</div>${plMatches.map(p => `
+      <button type="button" class="qs-item" data-qs-pl="${esc(p.id)}">
+        <div style="width:38px;height:38px;border-radius:9px;display:grid;place-items:center;background:var(--bg3)">${icon('queue')}</div>
+        <div style="min-width:0;flex:1;"><div style="font-weight:700;">${esc(p.name)}</div><div style="font-size:12px;color:var(--muted);">${(p.tracks || []).length} songs</div></div>
+      </button>`).join('')}</div>`;
+  }
+  if (remoteMatches.length) {
+    html += `<div><div class="qs-group-title">Live Stream Results</div>${remoteMatches.map((t, i) => `
+      <button type="button" class="qs-item" data-qs-play="qs-remote" data-idx="${i}">
+        ${t.thumb ? `<img src="${esc(t.thumb)}" alt="">` : ''}
+        <div style="min-width:0;flex:1;"><div style="font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${esc(t.title)}</div><div style="font-size:12px;color:var(--muted);">${esc(t.artist || '')}</div></div>
+      </button>`).join('')}</div>`;
+  }
+  if (!html) {
+    html = '<div style="padding:18px;text-align:center;color:var(--muted);">Type to filter offline tracks, playlists, or live YouTube Music streams.</div>';
+  }
+  body.innerHTML = html;
+  body.querySelectorAll('[data-qs-play]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const list = S.lists[btn.dataset.qsPlay] || [];
+      const idx = parseInt(btn.dataset.idx, 10) || 0;
+      closeQuickSearchModal();
+      if (list[idx]) playContext(list, idx);
+    });
+  });
+  body.querySelectorAll('[data-qs-pl]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      closeQuickSearchModal();
+      go('localpl', { id: btn.dataset.qsPl });
+    });
+  });
+}
+
+// ---------- Floating Game HUD Overlay IPC Sync ----------
+async function toggleHudOverlay() {
+  try {
+    const res = await call('hud:toggle');
+    S.hudOpen = !!(res && res.open);
+    $('#btnHudToggle')?.classList.toggle('active', S.hudOpen);
+    if (S.hudOpen) syncHudOverlay(true);
+    toast(S.hudOpen ? 'Floating Game HUD Overlay active (click-through)' : 'Game HUD Overlay closed');
+  } catch (e) {
+    toast('HUD error: ' + ((e && e.message) || e));
+  }
+}
+
+function syncHudOverlay(force = false) {
+  if (!S.hudOpen) return;
+  const now = performance.now();
+  if (!force && (now - _lastHudSyncAt) < 220) return;
+  _lastHudSyncAt = now;
+  const t = curTrack();
+  const curStyle = getEffectiveLyricsStyle(t);
+  const cfg = getDynamicConfigForStyle(curStyle);
+  const deck = curAudio || audio;
+  call('hud:sync', {
+    track: t ? { id: t.id, title: t.title, artist: t.artist, thumb: t.thumb, duration: t.duration } : null,
+    playing: !!(S.playing && deck && !deck.paused),
+    currentTime: (deck && Number.isFinite(deck.currentTime)) ? deck.currentTime : 0,
+    duration: (deck && Number.isFinite(deck.duration) && deck.duration > 0) ? deck.duration : (t?.duration || 0),
+    lyrics: S.lyrics || null,
+    lyricOffsetMs: (t && S.store?.lyricsOffsets?.[t.id]) || 0,
+    accentHex: S.activeAccentHex || '#a855f7',
+    accentContrast: S.activeAccentContrast || '#ffffff',
+    themeMode: S.themeMode || 'dark',
+    dynamicConfig: { ...cfg, outline: false, backdropMode: 'hud' },
+    showRomanization: !!S.showRomanization,
+    showTranslation: !!S.showTranslated,
+    translatedLines: (t && S.translatedLyrics.get(t.id)?.synced) ? S.translatedLyrics.get(t.id).synced.map(x => x.text) : null
+  }).catch(() => {});
+}

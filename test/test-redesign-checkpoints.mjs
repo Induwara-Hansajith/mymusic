@@ -1,0 +1,278 @@
+// End-to-end Electron CDP verification for ALL 7 My Music Redesign Checkpoints on Desktop.
+import { spawn } from 'child_process';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { createRequire } from 'node:module';
+import { fileURLToPath } from 'node:url';
+
+const require = createRequire(import.meta.url);
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const appRoot = path.resolve(__dirname, '..');
+const PORT = 9247;
+
+const uiViews = require('../src/renderer/ui-views.js');
+const romanizer = require('../src/lib/romanizer.js');
+const dynEngine = require('../src/renderer/dynamic-lyrics-engine.js');
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+function wcagContrastHex(hexA, hexB) {
+  const parse = (h) => {
+    const m = /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(h);
+    return [parseInt(m[1], 16), parseInt(m[2], 16), parseInt(m[3], 16)];
+  };
+  const lum = ([r, g, b]) => uiViews.relativeLuminance(r, g, b);
+  const l1 = lum(parse(hexA));
+  const l2 = lum(parse(hexB));
+  return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
+}
+
+// Pure unit checks for Checkpoints 3 & 4
+{
+  // Checkpoint 3: outline-free enforced + Sinhala/Tamil/Hindi clustering + Singlish/Tanglish/Hinglish
+  const forcedCfg = dynEngine.normalizeConfig({ outline: true, layout: 'center' });
+  assert.equal(forcedCfg.outline, false, 'normalizeConfig must force outline: false');
+  assert.equal(dynEngine.getPresetByStyleId('stl-pvp-words').config.outline, false);
+  assert.equal(dynEngine.segmentScriptClusters('ක්‍රමයෙන්', 'sinhala')[0], 'ක්‍ර');
+  assert.equal(dynEngine.segmentScriptClusters('க்ஷணப்', 'tamil')[0], 'க்ஷ');
+  assert.equal(dynEngine.segmentScriptClusters('क्षितिज', 'hindi')[0], 'क्षि');
+  assert.equal(romanizer.romanizeText('ඔබ මගේ'), 'oba magee');
+  assert.equal(romanizer.romanizeText('நான் உன்னை'), 'naan unnai');
+  assert.equal(romanizer.romanizeText('तुम ही हो'), 'tum hii ho');
+
+  // Checkpoint 4: Purple (Afterglow Drive), Amber-Gold (Moonlit Floor), Blue (Late Night Frequencies) contrast
+  const purpleHex = uiViews.rgbToHex(...uiViews.hslToRgb(276, 78, 62));
+  const amberHex = uiViews.rgbToHex(...uiViews.hslToRgb(40, 92, 56));
+  const blueHex = uiViews.rgbToHex(...uiViews.hslToRgb(218, 82, 52));
+  assert.ok(wcagContrastHex(purpleHex, uiViews.computeContrastInkFromHsl(276, 78, 62)) >= 4.2);
+  assert.equal(uiViews.computeContrastInkFromHsl(40, 92, 56), '#0b0d14', 'Amber-gold button must pick deep dark ink');
+  assert.ok(wcagContrastHex(amberHex, '#0b0d14') >= 7.0);
+  assert.equal(uiViews.computeContrastInkFromHsl(218, 82, 52), '#ffffff', 'Deep blue button must pick crisp white');
+  assert.ok(wcagContrastHex(blueHex, '#ffffff') >= 4.5);
+  console.log('PASS [unit] Outline-free Indic lyrics, Romanizer & Purple/Amber/Blue contrast');
+}
+
+async function getWsUrl() {
+  for (let i = 0; i < 45; i++) {
+    try {
+      const res = await fetch(`http://127.0.0.1:${PORT}/json`);
+      const pages = await res.json();
+      const page = pages.find((p) => p.url && p.url.includes('index.html')) || pages.find((p) => p.type === 'page');
+      if (page && page.webSocketDebuggerUrl) return page.webSocketDebuggerUrl;
+    } catch {}
+    await sleep(400);
+  }
+  throw new Error('Could not connect to CDP port ' + PORT);
+}
+
+class CdpClient {
+  constructor(wsUrl) {
+    this.wsUrl = wsUrl;
+    this.id = 1;
+    this.callbacks = new Map();
+  }
+  connect() {
+    return new Promise((resolve, reject) => {
+      this.ws = new WebSocket(this.wsUrl);
+      this.ws.onopen = resolve;
+      this.ws.onerror = reject;
+      this.ws.onmessage = (ev) => {
+        const msg = JSON.parse(ev.data);
+        if (msg.id && this.callbacks.has(msg.id)) {
+          const cb = this.callbacks.get(msg.id);
+          this.callbacks.delete(msg.id);
+          if (msg.error) cb.reject(new Error(msg.error.message));
+          else cb.resolve(msg.result);
+        }
+      };
+    });
+  }
+  send(method, params = {}) {
+    return new Promise((resolve, reject) => {
+      const id = this.id++;
+      this.callbacks.set(id, { resolve, reject });
+      this.ws.send(JSON.stringify({ id, method, params }));
+    });
+  }
+  async eval(expression) {
+    const res = await this.send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true });
+    if (res.exceptionDetails) throw new Error('Eval failed: ' + JSON.stringify(res.exceptionDetails));
+    return res.result?.value;
+  }
+  close() {
+    if (this.ws) this.ws.close();
+  }
+}
+
+async function run() {
+  const tmpUserData = fs.mkdtempSync(path.join(os.tmpdir(), 'mymusic-ckpt-'));
+  const electronBin = path.join(appRoot, 'node_modules', '.bin', process.platform === 'win32' ? 'electron.cmd' : 'electron');
+  const proc = spawn(electronBin, ['.', `--user-data-dir=${tmpUserData}`, `--remote-debugging-port=${PORT}`], {
+    cwd: appRoot,
+    shell: process.platform === 'win32',
+    stdio: 'pipe'
+  });
+
+  const cleanup = () => {
+    try {
+      if (proc && proc.pid && process.platform === 'win32') {
+        spawn('taskkill', ['/pid', String(proc.pid), '/T', '/F'], { stdio: 'ignore' });
+      } else if (proc) {
+        proc.kill('SIGKILL');
+      }
+    } catch {}
+    setTimeout(() => { try { fs.rmSync(tmpUserData, { recursive: true, force: true }); } catch {} }, 400);
+  };
+  process.on('exit', cleanup);
+  process.on('SIGINT', cleanup);
+
+  let client;
+  try {
+    const wsUrl = await getWsUrl();
+    client = new CdpClient(wsUrl);
+    await client.connect();
+    await client.send('Runtime.enable');
+
+    for (let i = 0; i < 45; i++) {
+      const ready = await client.eval(`!!document.querySelector('#homeHeroBanner') && !!document.querySelector('#homePeekingCarousel')`).catch(() => false);
+      if (ready) break;
+      await sleep(300);
+    }
+
+    // 1. Titlebar, 5 sidebar tabs, PieStream Hero, Fixed-Height Peeking Carousel, You May Also Like
+    const shell = await client.eval(`(() => {
+      const tb = document.getElementById('titlebar');
+      const tabs = Array.from(document.querySelectorAll('#sidebar .sidebar-main-nav .navbtn')).map(b => b.dataset.nav);
+      const stage = document.getElementById('homePeekingStage');
+      const heroTitleBefore = document.querySelector('.piestream-hero-title')?.textContent?.trim();
+      document.querySelector('[data-action="carousel-next"]')?.click();
+      const heroTitleAfter = document.querySelector('.piestream-hero-title')?.textContent?.trim();
+      return {
+        hasTitlebar: !!tb && getComputedStyle(tb).display !== 'none',
+        tabs,
+        carouselH: stage ? stage.getBoundingClientRect().height : 0,
+        dotsCount: document.querySelectorAll('#homeCarouselDots .peek-dot').length,
+        hasYml: !!document.querySelector('.yml-section') && document.querySelector('.yml-lossless-tag')?.textContent?.trim() === 'LOSSLESS',
+        heroTitleBefore,
+        heroTitleAfter
+      };
+    })()`);
+    assert.equal(shell.hasTitlebar, true, 'Frameless titlebar must be visible');
+    assert.deepEqual(shell.tabs, ['home', 'new', 'lyrics', 'automix', 'library']);
+    assert.ok(shell.carouselH >= 180, 'Desktop peeking carousel must hold fixed visible height, got ' + shell.carouselH);
+    assert.ok(shell.dotsCount >= 2, 'Pagination dots must render');
+    assert.equal(shell.hasYml, true, 'You may also like LOSSLESS header must render');
+    assert.notEqual(shell.heroTitleBefore, shell.heroTitleAfter, 'Clicking carousel next must switch active Hero track');
+    console.log('PASS [E2E 1] Desktop titlebar, 5 tabs, Hero & Peeking Carousel');
+
+    // 2. Dark & Light Mode + Purple / Amber-Gold / Blue dynamic theming & contrast
+    await client.eval(`setHue(276)`);
+    await sleep(420);
+    const darkPurpleInk = await client.eval(`getComputedStyle(document.documentElement).getPropertyValue('--accent-contrast').trim()`);
+    await client.eval(`setHue(42)`);
+    await sleep(420);
+    const darkAmberInk = await client.eval(`getComputedStyle(document.documentElement).getPropertyValue('--accent-contrast').trim()`);
+    await client.eval(`document.getElementById('btnThemeToggle')?.click(); setHue(220);`);
+    await sleep(420);
+    const lightCheck = await client.eval(`(() => {
+      const isLight = document.body.classList.contains('theme-light');
+      const lightBlueInk = getComputedStyle(document.documentElement).getPropertyValue('--accent-contrast').trim();
+      document.getElementById('btnThemeToggle')?.click();
+      return { isLight, lightBlueInk };
+    })()`);
+    assert.ok(['#ffffff', 'rgb(255, 255, 255)'].includes(darkPurpleInk), 'Orchid purple theme must keep crisp white button ink, got ' + darkPurpleInk);
+    assert.ok(['#0b0d14', 'rgb(11, 13, 20)'].includes(darkAmberInk), 'Amber-gold theme must auto-switch button ink to dark, got ' + darkAmberInk);
+    assert.equal(lightCheck.isLight, true, 'Light Mode toggle must add body.theme-light');
+    assert.ok(['#ffffff', 'rgb(255, 255, 255)'].includes(lightCheck.lightBlueInk), 'Blue theme must keep crisp white button ink, got ' + lightCheck.lightBlueInk);
+    console.log('PASS [E2E 2] Dark/Light toggle & Purple/Amber/Blue auto-contrast');
+
+    // 3. Dedicated Lyrics Tab + Outline-Free Sinhala + Romanization + Theater Mode
+    await client.eval(`document.querySelector('[data-nav="lyrics"]')?.click()`);
+    await sleep(250);
+    const lyricsCheck = await client.eval(`(() => {
+      S.lyrics = { synced: [{ t: 0, text: 'ඔබ මගේ හදවතේ' }, { t: 8, text: 'Starlight' }], plain: null };
+      S.showRomanization = true;
+      renderLyricsTabStage({ id: 'si_1', title: 'Oba Mage', artist: 'Test', duration: 180 });
+      tabDynRenderer.update(1.0);
+      const lineEl = document.querySelector('#tabDynStage .stl-line');
+      const stroke = lineEl ? getComputedStyle(lineEl).webkitTextStrokeWidth : '';
+      const roman = document.querySelector('#tabDynStage .stl-sub-roman')?.textContent?.trim() || '';
+      document.getElementById('tabTheaterBtn')?.click();
+      const theaterOn = document.body.classList.contains('theater-mode');
+      document.getElementById('btnExitTheater')?.click();
+      const theaterOff = !document.body.classList.contains('theater-mode');
+      return { stroke, roman, theaterOn, theaterOff };
+    })()`);
+    assert.ok(lyricsCheck.stroke === '0px' || lyricsCheck.stroke === '', 'Lyric text must have zero stroke outline, got ' + lyricsCheck.stroke);
+    assert.equal(lyricsCheck.roman, 'oba magee hadawathee', 'Romanization sub-line must render');
+    assert.equal(lyricsCheck.theaterOn, true, 'Theater Mode must hide shell chrome');
+    assert.equal(lyricsCheck.theaterOff, true, 'Exit Theater button must restore shell');
+    console.log('PASS [E2E 3] Outline-free Indic lyrics, Romanization & Theater Mode');
+
+    // 4. Dedicated AutoMix Tab, Library Offline Storage & Quick Search Overlay (Ctrl+K)
+    await client.eval(`document.querySelector('[data-nav="automix"]')?.click()`);
+    await sleep(200);
+    const hasAutoMixCanvas = await client.eval(`!!document.getElementById('automixWaveformCanvas') && !!document.getElementById('btnAutomixTest')`);
+    assert.equal(hasAutoMixCanvas, true, 'AutoMix tab must render waveform canvas and Test Transition button');
+
+    await client.eval(`document.querySelector('[data-nav="library"]')?.click()`);
+    await sleep(300);
+    const libText = await client.eval(`document.querySelector('.lib-storage-bar')?.textContent || ''`);
+    assert.ok(libText.includes('Music/My Music'), 'Library must show Music/My Music offline storage bar');
+
+    await client.eval(`document.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', ctrlKey: true }))`);
+    await sleep(200);
+    const qsOpen = await client.eval(`!document.getElementById('quickSearchModal')?.classList.contains('hidden') && !!document.getElementById('qsInput')`);
+    assert.equal(qsOpen, true, 'Ctrl+K must open Quick Search Overlay');
+    await client.eval(`closeQuickSearchModal()`);
+    console.log('PASS [E2E 4] AutoMix waveform view, Library storage & Ctrl+K Quick Search');
+
+    // 5. Offline filter toggle + Bottom scroll clearance + Secondary Floating Game HUD Overlay window
+    await client.eval(`document.querySelector('[data-nav="home"]')?.click()`);
+    await sleep(250);
+    const offlineCheck = await client.eval(`(() => {
+      S.offlineSummary = { items: [{ id: 'off_demo', title: 'Local Demo', artist: 'Disk', duration: 120, isOffline: true }], totalBytes: 4096 };
+      S.contentFilter = 'offline';
+      renderLiquidHome();
+      const title = document.querySelector('.piestream-hero-title')?.textContent?.trim();
+      const c = document.getElementById('content');
+      c.scrollTop = c.scrollHeight;
+      const lastRow = document.querySelector('.yml-row:last-child');
+      const pb = document.getElementById('playerbar');
+      const clearanceOk = !lastRow || !pb || lastRow.getBoundingClientRect().bottom <= pb.getBoundingClientRect().top + 8;
+      S.contentFilter = 'music';
+      renderLiquidHome();
+      return { title, clearanceOk };
+    })()`);
+    assert.equal(offlineCheck.title, 'Local Demo', 'Offline toggle must filter Home Hero to Music/My Music tracks');
+    assert.equal(offlineCheck.clearanceOk, true, 'Last song row must scroll clear of bottom transport capsule');
+
+    const hudCheck = await client.eval(`(async () => {
+      const opened = await window.api.invoke('hud:toggle', { enable: true });
+      await new Promise(r => setTimeout(r, 350));
+      const state = await window.api.invoke('hud:getState');
+      await window.api.invoke('hud:toggle', { enable: false });
+      return { opened, state };
+    })()`);
+    assert.equal(hudCheck.state.data.open, true, 'Game HUD secondary window must open');
+    assert.equal(hudCheck.state.data.ignoreMouseEvents, true, 'Game HUD window must pass mouse clicks through');
+    assert.equal(hudCheck.state.data.transparent, true, 'Game HUD window must be transparent');
+    assert.equal(hudCheck.state.data.frameless, true, 'Game HUD window must be frameless');
+    assert.equal(hudCheck.state.data.alwaysOnTop, true, 'Game HUD window must stay always on top');
+    console.log('PASS [E2E 5] Offline filter, bottom clearance & click-through Game HUD window');
+
+    console.log('\n======================================================');
+    console.log('ALL 7 DESKTOP REDESIGN CHECKPOINTS PASSED!');
+    console.log('======================================================');
+  } finally {
+    if (client) client.close();
+    cleanup();
+  }
+}
+
+run().catch((err) => {
+  console.error('TEST FAILED:', err);
+  process.exit(1);
+});

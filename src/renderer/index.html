@@ -212,6 +212,7 @@
   <div id="wallpaperBackdrop" aria-hidden="true"></div>
   <div id="aurora" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i></div>
   <canvas id="viz" aria-hidden="true"></canvas>
+  <header id="titlebar" class="desktop-titlebar"></header>
   <div id="app">
     <div id="sidebarBackdrop"></div>
     <aside id="sidebar"></aside>
@@ -261,6 +262,8 @@
   <div id="authModal" class="hidden"></div>
   <div id="introModal" class="hidden"></div>
   <div id="deviceModal" class="hidden"></div>
+  <div id="quickSearchModal" class="hidden"></div>
+  <div id="theaterExitPill" class="hidden"><button id="btnExitTheater" class="theater-exit-btn" data-action="toggle-theater">Exit Theater Mode (Esc)</button></div>
   <audio id="audio"></audio>
   <audio id="audioB"></audio>
   <script src="cosmic-engine.js"></script>
@@ -269,6 +272,8 @@
   <script src="live-dj-studio.js"></script>
   <script src="intro-video.js"></script>
   <script src="../lib/autoplay.js"></script>
+  <script src="../lib/romanizer.js"></script>
+  <script src="ui-views.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

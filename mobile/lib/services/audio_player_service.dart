@@ -201,6 +201,8 @@ class AudioPlayerService {
   DateTime _lastRadioFetchAt = DateTime.fromMillisecondsSinceEpoch(0);
   bool _isMixing = false;
   bool _autoMixTriggeredForTrack = false;
+  final ValueNotifier<double> _mixProgressNotifier = ValueNotifier<double>(0.0);
+  int _midpointHandoffCount = 0;
   int _mixGeneration = 0;
   Timer? _mixTimer;
   bool _standbyPreloading = false;
@@ -309,6 +311,9 @@ class AudioPlayerService {
   bool get radioEnabled => _radioEnabled;
   bool get shuffleEnabled => _shuffleEnabled;
   bool get isMixing => _isMixing;
+  ValueListenable<double> get mixProgressListenable => _mixProgressNotifier;
+  double get mixProgress => _mixProgressNotifier.value;
+  int get midpointHandoffCount => _midpointHandoffCount;
   double get speed => _speed;
   bool get pitchLock => _pitchLock;
   List<double> get eqBands => List.unmodifiable(_eqBands);
@@ -1600,6 +1605,7 @@ class AudioPlayerService {
         final inCurve = math.pow(math.sin(t * math.pi * 0.5), 0.85).toDouble();
         final boost = 1.0 + 0.08 * math.sin(t * math.pi);
 
+        _mixProgressNotifier.value = t;
         final outVol = (_volume * outCurve * boost).clamp(0.0, 1.0);
         final inVol = (_volume * inCurve * boost).clamp(0.0, 1.0);
 
@@ -1630,6 +1636,7 @@ class AudioPlayerService {
             return;
           }
           swappedMeta = true;
+          _midpointHandoffCount++;
           final prevIdx = _currentIndex;
           _usingDeckA = !_usingDeckA;
           _advancePinnedWindow(prevIdx, nextIdx);
@@ -1674,6 +1681,7 @@ class AudioPlayerService {
             return;
           }
           _isMixing = false;
+          _mixProgressNotifier.value = 0.0;
           _autoMixTriggeredForTrack = false;
           try {
             await outDeck.stop();
@@ -1751,6 +1759,23 @@ class AudioPlayerService {
     _isMixing = false;
     _autoMixTriggeredForTrack = false;
     _dspStateController.add(null);
+  }
+
+  /// Evaluates one step of an AutoMix crossfade transition (progress 0..1) and
+  /// performs the metadata/theme/carousel swap strictly once when progress >= 0.5.
+  bool executeMidpointHandoffStep({
+    required double progress,
+    required Track incomingTrack,
+    required int incomingIndex,
+    required bool alreadySwapped,
+  }) {
+    _mixProgressNotifier.value = progress.clamp(0.0, 1.0);
+    if (progress < 0.5 || alreadySwapped) return alreadySwapped;
+    _midpointHandoffCount++;
+    _currentIndex = incomingIndex;
+    _currentTrack = incomingTrack;
+    _trackChangeController.add(_currentTrack);
+    return true;
   }
 
   void setInitialTrack(

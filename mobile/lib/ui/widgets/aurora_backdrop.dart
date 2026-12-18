@@ -38,6 +38,7 @@ class _AuroraBackdropState extends State<AuroraBackdrop>
   @override
   Widget build(BuildContext context) {
     final accent = context.select<ThemeProvider, Color>((t) => t.accent);
+    final isLight = context.select<ThemeProvider, bool>((t) => t.isLightMode);
     final accent2 = context.select<ThemeProvider, Color>((t) => t.accent2);
     final wallpaper = context.select<ThemeProvider, String>((t) => t.wallpaper);
     final wallpaperDim = context.select<ThemeProvider, double>((t) => t.wallpaperDim);
@@ -64,7 +65,7 @@ class _AuroraBackdropState extends State<AuroraBackdrop>
             child: Stack(
               fit: StackFit.expand,
               children: [
-                const ColoredBox(color: AppTheme.bg),
+                AnimatedContainer(duration: AppTheme.themeTransitionDuration, curve: Curves.easeOutCubic, color: AppTheme.canvasBg(isLight)),
                 if (wallpaper.isNotEmpty)
                   Opacity(
                     opacity: brightness,
@@ -148,8 +149,8 @@ class _AuroraBackdropState extends State<AuroraBackdrop>
                         begin: Alignment.topCenter,
                         end: Alignment.bottomCenter,
                         colors: [
-                          AppTheme.bg.withValues(alpha: wallpaper.isNotEmpty ? 0.45 : 0.2),
-                          AppTheme.bg.withValues(alpha: wallpaper.isNotEmpty ? 0.65 : 0.45),
+                          AppTheme.canvasBg(isLight).withValues(alpha: wallpaper.isNotEmpty ? 0.45 : 0.2),
+                          AppTheme.canvasBg(isLight).withValues(alpha: wallpaper.isNotEmpty ? 0.65 : 0.45),
                         ],
                       ),
                     ),

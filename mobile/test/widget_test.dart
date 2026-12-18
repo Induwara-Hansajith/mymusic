@@ -26,7 +26,6 @@ import 'package:mymusic_mobile/ui/widgets/dynamic_lyrics_studio_v5.dart';
 import 'package:mymusic_mobile/ui/widgets/loading_splash_overlay.dart';
 import 'package:mymusic_mobile/ui/widgets/mini_player.dart';
 import 'package:mymusic_mobile/ui/widgets/now_playing_sheet.dart';
-import 'package:mymusic_mobile/ui/widgets/track_card.dart';
 
 class _PassthroughHttpOverrides extends HttpOverrides {}
 
@@ -274,17 +273,18 @@ void main() {
     expect(find.byType(MyMusicApp), findsOneWidget);
   });
 
-  testWidgets('Bottom navigation shows Settings tab, Library tab, Drawer, and Settings handles unknown lyricsStyle', (WidgetTester tester) async {
+  testWidgets('Bottom navigation shows 3 tabs (Home, New, Library) + detached Search, and Library opens Settings', (WidgetTester tester) async {
     await StorageService().patchSettings({'lyricsStyle': 'unsupported-desktop-style'});
 
     await tester.pumpWidget(const MyMusicApp());
     await tester.pump();
 
     expect(find.text('Home'), findsWidgets);
-    expect(find.text('Search'), findsOneWidget);
+    expect(find.text('New'), findsOneWidget);
     expect(find.text('Library'), findsOneWidget);
-    expect(find.text('Stats'), findsOneWidget);
-    expect(find.text('Settings'), findsOneWidget);
+    expect(find.byKey(const Key('detached_search_button')), findsOneWidget);
+    expect(find.text('Stats'), findsNothing);
+    expect(find.text('Settings'), findsNothing);
 
     await tester.tap(find.text('Library'));
     await tester.pump();
@@ -294,7 +294,7 @@ void main() {
     expect(find.text('Downloads'), findsWidgets);
     expect(find.text('YOUR PLAYLISTS (0)'), findsOneWidget);
 
-    await tester.tap(find.text('Settings'));
+    await tester.tap(find.byTooltip('Settings'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 350));
     expect(find.byType(SettingsScreen), findsOneWidget);
@@ -310,11 +310,6 @@ void main() {
     );
     await tester.pump();
     expect(find.text('Lyrics & Visual Animation'), findsOneWidget);
-
-    await tester.tap(find.byTooltip('Menu'));
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 350));
-    expect(find.text('PLAYLISTS'), findsOneWidget);
   });
 
   testWidgets('NowPlayingSheet Lyrics tab renders centered animated lyrics', (WidgetTester tester) async {
@@ -327,8 +322,7 @@ void main() {
     await tester.pump(const Duration(milliseconds: 400));
     expect(find.byType(NowPlayingSheet), findsOneWidget);
 
-    final lyricsTab = find.text('Lyrics');
-    expect(lyricsTab, findsOneWidget);
+    final lyricsTab = find.text('Lyrics').first;
     await tester.tap(lyricsTab);
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 350));
@@ -354,7 +348,7 @@ void main() {
           .setMockMethodCallHandler(channel, null);
     });
 
-    await StorageService().patchSettings({'lyricsStyle': 'cinematic'});
+    await StorageService().patchSettings({'lyricsStyle': 'cinematic', 'legacyMode': true});
     await tester.pumpWidget(const MyMusicApp());
     await tester.pump();
 
@@ -363,7 +357,7 @@ void main() {
     await tester.pump(const Duration(milliseconds: 350));
     expect(keepAwakeCalls, isEmpty);
 
-    await tester.tap(find.text('Lyrics'));
+    await tester.tap(find.text('Lyrics').first);
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 200));
     expect(keepAwakeCalls, [true]);
@@ -375,7 +369,7 @@ void main() {
     await tester.pump(const Duration(milliseconds: 200));
     expect(keepAwakeCalls, [true, false]);
 
-    await tester.tap(find.text('Lyrics'));
+    await tester.tap(find.text('Lyrics').first);
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 200));
     expect(keepAwakeCalls, [true, false, true]);
@@ -409,15 +403,11 @@ void main() {
 
     expect(AudioPlayerService().currentTrack?.id, 'yt:resume_1');
     expect(AudioPlayerService().pendingResumePosition, const Duration(seconds: 84));
-    expect(find.text('Midnight Drive'), findsOneWidget);
-    expect(find.byType(TrackCard), findsWidgets);
-
-    await tester.scrollUntilVisible(
-      find.text('Quick Picks'),
-      200,
-      scrollable: find.byType(Scrollable).first,
+    expect(
+      find.descendant(of: find.byType(MiniPlayer), matching: find.text('Midnight Drive')),
+      findsOneWidget,
     );
-    expect(find.text('Quick Picks'), findsWidgets);
+    expect(find.text('You may also like'), findsOneWidget);
 
     await tester.tap(find.byType(MiniPlayer));
     await tester.pump();
@@ -425,6 +415,7 @@ void main() {
     expect(find.text('1:24'), findsOneWidget);
 
     await StorageService().clearPlaybackSession();
+    await AudioPlayerService().seek(Duration.zero);
   });
 
 
@@ -555,13 +546,7 @@ void main() {
       MediaNotificationBridge.debugLatestPlaybackState?.controls[3].androidIcon,
       'drawable/ic_action_favorite_border',
     );
-    expect(
-      find.descendant(
-        of: find.byType(MiniPlayer),
-        matching: find.byIcon(Icons.favorite_border_rounded),
-      ),
-      findsOneWidget,
-    );
+    expect(find.byIcon(Icons.favorite_border_rounded), findsWidgets);
 
     // Tapping Like from notification panel updates storage, notification icon, and in-app UI
     await AudioPlayerService().toggleCurrentTrackFavorite();
@@ -572,20 +557,16 @@ void main() {
       MediaNotificationBridge.debugLatestPlaybackState?.controls[3].androidIcon,
       'drawable/ic_action_favorite',
     );
-    expect(
-      find.descendant(
-        of: find.byType(MiniPlayer),
-        matching: find.byIcon(Icons.favorite_rounded),
-      ),
-      findsOneWidget,
-    );
 
-    // Tapping Like inside the app updates the notification button back to Like
+    // Open NowPlayingSheet and tap Like back off -> updates notification button back to Like
+    await tester.tap(find.byType(MiniPlayer));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
     await tester.tap(
       find.descendant(
-        of: find.byType(MiniPlayer),
+        of: find.byType(NowPlayingSheet),
         matching: find.byIcon(Icons.favorite_rounded),
-      ),
+      ).first,
     );
     await tester.pump(const Duration(milliseconds: 50));
     expect(StorageService().isFavorite(track.id), isFalse);
@@ -601,6 +582,7 @@ void main() {
     await tester.pumpWidget(const MyMusicApp());
     await tester.pump();
 
+    await AudioPlayerService().seek(Duration.zero);
     final track = AudioPlayerService().currentTrack!;
     AudioPlayerService().setNotificationLyricsForTest(
       track.id,
@@ -617,7 +599,10 @@ void main() {
       '${track.artist} • ♪ Shadows fade away',
     );
 
-    await tester.tap(find.text('Settings'));
+    await tester.tap(find.text('Library'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.tap(find.byTooltip('Settings'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 350));
 
@@ -643,7 +628,10 @@ void main() {
     await tester.pumpWidget(const MyMusicApp());
     await tester.pump();
 
-    await tester.tap(find.text('Settings'));
+    await tester.tap(find.text('Library'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.tap(find.byTooltip('Settings'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 350));
 
@@ -691,24 +679,32 @@ void main() {
         originalOnError?.call(details);
       }
     };
-    addTearDown(() { FlutterError.onError = originalOnError; });
-
-    await tester.pumpWidget(
-      MediaQuery(
-        data: const MediaQueryData(
-          size: Size(360, 780),
-          textScaler: TextScaler.linear(1.25),
+    try {
+      await tester.pumpWidget(
+        MediaQuery(
+          data: const MediaQueryData(
+            size: Size(360, 780),
+            textScaler: TextScaler.linear(1.25),
+          ),
+          child: const MyMusicApp(),
         ),
-        child: const MyMusicApp(),
-      ),
-    );
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 400));
-
-    for (final tab in ['Search', 'Library', 'Stats', 'Settings']) {
-      await tester.tap(find.text(tab).first);
+      );
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 400));
+
+      for (final tab in ['New', 'Library']) {
+        await tester.tap(find.text(tab).first);
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 350));
+      }
+      await tester.tap(find.byTooltip('Settings'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 350));
+      await tester.tap(find.byKey(const Key('detached_search_button')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 350));
+    } finally {
+      FlutterError.onError = originalOnError;
     }
     expect(overflows, isEmpty,
         reason: 'RenderFlex overflows at 360x780 @ 1.25x: ${overflows.join(', ')}');
@@ -881,7 +877,10 @@ void main() {
     await tester.pump(const Duration(milliseconds: 450));
 
     // Verify Discord Rich Presence Application ID controls in Settings
-    await tester.tap(find.text('Settings'));
+    await tester.tap(find.text('Library'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.tap(find.byTooltip('Settings'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 350));
 
@@ -939,10 +938,10 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 350));
 
-    // 0. Verify Welcome Card displays time-based greeting and daily music quote
-    expect(find.textContaining(RegExp(r'Good (morning|afternoon|evening)')), findsOneWidget);
-    expect(find.textContaining('“'), findsOneWidget);
-    expect(find.textContaining(RegExp(r'^— ')), findsOneWidget);
+    // 0. Verify PieStream Hero Banner + Peeking Carousel + You may also like
+    expect(find.text('You may also like'), findsOneWidget);
+    expect(find.text('LOSSLESS'), findsWidgets);
+    expect(find.byType(PageView), findsOneWidget);
 
     final track = AudioPlayerService().currentTrack!;
     AudioPlayerService().setNotificationLyricsForTest(
@@ -971,12 +970,15 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 450));
 
-    // Verify all 5 tabs render cleanly at 360x780 in Liquid Glass UI
-    for (final tab in ['Search', 'Library', 'Stats', 'Settings']) {
+    // Verify all 3 primary tabs + Settings render cleanly at 360x780 in Liquid Glass UI
+    for (final tab in ['New', 'Library']) {
       await tester.tap(find.text(tab).first);
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 300));
     }
+    await tester.tap(find.byTooltip('Settings'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
 
     // 2. Toggle Legacy Mode ON via button in Settings
     await tester.scrollUntilVisible(
@@ -1019,7 +1021,7 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 450));
     expect(find.byType(NowPlayingSheet), findsOneWidget);
-    await tester.tap(find.descendant(of: find.byType(NowPlayingSheet), matching: find.text('Lyrics')));
+    await tester.tap(find.descendant(of: find.byType(NowPlayingSheet), matching: find.text('Lyrics')).first);
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 200));
 
@@ -1032,15 +1034,21 @@ void main() {
     Navigator.of(tester.element(find.byType(NowPlayingSheet))).pop();
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 450));
-    ScaffoldMessenger.of(tester.element(find.byType(SettingsScreen))).clearSnackBars();
+    ScaffoldMessenger.of(tester.element(find.byType(SettingsScreen))).removeCurrentSnackBar();
+    await tester.pump(const Duration(seconds: 5));
+    await tester.tap(find.byIcon(Icons.arrow_back_ios_new_rounded));
     await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
 
-    // Verify all 5 tabs render cleanly at 360x780 in Legacy Mode
-    for (final tab in ['Home', 'Search', 'Library', 'Stats', 'Settings']) {
-      await tester.tap(find.text(tab).first);
+    // Verify all 3 primary tabs + Settings render cleanly at 360x780 in Legacy Mode
+    for (final tab in ['Home', 'New', 'Library']) {
+      await tester.tap(find.text(tab).last);
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 300));
     }
+    await tester.tap(find.byTooltip('Settings'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
 
     // 4. Verify Settings scroll position stays preserved across PlayerProvider ticks
     await tester.scrollUntilVisible(

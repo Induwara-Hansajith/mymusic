@@ -42,53 +42,79 @@ class _LibraryScreenState extends State<LibraryScreen> {
   @override
   Widget build(BuildContext context) {
     final library = context.watch<LibraryProvider>();
-    final accent = context.watch<ThemeProvider>().accent;
+    final theme = context.watch<ThemeProvider>();
+    final accent = theme.accent;
+    final isLight = theme.isLightMode;
+    final contrastInk = AppTheme.contrastInkFor(accent);
+    final topPad = MediaQuery.paddingOf(context).top;
+
     final playlists = library.playlists;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Padding(
-          padding: const EdgeInsets.fromLTRB(16, 10, 16, 10),
+          padding: EdgeInsets.fromLTRB(16, topPad + 12, 16, 10),
           child: Row(
             children: [
-              const Expanded(
+              Expanded(
                 child: Text(
                   'Library',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
                   style: TextStyle(
-                    color: AppTheme.text,
-                    fontSize: 25,
+                    color: AppTheme.textPrimary(isLight),
+                    fontSize: 23,
                     fontWeight: FontWeight.w800,
                     letterSpacing: -0.3,
                   ),
                 ),
               ),
+              IconButton(
+                tooltip: 'Listening Stats',
+                constraints: const BoxConstraints.tightFor(width: 34, height: 34),
+                padding: EdgeInsets.zero,
+                visualDensity: VisualDensity.compact,
+                icon: Icon(Icons.bar_chart_rounded, color: AppTheme.textMuted(isLight), size: 20),
+                onPressed: () => widget.onNavigate('stats'),
+              ),
+              IconButton(
+                tooltip: 'Settings',
+                constraints: const BoxConstraints.tightFor(width: 34, height: 34),
+                padding: EdgeInsets.zero,
+                visualDensity: VisualDensity.compact,
+                icon: Icon(Icons.settings_rounded, color: AppTheme.textMuted(isLight), size: 20),
+                onPressed: () => widget.onNavigate('settings'),
+              ),
+              const SizedBox(width: 4),
               OutlinedButton.icon(
                 style: OutlinedButton.styleFrom(
-                  padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 6),
-                  minimumSize: const Size(0, 34),
-                  side: const BorderSide(color: AppTheme.glassBorder),
+                  padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
+                  minimumSize: const Size(0, 32),
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  side: BorderSide(color: AppTheme.borderSubtle(isLight)),
                   shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(999)),
                 ),
-                icon: const Icon(Icons.file_download_outlined, color: AppTheme.text, size: 16),
-                label: const Text('Import', style: TextStyle(color: AppTheme.text, fontSize: 12)),
+                icon: Icon(Icons.file_download_outlined, color: AppTheme.textPrimary(isLight), size: 15),
+                label: Text('Import', style: TextStyle(color: AppTheme.textPrimary(isLight), fontSize: 11.5)),
                 onPressed: () => showImportPlaylistModal(
                   context,
                   onImported: widget.onOpenPlaylist,
                 ),
               ),
-              const SizedBox(width: 8),
+              const SizedBox(width: 6),
               ElevatedButton.icon(
                 style: ElevatedButton.styleFrom(
                   backgroundColor: accent,
-                  foregroundColor: Colors.white,
-                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-                  minimumSize: const Size(0, 34),
+                  foregroundColor: contrastInk,
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                  minimumSize: const Size(0, 32),
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                   elevation: 0,
                   shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(999)),
                 ),
-                icon: const Icon(Icons.add_rounded, size: 17),
-                label: const Text('New', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
+                icon: const Icon(Icons.add_rounded, size: 16),
+                label: const Text('New', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700)),
                 onPressed: widget.onCreatePlaylist,
               ),
             ],
@@ -110,19 +136,19 @@ class _LibraryScreenState extends State<LibraryScreen> {
                 child: Container(
                   padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
                   decoration: BoxDecoration(
-                    color: isOn ? accent : Colors.white.withValues(alpha: 0.06),
+                    color: isOn ? accent : AppTheme.cardBg(isLight),
                     borderRadius: BorderRadius.circular(999),
                     border: Border.all(
-                      color: isOn ? Colors.transparent : AppTheme.glassBorder,
+                      color: isOn ? Colors.transparent : AppTheme.borderSubtle(isLight),
                     ),
                     boxShadow: isOn
-                        ? [BoxShadow(color: accent.withValues(alpha: 0.42), blurRadius: 12)]
+                        ? [BoxShadow(color: accent.withValues(alpha: 0.38), blurRadius: 12)]
                         : null,
                   ),
                   child: Text(
                     label,
                     style: TextStyle(
-                      color: isOn ? Colors.white : AppTheme.muted,
+                      color: isOn ? contrastInk : AppTheme.textMuted(isLight),
                       fontWeight: FontWeight.w600,
                       fontSize: 12.5,
                     ),
@@ -176,14 +202,46 @@ class _LibraryScreenState extends State<LibraryScreen> {
     Color accent, {
     required bool showCollections,
   }) {
+    final theme = context.watch<ThemeProvider>();
+    final isLight = theme.isLightMode;
+    final bottomPad = MediaQuery.paddingOf(context).bottom;
+    final offlineBytes = library.totalOfflineBytes;
+    final offlineStr = offlineBytes < 1024 * 1024
+        ? '${(offlineBytes / 1024).toStringAsFixed(1)} KB'
+        : '${(offlineBytes / (1024 * 1024)).toStringAsFixed(1)} MB';
     final playlists = library.playlists;
     final likedCount = library.favorites.length;
     final recentCount = library.recentTracks.length;
     final dlCount = library.downloaded.length;
 
     return ListView(
-      padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
+      padding: EdgeInsets.fromLTRB(16, 4, 16, 196 + bottomPad),
       children: [
+        Container(
+          margin: const EdgeInsets.only(bottom: 12),
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+          decoration: BoxDecoration(
+            color: AppTheme.cardBg(isLight),
+            borderRadius: BorderRadius.circular(16),
+            border: Border.all(color: AppTheme.borderSubtle(isLight)),
+          ),
+          child: Row(
+            children: [
+              Icon(Icons.offline_pin_rounded, color: accent, size: 20),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(
+                  'Offline Storage (Music/My Music): $dlCount track${dlCount == 1 ? '' : 's'} · $offlineStr',
+                  style: TextStyle(
+                    color: AppTheme.textPrimary(isLight),
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
         if (showCollections) ...[
           _collectionCard(
             icon: Icons.favorite_rounded,

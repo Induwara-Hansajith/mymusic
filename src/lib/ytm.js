@@ -1142,6 +1142,10 @@ async function lyrics(track) {
   return result;
 }
 
+function romanize(text) {
+  return romanizeText(text);
+}
+
 async function translate(text, targetLang = 'en') {
   if (!text || !String(text).trim()) return '';
   const str = String(text).slice(0, 50000);
@@ -1398,4 +1402,4 @@ async function artistThumb(name, artistId) {
   return null;
 }
 
-module.exports = { search, searchMore, parseSearchResponse, finalize, suggestions, home, homeMore, homeSuggestions, album, artist, playlist, stream, invalidateStream, isStreamUrlExpiringSoon, lyrics, translate, radio, trackFromUpNextItem, artistThumb, getYtDlpPath, getYtdlpStrategies, getStreamHeaders };
+module.exports = { search, searchMore, parseSearchResponse, finalize, suggestions, home, homeMore, homeSuggestions, album, artist, playlist, stream, invalidateStream, isStreamUrlExpiringSoon, lyrics, translate, romanize, radio, trackFromUpNextItem, artistThumb, getYtDlpPath, getYtdlpStrategies, getStreamHeaders };

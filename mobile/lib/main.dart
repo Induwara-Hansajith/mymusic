@@ -121,6 +121,7 @@ class _MyMusicAppState extends State<MyMusicApp> with WidgetsBindingObserver {
         ChangeNotifierProvider.value(value: _libraryProvider),
         ChangeNotifierProvider.value(value: _playerProvider),
         ChangeNotifierProvider.value(value: _searchProvider),
+        ChangeNotifierProvider.value(value: DownloadService()),
       ],
       child: Consumer<ThemeProvider>(
         builder: (_, theme, _) => MaterialApp(

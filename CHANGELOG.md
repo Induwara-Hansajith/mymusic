@@ -2,6 +2,22 @@
 
 All notable releases for My Music (Desktop for Windows and Linux, and Android via `mobile/`) follow semantic version tags in git.
 
+## [1.5.0-beta.1] - 2026-12-18 (Pre-Release)
+
+### Added
+- **PieStream Liquid Glass Redesign & Navigation (Desktop & Mobile):**
+  - **Desktop (`src/`):** Added a custom frameless titlebar (`#titlebar`), 5 main navigation tabs (`Home`, `New`, `Lyrics` with Theater Mode, `AutoMix` with live waveform canvas and Test Transition, `Library` with `Music/My Music` storage usage), PieStream Hero Banner with peeking 3-card carousel, `You may also like` (`LOSSLESS`) rows, floating `#playerbar`, and `Ctrl+K` / `Cmd+K` Quick Search modal (`src/renderer/index.html`, `styles.css`, `app.js`, `ui-views.js`).
+  - **Mobile (`mobile/`):** Rebuilt `HomeScreen` with an edge-to-edge hero banner (Dynamic Island playing bars, `Music / Offline` pills, Dark/Light toggle), fixed `118px` peeking `PageView` carousel and pill dots, clean layout without a middle playback bar, new `NewScreen` tab, Apple-style 3-tab floating dock (`Home`, `New`, `Library`) with a detached circular Search button (`main_screen.dart`), and a Radial-Halo `NowPlayingSheet` (`home_screen.dart`, `new_screen.dart`, `main_screen.dart`, `mini_player.dart`, `now_playing_sheet.dart`).
+- **Desktop Click-Through Floating Game HUD (`src/renderer/hud.html`, `hud.css`, `hud.js`, `main.js`):** Added an always-on-top, transparent, mouse-click-through Desktop overlay window synchronized via IPC (`hud:toggle`, `hud:sync`, `hud:update`) with lyrics positioned clear of the top-left active track card.
+- **Dynamic Contrast Ink & Smooth 660ms Palette Transitions:** Added WCAG relative-luminance contrast ink calculation (`computeContrastInkFromHsl` on Desktop, `contrastInkFor` and `extractPaletteFromRgba` on Mobile) with `660ms` transitions and adaptive lightness across both Dark Mode (default) and Light Mode (`src/renderer/ui-views.js`, `app.js`, `mobile/lib/ui/theme.dart`, `theme_provider.dart`).
+- **`Music / Offline` Library Toggle:** Wired `scanOfflineSummary()` (`src/lib/downloader.js`) and `contentFilter` (`mobile/lib/providers/library_provider.dart`) so switching to `Offline` filters the Hero Banner, peeking carousel, and song lists to tracks saved locally in `Music/My Music`.
+- **Offline Sinhala, Tamil & Hindi Romanizer + Outline-Free Indic Lyrics:** Added offline script transliterators (`src/lib/romanizer.js`, `mobile/lib/services/romanizer.dart`), enforced `outline: false` across `store.js`, `dynamic-lyrics-engine.js`, `dynamic_lyrics_config.dart`, and `dynamic_lyrics_studio_v5.dart`, preserved Indic ligature cluster segmentation, and tuned Indic line heights (`1.72` Desktop, `1.70` Mobile).
+- **Single-Fire 50% AutoMix Midpoint Handoff:** Coordinated single-fire midpoint track metadata, lyrics, carousel, and theme color swaps across Desktop (`src/renderer/app.js`) and Mobile (`executeMidpointHandoffStep` in `audio_player_service.dart`).
+
+### Verified
+- Desktop: `npm run check` (`22` source files), `70/70` `node --test` cases across `18` suites, `node test/test-features.mjs`, `npm run smoke` (`SMOKE PASS`), and `6` sequential CDP E2E suites (`test-redesign-checkpoints.mjs`, `test-legacy-liquid-mode.mjs`, `test-ambient-theme.mjs`, `test-nowplaying-overlay.mjs`, `test-autoplay-e2e.mjs`, `test-updater.mjs`) passed.
+- Mobile: `flutter analyze --no-pub lib test` (`0` issues) and `61/61` `flutter test --no-pub` cases passed (including `redesign_checkpoints_test.dart` and `360x780` at `1.25x` scale overflow checks).
+
 ## [1.4.1] - 2026-12-14
 
 ### Fixed

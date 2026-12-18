@@ -1,3 +1,4 @@
+import 'dart:io';
 import 'package:flutter/foundation.dart';
 import '../models/track.dart';
 import '../models/playlist.dart';
@@ -14,6 +15,7 @@ class LibraryProvider extends ChangeNotifier {
   List<Track> _downloaded = [];
   Map<String, dynamic> _playStats = {};
   bool _lowResourceMode = false;
+  String _contentFilter = 'music';
 
   LibraryProvider() {
     load();
@@ -26,6 +28,22 @@ class LibraryProvider extends ChangeNotifier {
   List<Track> get downloaded => List.unmodifiable(_downloaded);
   Map<String, dynamic> get playStats => _playStats;
   bool get lowResourceMode => _lowResourceMode;
+  String get contentFilter => _contentFilter;
+  bool get isOfflineFilter => _contentFilter == 'offline';
+
+  int get totalOfflineBytes {
+    int sum = 0;
+    for (final t in _downloaded) {
+      final p = t.localPath;
+      if (p != null && p.isNotEmpty) {
+        try {
+          final f = File(p);
+          if (f.existsSync()) sum += f.lengthSync();
+        } catch (_) {}
+      }
+    }
+    return sum;
+  }
 
   void load() {
     _favorites = _storage.getFavorites();
@@ -34,6 +52,8 @@ class LibraryProvider extends ChangeNotifier {
     _downloaded = _storage.getDownloaded();
     _playStats = _storage.getPlayStats();
     _lowResourceMode = _storage.lowResourceMode;
+    final cf = _storage.getSettingsMap()['contentFilter'];
+    _contentFilter = cf == 'offline' ? 'offline' : 'music';
     notifyListeners();
   }
 
@@ -109,6 +129,14 @@ class LibraryProvider extends ChangeNotifier {
     _playlists = _storage.getPlaylists();
     notifyListeners();
     AuthSyncService().scheduleAutoPush();
+  }
+
+  Future<void> setContentFilter(String filter) async {
+    final next = filter == 'offline' ? 'offline' : 'music';
+    if (_contentFilter == next) return;
+    _contentFilter = next;
+    await _storage.patchSettings({'contentFilter': next});
+    notifyListeners();
   }
 
   Future<void> setLowResourceMode(bool value) async {

@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy"
+        content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src https: data: file: blob:; connect-src 'self';">
+  <title>My Music — Floating Game HUD</title>
+  <link rel="stylesheet" href="styles.css">
+  <link rel="stylesheet" href="hud.css">
+</head>
+<body class="hud-overlay-body">
+  <div id="hudRoot" class="hud-overlay-root">
+    <div id="hudTrackCard" class="hud-track-card">
+      <div class="hud-art-wrap">
+        <img id="hudArt" class="hud-art" alt="" decoding="async">
+        <div id="hudArtFallback" class="hud-art-fallback">♪</div>
+      </div>
+      <div class="hud-meta">
+        <div id="hudTitle" class="hud-title">My Music</div>
+        <div id="hudArtist" class="hud-artist">Waiting for playback…</div>
+        <div class="hud-progress-track">
+          <div id="hudProgressFill" class="hud-progress-fill"></div>
+        </div>
+      </div>
+    </div>
+
+    <div id="hudDynStageRoot" class="stl-stage-shell hud-lyrics-shell" data-view="hud" data-env="ambient">
+      <div id="hudDynStage" class="stl-stage hud-stl-stage" data-layout="random-spawn" data-backdrop="none" data-glow="soft" data-outline="false" data-font="sans" data-colormode="accent">
+        <div id="hudDynPrev" class="stl-prev-ghost hidden"></div>
+        <div id="hudDynCountdown" class="stl-countdown hidden">
+          <div class="stl-countdown-dots">
+            <span class="stl-countdown-dot"></span>
+            <span class="stl-countdown-dot"></span>
+            <span class="stl-countdown-dot"></span>
+          </div>
+        </div>
+        <div id="hudDynPlain" class="stl-plain-scroll hidden"></div>
+        <div id="hudDynEmpty" class="stl-empty hidden"></div>
+      </div>
+      <div id="hudDynNext" class="stl-next-preview hidden"></div>
+    </div>
+  </div>
+  <script src="../lib/romanizer.js"></script>
+  <script src="dynamic-lyrics-engine.js"></script>
+  <script src="hud.js"></script>
+</body>
+</html>

@@ -101,6 +101,12 @@ const DEFAULTS = () => ({
     outputDeviceId: 'default',
     lowResourceMode: false,
     legacyMode: false,
+    themeMode: 'dark',
+    contentFilter: 'music',
+    hudOverlayEnabled: false,
+    lyricsRomanization: false,
+    lyricsTranslation: false,
+    lyricsTheaterMode: false,
     updateDeferredVersion: '',
     dj8DMode: 'off',
     dj8DIntensity: 1.0,
@@ -216,7 +222,7 @@ function sanitizeDynamicLyricsConfig(raw, base) {
     if (col === 'auto' || /^#[0-9a-f]{6}$/.test(col)) out.accentColor = col;
   }
   if ('fontFamily' in src && ['sans', 'pixel', 'serif', 'mono', 'script'].includes(src.fontFamily)) out.fontFamily = src.fontFamily;
-  if ('outline' in src) out.outline = !!src.outline;
+  out.outline = false;
   if ('glowStrength' in src && ['none', 'soft', 'strong'].includes(src.glowStrength)) out.glowStrength = src.glowStrength;
   if ('sparkleAmount' in src) {
     const n = Number(src.sparkleAmount);
@@ -243,6 +249,12 @@ function load() {
     data.settings = { ...DEFAULTS().settings, ...data.settings };
     data.settings.dynamicLyricsConfig = sanitizeDynamicLyricsConfig(data.settings.dynamicLyricsConfig, DEFAULTS().settings.dynamicLyricsConfig);
   }
+  if (!['dark', 'light'].includes(data.settings.themeMode)) data.settings.themeMode = 'dark';
+  if (!['music', 'offline'].includes(data.settings.contentFilter)) data.settings.contentFilter = 'music';
+  data.settings.hudOverlayEnabled = !!data.settings.hudOverlayEnabled;
+  data.settings.lyricsRomanization = !!data.settings.lyricsRomanization;
+  data.settings.lyricsTranslation = !!data.settings.lyricsTranslation;
+  data.settings.lyricsTheaterMode = !!data.settings.lyricsTheaterMode;
   if (typeof data.settings.radio !== 'boolean') {
     data.settings.radio = true;
   }

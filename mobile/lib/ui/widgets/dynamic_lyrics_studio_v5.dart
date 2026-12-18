@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import '../../models/lyrics.dart';
 import '../../models/track.dart';
 import '../../services/dynamic_lyrics_config.dart';
+import '../../services/romanizer.dart';
 import '../theme.dart';
 
 class _FxParticle {
@@ -351,6 +352,10 @@ class DynamicLyricsStageV5 extends StatefulWidget {
   final ValueChanged<Duration> onSeek;
   final Future<void> Function(DynamicLyricsConfig next, {String? styleId}) onConfigChanged;
   final VoidCallback onOpenStudio;
+  final bool showRomanization;
+  final bool showTranslation;
+  final List<String>? translatedLines;
+  final bool avoidHudCard;
 
   const DynamicLyricsStageV5({
     super.key,
@@ -366,6 +371,10 @@ class DynamicLyricsStageV5 extends StatefulWidget {
     required this.onSeek,
     required this.onConfigChanged,
     required this.onOpenStudio,
+    this.showRomanization = false,
+    this.showTranslation = false,
+    this.translatedLines,
+    this.avoidHudCard = false,
   });
 
   @override
@@ -588,6 +597,7 @@ class _DynamicLyricsStageV5State extends State<DynamicLyricsStageV5>
       final cx = 50.0 + (_rng.nextDouble() * 2 - 1) * halfSpanX;
       final cy = 51.0 + (_rng.nextDouble() * 2 - 1) * halfSpanY;
       if (cy < 24.0) continue;
+      if ((widget.avoidHudCard || widget.config.backdropMode == 'hud') && cx < 46.0 && cy < 40.0) continue;
       final dx = cx - _lastSpawnPos.dx;
       final dy = (cy - _lastSpawnPos.dy) * 1.35;
       final dist = math.sqrt(dx * dx + dy * dy);
@@ -939,21 +949,18 @@ class _DynamicLyricsStageV5State extends State<DynamicLyricsStageV5>
     } else if (c.glowStrength == 'strong') {
       shadows.add(Shadow(color: liveColor.withValues(alpha: 0.65), blurRadius: 11));
     }
-    if (c.outline && !isIndic) {
-      shadows.addAll(const [
-        Shadow(color: Colors.black, offset: Offset(-1.2, -1.2), blurRadius: 1),
-        Shadow(color: Colors.black, offset: Offset(1.2, 1.2), blurRadius: 1),
-      ]);
-    }
-
+    shadows.addAll([
+      Shadow(color: Colors.black.withValues(alpha: 0.54), offset: const Offset(0, 3), blurRadius: 12),
+      Shadow(color: Colors.black.withValues(alpha: 0.42), offset: const Offset(0, 1), blurRadius: 4),
+    ]);
     return TextStyle(
       fontFamily: fontFamily,
       fontStyle: fontStyle,
       fontSize: 23.0 * c.fontScale,
       fontWeight: FontWeight.w800,
-      height: isIndic ? 1.55 : 1.32,
+      height: isIndic ? 1.70 : 1.36,
       color: Colors.white,
-      shadows: shadows.isEmpty ? null : shadows,
+      shadows: shadows,
     );
   }
 
@@ -1470,8 +1477,15 @@ class _DynamicLyricsStageV5State extends State<DynamicLyricsStageV5>
         );
       }
 
-      Widget wordWidget = RichText(
-        text: TextSpan(children: clusterSpans),
+      Widget wordWidget = Padding(
+        padding: EdgeInsets.symmetric(vertical: scriptInfo.isIndic ? 8.0 : 3.0),
+        child: RichText(
+          textHeightBehavior: const TextHeightBehavior(
+            applyHeightToFirstAscent: true,
+            applyHeightToLastDescent: true,
+          ),
+          text: TextSpan(children: clusterSpans),
+        ),
       );
 
       if (c.colorMode == 'rainbow-flow') {
@@ -1545,6 +1559,58 @@ class _DynamicLyricsStageV5State extends State<DynamicLyricsStageV5>
             children: wordWidgets,
           );
 
+    final romanSub = widget.showRomanization ? IndicRomanizer.romanizeText(seg.text) : '';
+    final transSub = (widget.showTranslation &&
+            widget.translatedLines != null &&
+            _activeIndex >= 0 &&
+            _activeIndex < widget.translatedLines!.length)
+        ? widget.translatedLines![_activeIndex].trim()
+        : '';
+    final showRomanLine = romanSub.isNotEmpty && romanSub.toLowerCase() != seg.text.trim().toLowerCase();
+    final showTransLine = transSub.isNotEmpty && transSub.toLowerCase() != seg.text.trim().toLowerCase();
+
+    final Widget fullLineBody = (showRomanLine || showTransLine)
+        ? Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              lineContent,
+              const SizedBox(height: 6),
+              if (showRomanLine)
+                Text(
+                  romanSub,
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    color: Colors.white.withValues(alpha: 0.78),
+                    fontSize: 13.5 * c.fontScale,
+                    fontWeight: FontWeight.w600,
+                    fontStyle: FontStyle.italic,
+                    height: 1.35,
+                    shadows: [
+                      Shadow(color: Colors.black.withValues(alpha: 0.62), blurRadius: 8),
+                    ],
+                  ),
+                ),
+              if (showTransLine)
+                Padding(
+                  padding: const EdgeInsets.only(top: 2),
+                  child: Text(
+                    transSub,
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      color: Colors.white.withValues(alpha: 0.68),
+                      fontSize: 13.0 * c.fontScale,
+                      fontWeight: FontWeight.w500,
+                      height: 1.35,
+                      shadows: [
+                        Shadow(color: Colors.black.withValues(alpha: 0.62), blurRadius: 8),
+                      ],
+                    ),
+                  ),
+                ),
+            ],
+          )
+        : lineContent;
+
     return Align(
       alignment: Alignment(alignX, alignY),
       child: Opacity(
@@ -1561,7 +1627,7 @@ class _DynamicLyricsStageV5State extends State<DynamicLyricsStageV5>
                     ? const EdgeInsets.symmetric(horizontal: 18, vertical: 12)
                     : const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
                 decoration: pillDeco,
-                child: lineContent,
+                child: fullLineBody,
               ),
             ),
           ),
@@ -2316,16 +2382,6 @@ class _DynamicStudioSheetState extends State<_DynamicStudioSheet> {
         ],
       ),
       const SizedBox(height: 12),
-      SwitchListTile(
-        contentPadding: EdgeInsets.zero,
-        title: const Text('Latin Outline', style: TextStyle(color: AppTheme.text, fontSize: 13.5)),
-        subtitle: const Text(
-          'Auto-disabled for Indic ligatures',
-          style: TextStyle(color: AppTheme.muted, fontSize: 11.5),
-        ),
-        value: _cfg.outline,
-        onChanged: (v) => _update(_cfg.copyWith(outline: v, presetName: 'Custom Mix')),
-      ),
       _dropdownRow(
         'Glow Strength',
         _cfg.glowStrength,

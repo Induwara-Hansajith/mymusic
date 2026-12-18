@@ -602,7 +602,7 @@ class DynamicLyricsConfig {
         bezier: [0.22, 1.0, 0.36, 1.0],
         entranceDurMs: 240,
         fontFamily: 'pixel',
-        outline: true,
+        outline: false,
         glowStrength: 'none',
         notesAndSparkles: false,
         beatShockwave: false,
@@ -922,7 +922,8 @@ class DynamicLyricsConfig {
       }
     }
     final fontFamily = validFonts.contains(src['fontFamily']) ? src['fontFamily'] as String : defaults.fontFamily;
-    final outline = src['outline'] is bool ? src['outline'] as bool : defaults.outline;
+    // Always outline-free: hard borders / outlines are disabled by design.
+    const outline = false;
     final glowStrength = validGlows.contains(src['glowStrength'])
         ? src['glowStrength'] as String
         : defaults.glowStrength;
@@ -1109,7 +1110,7 @@ class DynamicLyricsConfig {
   static bool _isDependentSign(int cp) {
     if (cp == 0x200C || cp == 0x200D) return true;
     // Sinhala dependent marks
-    if (cp == 0x0D82 || cp == 0x0D83 || (cp >= 0x0DCA && cp <= 0x0DDF) || cp == 0x0DF2 || cp == 0x0DF3) {
+    if (cp == 0x0D81 || cp == 0x0D82 || cp == 0x0D83 || (cp >= 0x0DCA && cp <= 0x0DDF) || cp == 0x0DF2 || cp == 0x0DF3) {
       return true;
     }
     // Tamil dependent marks

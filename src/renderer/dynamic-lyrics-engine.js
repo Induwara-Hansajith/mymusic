@@ -196,7 +196,7 @@
     // Sinhala Virama: \u0DCA | Tamil Pulli: \u0BCD | Devanagari Halant: \u094D | ZWJ/ZWNJ: \u200C-\u200D
     const viramaOrZwjAtEnd = /[\u0DCA\u0BCD\u094D\u200C\u200D]$/;
     // Trailing Indic matras, anusvara, visarga, chandrabindu, nukta, or virama
-    const leadingDependentSign = /^[\u0D82-\u0D83\u0DCA-\u0DDF\u0DF2-\u0DF3\u0B82\u0BBE-\u0BCD\u0BD7\u0900-\u0903\u093A-\u094F\u0951-\u0957\u0962-\u0963\u200C\u200D]/;
+    const leadingDependentSign = /^[\u0D81-\u0D83\u0DCA-\u0DDF\u0DF2-\u0DF3\u0B82\u0BBE-\u0BCD\u0BD7\u0900-\u0903\u093A-\u094F\u0951-\u0957\u0962-\u0963\u200C\u200D]/;
     const indicConsonantStart = /^[\u0D9A-\u0DC6\u0B95-\u0BB9\u0915-\u0939\u0958-\u095F]/;
 
     const merged = [];
@@ -568,7 +568,7 @@
         bezier: [0.22, 1, 0.36, 1],
         entranceDurMs: 240,
         fontFamily: 'pixel',
-        outline: true,
+        outline: false,
         glowStrength: 'none',
         notesAndSparkles: false,
         beatShockwave: false,
@@ -732,7 +732,7 @@
       if (col === 'auto' || /^#[0-9a-f]{6}$/.test(col)) out.accentColor = col;
     }
     if (VALID_FONTS.includes(src.fontFamily)) out.fontFamily = src.fontFamily;
-    if (typeof src.outline === 'boolean') out.outline = src.outline;
+    out.outline = false;
     if (VALID_GLOWS.includes(src.glowStrength)) out.glowStrength = src.glowStrength;
 
     if (typeof src.karaokeFill === 'boolean') out.karaokeFill = src.karaokeFill;
@@ -816,7 +816,7 @@
       "    ? Array.from(new Intl.Segmenter(locale, { granularity: 'grapheme' }).segment(word), s => s.segment)",
       '    : Array.from(word);',
       '  const viramaOrZwj = /[\\u0DCA\\u0BCD\\u094D\\u200C\\u200D]$/;',
-      '  const depSign = /^[\\u0D82-\\u0D83\\u0DCA-\\u0DDF\\u0DF2-\\u0DF3\\u0B82\\u0BBE-\\u0BCD\\u0BD7\\u0900-\\u0903\\u093A-\\u094F\\u200C\\u200D]/;',
+      '  const depSign = /^[\\u0D81-\\u0D83\\u0DCA-\\u0DDF\\u0DF2-\\u0DF3\\u0B82\\u0BBE-\\u0BCD\\u0BD7\\u0900-\\u0903\\u093A-\\u094F\\u200C\\u200D]/;',
       '  const indicConsonant = /^[\\u0D9A-\\u0DC6\\u0B95-\\u0BB9\\u0915-\\u0939]/;',
       '  const out: string[] = [];',
       '  for (const s of segs) {',
@@ -841,7 +841,7 @@
       const t = Number(item.t);
       const text = String(item.text || '').trim();
       if (!Number.isFinite(t) || !text) continue;
-      parsed.push({ startTime: Math.max(0, t), endTime: 0, text });
+      parsed.push({ startTime: Math.max(0, t), endTime: 0, text, romanized: item.romanized || '', translated: item.translated || '' });
     }
     parsed.sort((a, b) => a.startTime - b.startTime);
 
@@ -1173,6 +1173,11 @@
       this.onTelemetry = opts.onTelemetry || null;
       this.onSpawnBurst = opts.onSpawnBurst || null;
       this.resolveAutoAccent = opts.resolveAutoAccent || (() => '#38bdf8');
+      this.avoidHudCard = !!opts.avoidHudCard;
+      this.showRomanization = !!opts.showRomanization;
+      this.showTranslation = !!opts.showTranslation;
+      this.romanizerFn = typeof opts.romanizerFn === 'function' ? opts.romanizerFn : null;
+      this.translationLines = Array.isArray(opts.translationLines) ? opts.translationLines : null;
 
       this.lines = [];
       this.plainText = '';
@@ -1205,6 +1210,17 @@
         return /^#[0-9a-f]{6}$/i.test(autoHex || '') ? autoHex : '#38bdf8';
       }
       return this.config.accentColor;
+    }
+
+    setSublineOptions(opts = {}) {
+      if ('showRomanization' in opts) this.showRomanization = !!opts.showRomanization;
+      if ('showTranslation' in opts) this.showTranslation = !!opts.showTranslation;
+      if ('romanizerFn' in opts) this.romanizerFn = typeof opts.romanizerFn === 'function' ? opts.romanizerFn : null;
+      if ('translationLines' in opts) this.translationLines = Array.isArray(opts.translationLines) ? opts.translationLines : null;
+      if ('avoidHudCard' in opts) this.avoidHudCard = !!opts.avoidHudCard;
+      if (this.activeIndex >= 0 && this.lines.length > 0) {
+        this.renderLine(this.activeIndex, true, false);
+      }
     }
 
     clear(statusText = 'Loading lyrics…') {
@@ -1276,7 +1292,7 @@
         this.stage.dataset.layout = c.layout;
         this.stage.dataset.backdrop = c.lyricBackdrop || 'none';
         this.stage.dataset.glow = c.glowStrength;
-        this.stage.dataset.outline = String(!!c.outline);
+        this.stage.dataset.outline = 'false';
         this.stage.dataset.font = c.fontFamily;
         this.stage.dataset.colormode = c.colorMode;
       }
@@ -1368,11 +1384,15 @@
       let bestCandidate = { x: 50, y: 52 };
       let bestDist = -1;
 
-      for (let attempt = 0; attempt < 18; attempt++) {
+      const avoidHud = this.avoidHudCard || this.config.backdropMode === 'hud';
+      let bestCandidateFallback = avoidHud ? { x: 58, y: 58 } : { x: 50, y: 52 };
+      bestCandidate = bestCandidateFallback;
+      for (let attempt = 0; attempt < 24; attempt++) {
         const cx = 50 + (Math.random() * 2 - 1) * halfSpanX;
         const cy = 51 + (Math.random() * 2 - 1) * halfSpanY;
 
         if (cy < 24) continue;
+        if (avoidHud && cx < 46 && cy < 40) continue;
 
         const dist = Math.hypot(cx - this.lastSpawnPos.x, (cy - this.lastSpawnPos.y) * 1.35);
         if (dist >= 21) {
@@ -1727,6 +1747,34 @@
 
       this.lastClusterCount = clusterCounter;
       lineEl.appendChild(motionWrap);
+
+      const romanText = this.showRomanization
+        ? (line.romanized || (this.romanizerFn ? this.romanizerFn(line.text) : ''))
+        : '';
+      const rawTrans = this.showTranslation
+        ? (line.translated || (this.translationLines && this.translationLines[index]) || '')
+        : '';
+      const cleanRoman = String(romanText || '').trim();
+      const cleanTrans = String(rawTrans || '').trim();
+      if ((cleanRoman && cleanRoman.toLowerCase() !== line.text.trim().toLowerCase()) ||
+          (cleanTrans && cleanTrans.toLowerCase() !== line.text.trim().toLowerCase())) {
+        const subWrap = document.createElement('div');
+        subWrap.className = 'stl-sublines';
+        if (cleanRoman && cleanRoman.toLowerCase() !== line.text.trim().toLowerCase()) {
+          const rEl = document.createElement('div');
+          rEl.className = 'stl-sub-roman';
+          rEl.textContent = cleanRoman;
+          subWrap.appendChild(rEl);
+        }
+        if (cleanTrans && cleanTrans.toLowerCase() !== line.text.trim().toLowerCase()) {
+          const tEl = document.createElement('div');
+          tEl.className = 'stl-sub-trans';
+          tEl.textContent = cleanTrans;
+          subWrap.appendChild(tEl);
+        }
+        lineEl.appendChild(subWrap);
+      }
+
       this.stage.appendChild(lineEl);
       this._activeLineEl = lineEl;
       this._lastProgPct = -1;

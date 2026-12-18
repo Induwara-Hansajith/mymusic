@@ -2,7 +2,10 @@ const { spawn } = require('child_process');
 const path = require('path');
 const fs = require('fs');
 const os = require('os');
+const crypto = require('crypto');
 const { shell, app } = require('electron');
+
+const AUDIO_EXTS = new Set(['.mp3', '.m4a', '.flac', '.wav', '.ogg', '.opus', '.aac', '.webm']);
 
 function getYtDlpPath() {
   const exeName = process.platform === 'win32' ? 'yt-dlp.exe' : 'yt-dlp';
@@ -98,8 +101,93 @@ function saveDownloads() {
   }
 }
 
+function parseLocalFilename(filename) {
+  const base = path.basename(filename, path.extname(filename));
+  const parts = base.split(' - ');
+  if (parts.length >= 2) {
+    return {
+      title: parts[0].trim() || base,
+      artist: parts.slice(1).join(' - ').trim() || 'Local File',
+    };
+  }
+  return { title: base || 'Local Audio', artist: 'Local File' };
+}
+
+function scanOfflineSummary() {
+  const dir = getDownloadDir();
+  const saved = loadDownloads();
+  const byPath = new Map();
+  for (const rec of saved) {
+    if (rec && rec.path && fs.existsSync(rec.path)) {
+      byPath.set(path.resolve(rec.path), rec);
+    }
+  }
+
+  let files = [];
+  try {
+    files = fs.readdirSync(dir, { withFileTypes: true });
+  } catch {}
+
+  const items = [];
+  let totalBytes = 0;
+  const seenPaths = new Set();
+
+  for (const entry of files) {
+    if (!entry.isFile()) continue;
+    const ext = path.extname(entry.name).toLowerCase();
+    if (!AUDIO_EXTS.has(ext)) continue;
+    const fullPath = path.resolve(path.join(dir, entry.name));
+    let sizeBytes = 0;
+    let mtimeMs = Date.now();
+    try {
+      const st = fs.statSync(fullPath);
+      sizeBytes = st.size || 0;
+      mtimeMs = st.mtimeMs || Date.now();
+    } catch {}
+    totalBytes += sizeBytes;
+    seenPaths.add(fullPath);
+
+    const existing = byPath.get(fullPath);
+    if (existing) {
+      items.push({ ...existing, path: fullPath, localPath: fullPath, sizeBytes, isOffline: true });
+    } else {
+      const meta = parseLocalFilename(entry.name);
+      const localId = 'local_' + crypto.createHash('sha1').update(fullPath).digest('hex').slice(0, 11);
+      items.push({
+        id: localId,
+        title: meta.title,
+        artist: meta.artist,
+        album: 'Music/My Music',
+        thumb: '',
+        duration: 0,
+        path: fullPath,
+        localPath: fullPath,
+        sizeBytes,
+        downloadedAt: Math.round(mtimeMs),
+        isOffline: true,
+        isLocalFile: true,
+      });
+    }
+  }
+
+  for (const [resolvedPath, rec] of byPath.entries()) {
+    if (seenPaths.has(resolvedPath)) continue;
+    let sizeBytes = 0;
+    try { sizeBytes = fs.statSync(resolvedPath).size || 0; } catch {}
+    totalBytes += sizeBytes;
+    items.push({ ...rec, path: resolvedPath, localPath: resolvedPath, sizeBytes, isOffline: true });
+  }
+
+  items.sort((a, b) => (b.downloadedAt || 0) - (a.downloadedAt || 0));
+  return { items, totalBytes, dir };
+}
+
 async function list() {
-  return loadDownloads();
+  return scanOfflineSummary().items;
+}
+
+async function summary() {
+  return scanOfflineSummary();
 }
 
 function sanitize(name) {
@@ -166,6 +254,8 @@ function downloadTrack(track) {
             if (found) actualPath = path.join(dir, found);
           } catch {}
         }
+        let sizeBytes = 0;
+        try { sizeBytes = fs.statSync(actualPath).size || 0; } catch {}
         const record = {
           id: track.id,
           title: track.title,
@@ -174,6 +264,7 @@ function downloadTrack(track) {
           thumb: track.thumb || '',
           duration: track.duration || 0,
           path: actualPath,
+          sizeBytes,
           downloadedAt: Date.now()
         };
         const list = loadDownloads();
@@ -191,7 +282,6 @@ function reveal(filePath) {
   const dir = getDownloadDir();
   if (filePath) {
     const resolved = path.resolve(filePath);
-    // Confine to the downloads directory to prevent path traversal
     if (resolved.startsWith(dir + path.sep) || resolved === dir) {
       shell.showItemInFolder(resolved);
       return true;
@@ -201,4 +291,4 @@ function reveal(filePath) {
   return true;
 }
 
-module.exports = { list, downloadTrack, reveal, getDownloadDir };
+module.exports = { list, summary, scanOfflineSummary, downloadTrack, reveal, getDownloadDir };
