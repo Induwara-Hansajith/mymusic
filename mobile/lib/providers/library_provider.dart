@@ -13,6 +13,7 @@ class LibraryProvider extends ChangeNotifier {
   List<Track> _recents = [];
   List<Playlist> _playlists = [];
   List<Track> _downloaded = [];
+  List<Track> _cloudSavedTracks = [];
   Map<String, dynamic> _playStats = {};
   bool _lowResourceMode = false;
   String _contentFilter = 'music';
@@ -26,6 +27,7 @@ class LibraryProvider extends ChangeNotifier {
   List<Track> get recentTracks => List.unmodifiable(_recents);
   List<Playlist> get playlists => List.unmodifiable(_playlists);
   List<Track> get downloaded => List.unmodifiable(_downloaded);
+  List<Track> get cloudSavedTracks => List.unmodifiable(_cloudSavedTracks);
   Map<String, dynamic> get playStats => _playStats;
   bool get lowResourceMode => _lowResourceMode;
   String get contentFilter => _contentFilter;
@@ -50,6 +52,7 @@ class LibraryProvider extends ChangeNotifier {
     _recents = _storage.getRecents();
     _playlists = _storage.getPlaylists();
     _downloaded = _storage.getDownloaded();
+    _cloudSavedTracks = _storage.getCloudSavedTracks();
     _playStats = _storage.getPlayStats();
     _lowResourceMode = _storage.lowResourceMode;
     final cf = _storage.getSettingsMap()['contentFilter'];
@@ -59,7 +62,15 @@ class LibraryProvider extends ChangeNotifier {
 
   void refreshDownloaded() {
     _downloaded = _storage.getDownloaded();
+    _cloudSavedTracks = _storage.getCloudSavedTracks();
     notifyListeners();
+  }
+
+  Future<bool> syncFromCloud({bool force = false}) async {
+    final svc = AuthSyncService();
+    final ok = force ? await svc.syncNow() : await svc.syncNowIfDue();
+    load();
+    return ok;
   }
 
   void refreshRecents() {

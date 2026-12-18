@@ -1238,6 +1238,7 @@ body.mini-mode .pb-right {
   flex: 0 0 auto;
   gap: 4px;
 }
+body.mini-mode .desktop-titlebar,
 body.mini-mode .pb-seek,
 body.mini-mode #vol,
 body.mini-mode #pb-vol,
@@ -1245,8 +1246,57 @@ body.mini-mode #pb-queue,
 body.mini-mode #pb-lyrics,
 body.mini-mode #pb-viz,
 body.mini-mode #pb-shuffle,
-body.mini-mode #pb-repeat {
+body.mini-mode #pb-repeat,
+body.mini-mode #pb-automix,
+body.mini-mode #pb-radio,
+body.mini-mode #pb-device,
+body.mini-mode #pb-eq {
   display: none !important;
+}
+body.liquid-glass-ui.mini-mode #playerbar {
+  position: fixed !important;
+  inset: 0 !important;
+  left: 0 !important;
+  right: 0 !important;
+  bottom: 0 !important;
+  transform: none !important;
+  width: 100vw !important;
+  height: 100vh !important;
+  border-radius: 0 !important;
+  padding: 10px 14px !important;
+  gap: 10px !important;
+}
+body.mini-mode .pb-left {
+  flex: 1 1 0 !important;
+  min-width: 0 !important;
+  max-width: none !important;
+  overflow: hidden !important;
+}
+body.mini-mode .pb-right {
+  flex: none !important;
+  display: flex !important;
+  align-items: center !important;
+}
+body.mini-mode #pb-mini {
+  flex: none !important;
+  width: auto !important;
+  min-width: 82px !important;
+  height: 34px !important;
+  padding: 0 11px !important;
+  border-radius: 999px !important;
+  background: var(--accent) !important;
+  color: var(--accent-contrast, #ffffff) !important;
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  gap: 5px !important;
+  font-weight: 800 !important;
+  font-size: 11px !important;
+  box-shadow: 0 4px 14px color-mix(in srgb, var(--accent) 44%, transparent) !important;
+}
+body.mini-mode #pb-mini::after {
+  content: 'Full App';
+  white-space: nowrap;
 }
 body.mini-mode #pb-mini {
   color: var(--accent);
@@ -6806,7 +6856,7 @@ body.liquid-glass-ui #sidebar .navbtn.on .ic {
 /* Home Hero Banner (PieStream-style rounded banner) */
 .piestream-hero {
   position: relative;
-  min-height: 286px;
+  min-height: clamp(340px, 43vh, 420px);
   border-radius: 26px;
   overflow: hidden;
   border: 1px solid var(--glass-brd);
@@ -6840,7 +6890,7 @@ body.liquid-glass-ui #sidebar .navbtn.on .ic {
   position: relative;
   z-index: 2;
   width: 100%;
-  padding: 28px 30px;
+  padding: 32px 34px;
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -7451,4 +7501,190 @@ body.theater-mode .tab-lyrics-wrap {
   border-radius: 18px;
   background: var(--panel-card);
   border: 1px solid var(--glass-brd);
+}
+
+
+/* ---------- v1.5.0-beta.1 Polish: Auth Avatar, FS Overlay Light-Mode Safety, Lyrics Music Strip & Mstudio ---------- */
+.topbar-auth-avatar {
+  overflow: hidden;
+}
+.auth-avatar-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  border-radius: 50%;
+  display: block;
+}
+.topbar-auth-btn.signed-in {
+  border-color: color-mix(in srgb, var(--accent) 45%, rgba(255, 255, 255, 0.18));
+}
+
+.piestream-hero-top-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+#nowPlayingOverlay {
+  --text: #f8fafc;
+  --muted: rgba(241, 245, 249, 0.72);
+  --bg3: rgba(255, 255, 255, 0.12);
+  --line: rgba(255, 255, 255, 0.16);
+  --glass-brd: rgba(255, 255, 255, 0.18);
+  color: #f8fafc;
+}
+#nowPlayingOverlay .fs-header {
+  position: relative;
+  z-index: 25;
+}
+#nowPlayingOverlay .fs-view-tabs {
+  position: relative;
+  z-index: 26;
+  flex: none;
+}
+#nowPlayingOverlay .fs-tab-btn {
+  color: rgba(255, 255, 255, 0.78) !important;
+  white-space: nowrap;
+  min-height: 32px;
+}
+#nowPlayingOverlay .fs-tab-btn.active {
+  color: #ffffff !important;
+}
+#nowPlayingOverlay .ghostbtn,
+#nowPlayingOverlay .ly-off-btn,
+#nowPlayingOverlay .ly-off-reset,
+#nowPlayingOverlay .fs-select {
+  color: #f8fafc !important;
+  background: rgba(255, 255, 255, 0.10) !important;
+  border-color: rgba(255, 255, 255, 0.20) !important;
+}
+#nowPlayingOverlay .fs-select option {
+  background: #121622;
+  color: #f8fafc;
+}
+#nowPlayingOverlay .fs-tab-view {
+  min-height: 0;
+}
+
+.tab-lyrics-music-strip {
+  padding: 12px 16px;
+  border-radius: 18px;
+  background: var(--panel-card);
+  border: 1px solid var(--glass-brd);
+}
+.tab-lyrics-music-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  flex-wrap: wrap;
+}
+.tab-lyrics-track-left {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  flex: 1;
+}
+.tab-lyrics-art {
+  width: 48px;
+  height: 48px;
+  border-radius: 12px;
+  object-fit: cover;
+  flex: none;
+}
+.tab-lyrics-art-placeholder {
+  width: 48px;
+  height: 48px;
+  border-radius: 12px;
+  display: grid;
+  place-items: center;
+  background: var(--bg3);
+  color: var(--accent);
+  flex: none;
+}
+.tab-lyrics-track-title {
+  font-size: 14.5px;
+  font-weight: 800;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.tab-lyrics-track-sub {
+  font-size: 12px;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.tab-lyrics-track-ctrls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.tab-lyrics-play-btn {
+  padding: 8px 16px !important;
+  font-size: 12.5px !important;
+}
+.tab-lyrics-music-empty {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.tab-lyrics-pick-chips {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.tab-ly-pick-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.tab-ly-pick-btn .ic {
+  width: 13px;
+  height: 13px;
+}
+
+.mstudio-page {
+  max-width: 1120px;
+}
+.mstudio-console {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.mstudio-tabs {
+  margin-bottom: 2px;
+}
+.mstudio-card {
+  border-radius: 20px !important;
+  background: var(--panel-card) !important;
+  border: 1px solid var(--glass-brd) !important;
+  box-shadow: var(--lg-surface-shadow) !important;
+}
+.mstudio-subcard {
+  border-radius: 14px !important;
+  background: var(--bg3) !important;
+  border: 1px solid var(--glass-brd) !important;
+}
+.mstudio-page .dj-slider,
+.mstudio-page .eq-slider,
+.mstudio-page .eq-speed-slider,
+.mstudio-page .automix-duration-slider {
+  accent-color: var(--accent);
+}
+body.liquid-glass-ui.theme-light .stat-card {
+  background: rgba(255, 255, 255, 0.90) !important;
+  border-color: rgba(15, 23, 42, 0.10) !important;
+  box-shadow: 0 8px 24px rgba(15, 23, 42, 0.06) !important;
+}
+body.liquid-glass-ui.theme-light .tab-lyrics-stage-box {
+  background: linear-gradient(155deg, color-mix(in srgb, var(--accent) 20%, #0f172a), #0b1120);
+  color: #f8fafc;
 }

@@ -117,6 +117,8 @@ const DEFAULTS = () => ({
     djReverbPreset: 'off',
     djReverbLevel: 0.25,
     eqModalTab: 'dj',
+    mstudioTab: 'dj',
+    cloudSavedTracks: [],
     sidebarCollapsed: false,
     audioQuality: 'auto',
     preCacheCount: 5
@@ -251,6 +253,8 @@ function load() {
   }
   if (!['dark', 'light'].includes(data.settings.themeMode)) data.settings.themeMode = 'dark';
   if (!['music', 'offline'].includes(data.settings.contentFilter)) data.settings.contentFilter = 'music';
+  if (!['dj', 'eq', 'automix'].includes(data.settings.mstudioTab)) data.settings.mstudioTab = 'dj';
+  if (!Array.isArray(data.settings.cloudSavedTracks)) data.settings.cloudSavedTracks = [];
   data.settings.hudOverlayEnabled = !!data.settings.hudOverlayEnabled;
   data.settings.lyricsRomanization = !!data.settings.lyricsRomanization;
   data.settings.lyricsTranslation = !!data.settings.lyricsTranslation;
@@ -311,6 +315,17 @@ function mutate(p) {
       const i = d.favorites.findIndex(t => sameTrack(t, p.track));
       if (i >= 0) d.favorites.splice(i, 1);
       else d.favorites.unshift(clean(p.track));
+      break;
+    }
+    case 'saved.add': {
+      if (p.track && p.track.id) {
+        if (!Array.isArray(d.settings.cloudSavedTracks)) d.settings.cloudSavedTracks = [];
+        const entry = { ...clean(p.track), savedAt: Number(p.track.savedAt) || Date.now() };
+        d.settings.cloudSavedTracks = [
+          entry,
+          ...d.settings.cloudSavedTracks.filter(x => x && x.id !== entry.id)
+        ].slice(0, 250);
+      }
       break;
     }
     case 'playlist.create':
@@ -391,6 +406,19 @@ function mutate(p) {
       if ('djReverbPreset' in patch && ['off', 'studio', 'club', 'arena'].includes(patch.djReverbPreset)) d.settings.djReverbPreset = patch.djReverbPreset;
       if ('djReverbLevel' in patch) d.settings.djReverbLevel = Math.max(0, Math.min(0.6, Number(patch.djReverbLevel) ?? 0.25));
       if ('eqModalTab' in patch && ['dj', 'eq', 'automix'].includes(patch.eqModalTab)) d.settings.eqModalTab = patch.eqModalTab;
+      if ('mstudioTab' in patch && ['dj', 'eq', 'automix'].includes(patch.mstudioTab)) d.settings.mstudioTab = patch.mstudioTab;
+      if ('cloudSavedTracks' in patch && Array.isArray(patch.cloudSavedTracks)) {
+        const seenSaved = new Set();
+        const sanitized = [];
+        for (const t of patch.cloudSavedTracks) {
+          if (t && t.id && !seenSaved.has(t.id)) {
+            seenSaved.add(t.id);
+            sanitized.push({ ...clean(t), savedAt: Number(t.savedAt) || Date.now() });
+            if (sanitized.length >= 250) break;
+          }
+        }
+        d.settings.cloudSavedTracks = sanitized;
+      }
       if ('sidebarCollapsed' in patch) d.settings.sidebarCollapsed = !!patch.sidebarCollapsed;
       if ('discordPresence' in patch) d.settings.discordPresence = !!patch.discordPresence;
       if ('discordAppId' in patch) {

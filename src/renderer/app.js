@@ -376,6 +376,13 @@ const S = {
   offlineSummary: { items: [], totalBytes: 0, dir: '' },
   homeCarouselIdx: 0,
   homeCarouselList: [],
+  homeOnlinePool: [],
+  homeCarouselTimer: null,
+  homeCarouselPausedUntil: 0,
+  homeDailyDateKey: '',
+  newInfinite: null,
+  mstudioTab: 'dj',
+  mstudioVuRaf: 0,
   libraryTab: 'offline',
   libraryLayout: 'list',
   quickSearchOpen: false,
@@ -517,7 +524,7 @@ async function boot() {
       window.api.on('hud:state-changed', (p) => {
         S.hudOpen = !!(p && p.open);
         $('#btnHudToggle')?.classList.toggle('active', S.hudOpen);
-        if (S.hudOpen) syncHudOverlay(true);
+        if (S.hudOpen) { syncHudOverlay(true); setTimeout(() => syncHudOverlay(true), 260); }
       });
       window.api.on('updates:available', (info) => {
         if (info && info.manual) {
@@ -539,6 +546,13 @@ async function boot() {
           S.user = userPayload.user;
           if (userPayload.sync) S.syncStatus = userPayload.sync;
           updateAuthButtonUi();
+    if (settings().hudOverlayEnabled && window.api) {
+      call('hud:toggle', { enable: true }).then(() => {
+        S.hudOpen = true;
+        $('#btnHudToggle')?.classList.toggle('active', true);
+        setTimeout(() => syncHudOverlay(true), 250);
+      }).catch(() => {});
+    }
           if (S.view === 'settings') updateSettingsAccountUi();
         }
       });
@@ -573,6 +587,11 @@ async function boot() {
       });
       window.api.on('window:fullscreen-changed', (payload) => {
         syncFullscreenButtonUi(payload && payload.fullscreen);
+      });
+      window.api.on('window:mini-changed', (payload) => {
+        const isMini = !!(payload && payload.mini);
+        document.body.classList.toggle('mini-mode', isMini);
+        $('#pb-mini')?.classList.toggle('on', isMini);
       });
       window.api.on('power:resume', () => {
         resumeAllAudioContexts();
@@ -774,8 +793,9 @@ function buildShell() {
           ${S.themeMode === 'light' ? icon('moon') : icon('sun')}<span>${S.themeMode === 'light' ? 'Light' : 'Dark'}</span>
         </button>
         <button id="tbAuthBtn" class="topbar-auth-btn" data-action="open-auth-modal" title="Account &amp; Cloud Sync">
-          <div class="topbar-auth-avatar">${icon('user')}</div>
+          <div id="tbAuthAvatar" class="topbar-auth-avatar">${icon('user')}</div>
           <span id="tbAuthName" class="topbar-auth-name">${esc((S.user && (S.user.name || S.user.email)) || 'Sign In')}</span>
+          <span id="tbSyncDot" class="topbar-sync-dot idle" title="Cloud Sync Status"></span>
         </button>
         <div class="win-ctrl-group">
           <button id="winMinBtn" class="win-ctrl-btn" data-action="win-minimize" title="Minimize">─</button>
@@ -801,7 +821,7 @@ function buildShell() {
       <button class="navbtn" data-nav="home" title="Home">${icon('home')}<span class="nav-label">Home</span></button>
       <button class="navbtn" data-nav="new" title="New &amp; Discovery">${icon('sparkles')}<span class="nav-label">New</span></button>
       <button class="navbtn" data-nav="lyrics" title="Lyrics Stage">${icon('lyrics')}<span class="nav-label">Lyrics</span></button>
-      <button class="navbtn" data-nav="automix" title="AutoMix Studio">${icon('automix')}<span class="nav-label">AutoMix</span></button>
+      <button class="navbtn" data-nav="automix" title="Mstudio (8D Spatial, EQ &amp; AutoMix)">${icon('dj')}<span class="nav-label">Mstudio</span><span id="navDjBadge" class="nav-dj-badge hidden"></span></button>
       <button class="navbtn" data-nav="library" title="Library &amp; Offline">${icon('library')}<span class="nav-label">Library</span></button>
     </nav>
     <div class="pl-head">
@@ -813,7 +833,6 @@ function buildShell() {
     </div>
     <div id="plList"></div>
     <div class="sidebar-footer-utils">
-      <button class="navbtn" data-action="open-eq" title="Live DJ &amp; 8D Audio Studio">${icon('dj')}<span class="nav-label">8D &amp; DJ Studio</span><span id="navDjBadge" class="nav-dj-badge hidden"></span></button>
       <button class="navbtn" data-nav="stats" title="Listening Stats">${icon('stats')}<span class="nav-label">Stats</span></button>
       <button class="navbtn" data-nav="settings" title="Settings">${icon('settings')}<span class="nav-label">Settings</span></button>
     </div>`;
@@ -1539,7 +1558,7 @@ const VIEW_LABELS = {
   home: 'Home',
   new: 'New',
   lyrics: 'Lyrics',
-  automix: 'AutoMix',
+  automix: 'Mstudio',
   library: 'Library',
   search: 'Search',
   album: 'Album',
@@ -1562,6 +1581,18 @@ function updateNavActive() {
   const tbCrumb = $('#titlebarCrumb');
   if (tbCrumb) tbCrumb.textContent = label;
   if (S.view !== 'lyrics' && S.theaterMode) toggleTheaterMode(false);
+  if (S.view !== 'home' && S.homeCarouselTimer) {
+    clearInterval(S.homeCarouselTimer);
+    S.homeCarouselTimer = null;
+  }
+  if (S.view !== 'automix') {
+    const dj = window.liveDjStudioInstance || liveDjStudioInstance;
+    if (dj && (!$('#eqModal') || $('#eqModal').classList.contains('hidden'))) dj.detachRadarCanvas();
+    if (S.mstudioVuRaf) {
+      cancelAnimationFrame(S.mstudioVuRaf);
+      S.mstudioVuRaf = 0;
+    }
+  }
   toggleMobileMenu(false);
 }
 
@@ -3624,6 +3655,7 @@ function updatePlayBtn() {
   const fsPlay = $('#fs-play');
   if (fsPlay) fsPlay.innerHTML = icon(S.playing ? 'pause' : 'play');
   if (S.view === 'home' && typeof updateHomeHeroAndCarouselDom === 'function') updateHomeHeroAndCarouselDom();
+  if (S.view === 'lyrics' && typeof renderLyricsTabMusicHeader === 'function') renderLyricsTabMusicHeader(curTrack());
   if (typeof syncHudOverlay === 'function') syncHudOverlay(true);
 }
 
@@ -6065,7 +6097,14 @@ function closeNowPlayingOverlay() {
 
 function switchFsTab(tabName) {
   S.fsTab = tabName;
-  $$('.fs-tab-btn').forEach(b => b.classList.toggle('active', b.dataset.tab === tabName));
+  if (tabName !== 'lyrics' && S.dynamicStudioOpen) {
+    setDynamicStudioOpen(false);
+  }
+  $$('.fs-tab-btn').forEach(b => {
+    const isAct = b.dataset.tab === tabName;
+    b.classList.toggle('active', isAct);
+    b.setAttribute('aria-selected', isAct ? 'true' : 'false');
+  });
   $$('.fs-tab-view').forEach(v => v.classList.toggle('active', v.id === `fs-view-${tabName}`));
   const t = curTrack();
   if (tabName === 'lyrics') {
@@ -6538,12 +6577,18 @@ const syncPresence = debounce(() => {
   });
 }, 400);
 
-async function toggleMiniMode() {
+async function toggleMiniMode(force) {
   try {
-    const isMini = await call('window:setMiniMode');
+    const payload = typeof force === 'boolean' ? { enable: force } : {};
+    const isMini = await call('window:setMiniMode', payload);
     document.body.classList.toggle('mini-mode', isMini);
     $('#pb-mini')?.classList.toggle('on', isMini);
-    toast(isMini ? 'Mini player active' : 'Full window restored');
+    const pbMiniBtn = $('#pb-mini');
+    if (pbMiniBtn) {
+      pbMiniBtn.title = isMini ? 'Return to Full App (Esc)' : 'Mini Mode (Floating Player)';
+      pbMiniBtn.setAttribute('aria-label', isMini ? 'Return to Full App' : 'Mini Mode');
+    }
+    toast(isMini ? 'Mini player active (click Full App or Esc to exit)' : 'Full window restored');
   } catch (e) {
     console.error('[mini] toggle failed:', e);
   }
@@ -7068,6 +7113,8 @@ async function loadLyrics(t) {
       if (el) el.innerHTML = '<div class="ly-load">Lyrics unavailable.</div>';
       updateFsLyricsPreview(t);
       if (S.fsTab === 'lyrics') renderFsLyrics(t);
+      if (S.view === 'lyrics') renderLyricsTabStage(t);
+      syncHudOverlay(true);
     }
   }
 }
@@ -7830,6 +7877,7 @@ function bindShellEvents() {
   // expand full-screen now playing overlay when clicking bottom playerbar song info
   $('.pb-left')?.addEventListener('click', (e) => {
     if (e.target.closest('#pb-fav')) return;
+    if (document.body.classList.contains('mini-mode')) { toggleMiniMode(false); return; }
     openNowPlayingOverlay();
   });
 
@@ -7914,6 +7962,7 @@ function bindShellEvents() {
       toggleWindowFullscreen();
     }
     else if (e.key === 'Escape') {
+      if (document.body.classList.contains('mini-mode')) { toggleMiniMode(false); return; }
       if (S.isWindowFullscreen || document.fullscreenElement) {
         if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
         if (S.isWindowFullscreen) toggleWindowFullscreen(false);
@@ -8159,12 +8208,15 @@ function onClick(e) {
     case 'home-mood': {
       const mood = el.dataset.mood || 'all';
       if (S.homeInfinite) S.homeInfinite.mood = mood;
-      renderHome();
+      if (S.newInfinite) S.newInfinite.mood = mood;
+      if (S.view === 'new') render();
+      else renderHome();
       break;
     }
     case 'home-refresh':
       S.homeQuoteOffset = (S.homeQuoteOffset || 0) + 1;
-      renderHome();
+      if (S.view === 'new') render();
+      else renderHome();
       break;
     case 'home-play-all': {
       const list = S.lists[el.dataset.list];
@@ -8261,6 +8313,24 @@ function onClick(e) {
       break;
     }
     case 'tab-ly-roman': toggleRomanizationMode(); break;
+    case 'lyrics-pick-play': {
+      const list = S.lists['lyrics-picks'] || [];
+      const idx = parseInt(el.dataset.idx, 10) || 0;
+      if (list.length) playContext(list, idx);
+      break;
+    }
+    case 'lyrics-tab-play': {
+      const t = curTrack();
+      if (t) togglePlay();
+      else {
+        const list = S.lists['lyrics-picks'] || getFilteredHomeTracks();
+        if (list.length) playContext(list, 0);
+      }
+      break;
+    }
+    case 'lyrics-tab-prev': prev(); break;
+    case 'lyrics-tab-next': next(); break;
+    case 'lyrics-tab-fav': { const t = curTrack(); if (t) { toggleFav(t); renderLyricsTabMusicHeader(t); } break; }
     case 'tab-ly-trans': {
       const t = curTrack();
       if (t) toggleTranslateLyrics(t).then(() => { if (S.view === 'lyrics') renderLyricsTabStage(t); });
@@ -8555,105 +8625,83 @@ function applySpeedAndPitch() {
   audio.preservesPitch = pitchLock;
 }
 
-function openEqModal() {
-  const modalEl = $('#eqModal');
-  if (!modalEl) return;
-  ensureDspGraph();
-  if (dspCtx && dspCtx.state === 'suspended') { dspCtx.resume().catch(() => {}); }
+function buildStudioConsoleHtml(activeTab = 'dj', opts = {}) {
+  const isPage = !!opts.isPage;
+  const s = settings();
+  const curGains = s.eq || [0,0,0,0,0,0,0,0,0,0];
+  const curPreset = s.eqPreset || 'flat';
+  const curSpeed = s.speed != null ? s.speed : 1.0;
+  const curPitchLock = s.pitchLock !== false;
+  const curAutomix = !!s.automix;
+  const curAutomixMode = s.automixMode || 'smart';
+  const curAutomixStyle = s.automixStyle || 'smart';
+  const curAutomixDuration = s.automixDuration || 'auto';
+  const cur8D = s.dj8DMode || 'off';
+  const cur8DIntensity = s.dj8DIntensity != null ? s.dj8DIntensity : 1.0;
+  const curWidth = s.djStereoWidth != null ? s.djStereoWidth : 1.0;
+  const curFilter = s.djFilter != null ? s.djFilter : 0;
+  const curBassPunch = !!s.djBassPunch;
+  const curBassBoost = s.djBassBoost != null ? s.djBassBoost : 0;
+  const curReverb = s.djReverbPreset || 'off';
+  const curReverbLvl = s.djReverbLevel != null ? s.djReverbLevel : 0.25;
 
-  const dj = getLiveDjStudio();
-  const curPreset = settings().eqPreset || 'flat';
-  const curEq = settings().eq || [0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
-  const curSpeed = settings().speed || 1.0;
-  const curPitchLock = settings().pitchLock !== false;
-  const curAutomix = settings().automix !== false;
-  const curAutomixMode = settings().automixMode || 'smart';
-  const curAutomixStyle = settings().automixStyle || 'smart';
-  const curCrossfadeDuration = settings().crossfadeDuration || 6;
-  const curAutomixDuration = settings().automixDuration || 'auto';
-
-  // DJ State
-  const cur8D = dj ? dj.orbitMode : (settings().dj8DMode || 'off');
-  const cur8DIntensity = dj ? dj.orbitIntensity : (settings().dj8DIntensity != null ? settings().dj8DIntensity : 1.0);
-  const curWidth = dj ? dj.stereoWidth : (settings().djStereoWidth != null ? settings().djStereoWidth : 1.0);
-  const curFilter = dj ? dj.djFilter : (settings().djFilter || 0.0);
-  const curBassPunch = dj ? dj.bassPunch : !!settings().djBassPunch;
-  const curBassBoost = dj ? dj.bassBoost : (settings().djBassBoost || 0.0);
-  const curReverb = dj ? dj.reverbPreset : (settings().djReverbPreset || 'off');
-  const curAzimuth = cur8D === 'off' ? 'FRONT • 0° (CENTER)' : (cur8D === 'ear2ear' ? 'EAR-TO-EAR • ACTIVE' : 'ORBIT ACTIVE');
-
-  let curTab = settings().eqModalTab || 'dj';
-
-  const presetHtml = Object.entries(EQ_PRESETS).map(([id, p]) =>
-    `<button class="eq-preset-btn ${curPreset === id ? 'active' : ''}" data-eq-preset="${id}">${esc(p.name)}</button>`
+  const presetHtml = Object.entries(EQ_PRESETS).map(([k, p]) =>
+    `<button class="eq-preset-btn ${curPreset === k ? 'active' : ''}" data-eq-preset="${k}">${p.name}</button>`
   ).join('');
 
-  const freqLabels = ['31', '62', '125', '250', '500', '1k', '2k', '4k', '8k', '16k'];
-  const slidersHtml = curEq.map((g, i) => `
+  const slidersHtml = EQ_FREQS.map((freq, i) => `
     <div class="eq-band">
-      <div class="eq-gain" id="eq-gain-${i}">${g > 0 ? '+' : ''}${g} dB</div>
+      <div class="eq-band-gain" id="eq-gain-${i}">${curGains[i] > 0 ? '+' : ''}${curGains[i]} dB</div>
       <div class="eq-slider-wrap">
-        <input type="range" class="eq-slider" min="-12" max="12" step="0.5" value="${g}" data-band="${i}">
+        <input type="range" class="eq-slider" min="-12" max="12" step="1" value="${curGains[i]}" data-band="${i}">
       </div>
-      <div class="eq-freq">${freqLabels[i]}</div>
+      <div class="eq-band-freq">${freq >= 1000 ? (freq / 1000) + 'k' : freq + 'Hz'}</div>
     </div>
   `).join('');
 
-  modalEl.innerHTML = `
-    <div class="eq-box dj-box">
-      <div class="eq-header">
-        <div class="dj-modal-title-group">
-          <div class="dj-modal-badge">${icon('dj')} LIVE DJ STUDIO</div>
-          <h3>Spatial 8D Audio, Equalizer &amp; Mix Deck</h3>
-        </div>
-        <button class="iconbtn" data-action="eq-close">${icon('close')}</button>
+  const outTrack = curTrack() || S.homeCarouselList[0] || DESKTOP_CURATED_SEED_TRACKS[0];
+  const nextIdx = S.order[S.oi + 1];
+  const inTrack = (nextIdx != null ? S.queue[nextIdx] : null) || S.homeCarouselList[1] || DESKTOP_CURATED_SEED_TRACKS[1];
+
+  return `
+    <div class="mstudio-console ${isPage ? 'is-page' : 'is-modal'}">
+      <div class="dj-tabs mstudio-tabs">
+        <button class="dj-tab-item ${activeTab === 'dj' ? 'active' : ''}" data-tab="dj">${icon('dj')} 8D &amp; Spatial Studio</button>
+        <button class="dj-tab-item ${activeTab === 'eq' ? 'active' : ''}" data-tab="eq">${icon('eq')} 10-Band EQ &amp; Speed</button>
+        <button class="dj-tab-item ${activeTab === 'automix' ? 'active' : ''}" data-tab="automix">${icon('automix')} AutoMix Deck</button>
       </div>
 
-      <div class="dj-tabs-nav">
-        <button class="dj-tab-item ${curTab === 'dj' ? 'active' : ''}" data-tab="dj">${icon('headphones')} Live DJ &amp; 8D Studio</button>
-        <button class="dj-tab-item ${curTab === 'eq' ? 'active' : ''}" data-tab="eq">${icon('eq')} 10-Band EQ &amp; Speed</button>
-        <button class="dj-tab-item ${curTab === 'automix' ? 'active' : ''}" data-tab="automix">${icon('automix')} Song Transitions</button>
-      </div>
-
-      <!-- TAB 1: LIVE DJ & 8D STUDIO -->
-      <div class="dj-tab-page ${curTab === 'dj' ? 'active' : ''}" id="tabDjPage">
-        <!-- Master Deck Status Bar -->
-        <div class="dj-top-bar">
-          <div class="dj-deck-pill">
-            <span class="dj-live-dot"></span>
-            <span class="dj-deck-title">MASTER DECK DSP</span>
+      <div class="dj-tab-page ${activeTab === 'dj' ? 'active' : ''}" id="tabDjPage">
+        <div class="dj-master-bar mstudio-card">
+          <div class="dj-master-title">
+            <span class="dj-led active"></span>
+            <span class="dj-master-label">Audio DSP &amp; 8D Spatial Engine Active</span>
           </div>
-          <div class="dj-vu-wrap" title="Real-time Stereo Output VU Meter">
-            <div class="dj-vu-channel">
-              <span class="dj-vu-ch-label">L</span>
-              <div class="dj-vu-bar"><div class="dj-vu-level" id="djVuL" style="width:0%"></div></div>
-            </div>
-            <div class="dj-vu-channel">
-              <span class="dj-vu-ch-label">R</span>
-              <div class="dj-vu-bar"><div class="dj-vu-level" id="djVuR" style="width:0%"></div></div>
-            </div>
+          <div class="dj-vu-meters">
+            <span class="dj-vu-lbl">L</span>
+            <div class="dj-vu-track"><div id="djVuL" class="dj-vu-fill"></div></div>
+            <div class="dj-vu-track"><div id="djVuR" class="dj-vu-fill"></div></div>
+            <span class="dj-vu-lbl">R</span>
           </div>
-          <div class="dj-azimuth-badge" id="djAzimuthText">${curAzimuth}</div>
         </div>
 
-        <div class="dj-main-layout">
-          <!-- Left Column: 360° Holographic Interactive Radar Canvas -->
-          <div class="dj-radar-col">
-            <div class="dj-radar-header">
-              <span class="dj-radar-title">360° BINAURAL HRTF ORBIT</span>
-              <span class="dj-radar-sub">Drag satellite or choose speed</span>
+        <div class="dj-studio-grid">
+          <div class="dj-radar-card mstudio-card">
+            <div class="dj-section-head">
+              <span>8D Spatial Orbit</span>
+              <span class="dj-azimuth-badge" id="djAzimuthText">${cur8D === 'off' ? 'Center (0 deg)' : 'Orbiting'}</span>
             </div>
-            <div class="dj-canvas-wrap">
-              <canvas id="djRadarCanvas" width="220" height="220"></canvas>
+            <div class="dj-radar-wrap">
+              <canvas id="djRadarCanvas" width="180" height="180"></canvas>
             </div>
             <div class="dj-orbit-modes">
               <button class="dj-orbit-btn ${cur8D === 'off' ? 'active' : ''}" data-8d-mode="off">Center (Off)</button>
-              <button class="dj-orbit-btn ${cur8D === 'ear2ear' ? 'active' : ''}" data-8d-mode="ear2ear">🎧 Ear-to-Ear</button>
+              <button class="dj-orbit-btn ${cur8D === 'ear2ear' ? 'active' : ''}" data-8d-mode="ear2ear">Ear-to-Ear</button>
               <button class="dj-orbit-btn ${cur8D === 'slow' ? 'active' : ''}" data-8d-mode="slow">Slow 16s</button>
               <button class="dj-orbit-btn ${cur8D === 'club' ? 'active' : ''}" data-8d-mode="club">Club 10s</button>
               <button class="dj-orbit-btn ${cur8D === 'fast' ? 'active' : ''}" data-8d-mode="fast">Hyperspace 5s</button>
             </div>
-            <div class="dj-ctrl-section" style="width:100%;margin-top:8px;padding:10px 12px;">
+            <div class="dj-ctrl-section mstudio-subcard" style="width:100%;margin-top:8px;padding:10px 12px;">
               <div class="dj-ctrl-header" style="margin-bottom:4px;">
                 <span class="dj-ctrl-name" style="font-size:11.5px;">8D Spatial Depth</span>
                 <span class="dj-ctrl-val" id="dj8DIntVal">${Math.round(cur8DIntensity * 100)}%</span>
@@ -8662,10 +8710,8 @@ function openEqModal() {
             </div>
           </div>
 
-          <!-- Right Column: DJ Mixer Controls -->
           <div class="dj-controls-col">
-            <!-- Stereo Expander -->
-            <div class="dj-ctrl-section">
+            <div class="dj-ctrl-section mstudio-card">
               <div class="dj-ctrl-header">
                 <div class="dj-ctrl-label-wrap">
                   <span class="dj-ctrl-name">Stereo Field Expander</span>
@@ -8680,11 +8726,9 @@ function openEqModal() {
                 <button class="dj-pill ${curWidth === 2.5 ? 'active' : ''}" data-width="2.5">Ultra Club 250%</button>
               </div>
               <input type="range" id="djStereoInput" class="dj-slider" min="0" max="2.5" step="0.05" value="${curWidth}">
-              <div class="dj-ctrl-desc">Converts mono &amp; narrow songs into expansive 3D stereo using Mid-Side decorrelation, Haas micro-delay, and 140Hz sub-bass centering.</div>
             </div>
 
-            <!-- DJ Filter Sweep -->
-            <div class="dj-ctrl-section">
+            <div class="dj-ctrl-section mstudio-card">
               <div class="dj-ctrl-header">
                 <span class="dj-ctrl-name">DJ Resonance Filter Sweep</span>
                 <div class="dj-filter-actions">
@@ -8693,19 +8737,18 @@ function openEqModal() {
                 </div>
               </div>
               <div class="dj-bipolar-labels">
-                <span>⏮️ Low-Pass Dub</span>
+                <span>Low-Pass Dub</span>
                 <span>Center</span>
-                <span>High-Pass Buildup ⏭️</span>
+                <span>High-Pass Buildup</span>
               </div>
               <input type="range" id="djFilterInput" class="dj-slider dj-bipolar-slider" min="-1.0" max="1.0" step="0.02" value="${curFilter}">
             </div>
 
-            <!-- Club Sub-Bass Boost Engine -->
-            <div class="dj-ctrl-section">
+            <div class="dj-ctrl-section mstudio-card">
               <div class="dj-ctrl-header">
                 <div class="dj-ctrl-label-wrap">
                   <span class="dj-ctrl-name">Club Sub-Bass Boost</span>
-                  <span class="dj-ctrl-badge">62Hz Sub + 105Hz Kick + Clarity</span>
+                  <span class="dj-ctrl-badge">62Hz Sub + 105Hz Kick</span>
                 </div>
                 <span class="dj-ctrl-val" id="djBassBoostVal">${Math.round(curBassBoost * 100)}%</span>
               </div>
@@ -8718,11 +8761,9 @@ function openEqModal() {
               <input type="range" id="djBassBoostInput" class="dj-slider" min="0" max="1" step="0.05" value="${curBassBoost}">
             </div>
 
-            <!-- Bottom Row: Bass Punch & Room Ambience -->
             <div class="dj-ctrl-row">
-              <!-- Club Bass Punch -->
-              <button id="djBassPunchBtn" class="dj-punch-btn ${curBassPunch ? 'active' : ''}">
-                <span class="dj-punch-icon">💥</span>
+              <button id="djBassPunchBtn" class="dj-punch-btn mstudio-card ${curBassPunch ? 'active' : ''}">
+                <span class="dj-punch-icon">BASS</span>
                 <div class="dj-punch-meta">
                   <span class="dj-punch-title">Club Sub-Bass Punch</span>
                   <span class="dj-punch-sub">+5.5dB @ 62Hz &amp; 105Hz</span>
@@ -8730,8 +8771,7 @@ function openEqModal() {
                 <span class="dj-punch-led ${curBassPunch ? 'on' : ''}"></span>
               </button>
 
-              <!-- DJ Room Reverb -->
-              <div class="dj-reverb-box">
+              <div class="dj-reverb-box mstudio-card">
                 <div class="dj-ctrl-header" style="margin-bottom:6px;">
                   <span class="dj-ctrl-name">Room Ambience</span>
                   <span class="dj-ctrl-val" id="djReverbVal">${curReverb === 'off' ? 'Dry' : curReverb.toUpperCase()}</span>
@@ -8742,17 +8782,23 @@ function openEqModal() {
                   <button class="dj-pill ${curReverb === 'club' ? 'active' : ''}" data-reverb="club">Club</button>
                   <button class="dj-pill ${curReverb === 'arena' ? 'active' : ''}" data-reverb="arena">Arena</button>
                 </div>
+                <div class="dj-ctrl-header" style="margin:8px 0 4px;">
+                  <span class="dj-ctrl-name" style="font-size:11px;">Reverb Wet Mix</span>
+                  <span class="dj-ctrl-val" id="djReverbLvlVal">${Math.round(curReverbLvl * 100)}%</span>
+                </div>
+                <input type="range" id="djReverbLvlInput" class="dj-slider" min="0" max="0.8" step="0.05" value="${curReverbLvl}">
               </div>
             </div>
           </div>
         </div>
       </div>
 
-      <!-- TAB 2: 10-BAND EQ & SPEED -->
-      <div class="dj-tab-page ${curTab === 'eq' ? 'active' : ''}" id="tabEqPage">
-        <div class="eq-presets">${presetHtml}</div>
-        <div class="eq-sliders">${slidersHtml}</div>
-        <div class="eq-dsp-row">
+      <div class="dj-tab-page ${activeTab === 'eq' ? 'active' : ''}" id="tabEqPage">
+        <div class="mstudio-card">
+          <div class="eq-presets">${presetHtml}</div>
+          <div class="eq-sliders">${slidersHtml}</div>
+        </div>
+        <div class="eq-dsp-row mstudio-card">
           <div class="eq-dsp-group">
             <span class="eq-dsp-label">Playback Speed</span>
             <input type="range" id="eqSpeedInput" class="eq-speed-slider" min="0.5" max="2.0" step="0.05" value="${curSpeed}">
@@ -8766,9 +8812,30 @@ function openEqModal() {
         </div>
       </div>
 
-      <!-- TAB 3: AUTOMIX & TRANSITIONS -->
-      <div class="dj-tab-page ${curTab === 'automix' ? 'active' : ''}" id="tabAutomixPage">
-        <div class="automix-section" style="margin-top:0;border-top:none;padding-top:0;">
+      <div class="dj-tab-page ${activeTab === 'automix' ? 'active' : ''}" id="tabAutomixPage">
+        <div class="am-card mstudio-card">
+          <div class="am-decks-row">
+            <div>
+              <div style="font-size:11px;font-weight:800;color:var(--muted);letter-spacing:0.08em;">OUTGOING DECK</div>
+              <div style="font-weight:800;font-size:16px;margin-top:4px;">${esc(outTrack.title)}</div>
+              <div style="font-size:12.5px;color:var(--muted);">${esc(outTrack.artist || '')}</div>
+            </div>
+            <button id="btnAutomixTest" type="button" class="hero-play-pill" data-action="automix-test-transition">
+              ${icon('automix')} <span>Test Transition</span>
+            </button>
+            <div style="text-align:right;">
+              <div style="font-size:11px;font-weight:800;color:var(--muted);letter-spacing:0.08em;">INCOMING DECK</div>
+              <div style="font-weight:800;font-size:16px;margin-top:4px;">${esc(inTrack.title)}</div>
+              <div style="font-size:12.5px;color:var(--muted);">${esc(inTrack.artist || '')}</div>
+            </div>
+          </div>
+          <div style="margin-top:14px;">
+            <canvas id="automixWaveformCanvas" class="am-waveform-canvas" width="900" height="170"></canvas>
+          </div>
+          <div id="amTestStatus" style="margin-top:8px;font-size:12.5px;color:var(--muted);">Equal-power midpoint handoff ready · 50% visual &amp; color swap</div>
+        </div>
+
+        <div class="automix-section mstudio-card" style="margin-top:0;">
           <div class="automix-header">
             <div class="automix-title">
               ${icon('automix')} Song Transitions &amp; AutoMix
@@ -8788,15 +8855,15 @@ function openEqModal() {
           </div>
           <div class="automix-style-row ${curAutomix ? '' : 'hidden'}" id="automixStyleWrap" style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:10px 0;">
             <span style="font-size:12px;font-weight:600;color:var(--muted);">Transition Style:</span>
-            <button class="dj-pill ${curAutomixStyle === 'smart' ? 'active' : ''}" data-automix-style="smart">✨ Smart DJ</button>
-            <button class="dj-pill ${curAutomixStyle === 'club' ? 'active' : ''}" data-automix-style="club">🎛️ Club Bass-Swap</button>
-            <button class="dj-pill ${curAutomixStyle === 'echo' ? 'active' : ''}" data-automix-style="echo">🌊 Echo Fade</button>
-            <button class="dj-pill ${curAutomixStyle === 'quick' ? 'active' : ''}" data-automix-style="quick">⚡ Quick Cut</button>
+            <button class="dj-pill ${curAutomixStyle === 'smart' ? 'active' : ''}" data-automix-style="smart">Smart DJ</button>
+            <button class="dj-pill ${curAutomixStyle === 'club' ? 'active' : ''}" data-automix-style="club">Club Bass-Swap</button>
+            <button class="dj-pill ${curAutomixStyle === 'echo' ? 'active' : ''}" data-automix-style="echo">Echo Fade</button>
+            <button class="dj-pill ${curAutomixStyle === 'quick' ? 'active' : ''}" data-automix-style="quick">Quick Cut</button>
           </div>
           <div class="automix-duration-row ${curAutomix ? '' : 'hidden'}" id="automixDurWrap">
             <span style="font-size:12px;font-weight:600;">Transition Duration</span>
-            <select id="modalAutomixPreset" class="fs-select" style="padding:4px 8px;border-radius:6px;background:var(--bg3);border:1px solid var(--line);color:var(--text);font-size:11.5px;font-weight:600;color-scheme:dark;">
-              <option value="auto" ${curAutomixDuration === 'auto' ? 'selected' : ''}>✨ Auto (Best Mix)</option>
+            <select id="modalAutomixPreset" class="fs-select" style="padding:4px 8px;border-radius:6px;background:var(--bg3);border:1px solid var(--line);color:var(--text);font-size:11.5px;font-weight:600;">
+              <option value="auto" ${curAutomixDuration === 'auto' ? 'selected' : ''}>Auto (Best Mix)</option>
               <option value="1" ${String(curAutomixDuration) === '1' ? 'selected' : ''}>1s (Instant)</option>
               <option value="3" ${String(curAutomixDuration) === '3' ? 'selected' : ''}>3s (Fast)</option>
               <option value="5" ${String(curAutomixDuration) === '5' ? 'selected' : ''}>5s (Quick Blend)</option>
@@ -8811,86 +8878,95 @@ function openEqModal() {
             <span id="automixDurVal" style="font-weight:700;color:var(--accent);min-width:38px;font-size:12px;">${curAutomixDuration === 'auto' ? 'Auto' : curAutomixDuration + 's'}</span>
           </div>
           <div class="automix-desc" id="automixDesc">
-            ${!curAutomix ? 'Standard continuous playback with no track overlap or fading.' : (curAutomixDuration === 'auto' ? 'Dynamic Apple Music mix: intelligently analyzes track tempos, trims outro silence, and blends with asymmetric DJ curves (4s–8.5s).' : `Apple Music DJ transition: blends tracks using asymmetric DJ loudness curves over ${curAutomixDuration}s with zero dead-air.`)}
+            ${!curAutomix ? 'Standard continuous playback with no track overlap or fading.' : (curAutomixDuration === 'auto' ? 'Dynamic Apple Music mix: intelligently analyzes track tempos, trims outro silence, and blends with asymmetric DJ curves (4s-8.5s).' : `Apple Music DJ transition: blends tracks using asymmetric DJ loudness curves over ${curAutomixDuration}s with zero dead-air.`)}
           </div>
         </div>
       </div>
-
-      <div class="eq-footer">
-        <button id="eqResetBtn" class="ghostbtn" style="padding:6px 14px;border-radius:999px;">Reset Active Tab</button>
-        <button class="primary" data-action="eq-close" style="padding:8px 20px;border-radius:999px;background:var(--accent);color:#fff;font-weight:600;">Done</button>
-      </div>
     </div>
   `;
-  modalEl.classList.remove('hidden');
+}
 
-  // Attach Radar Canvas if DJ tab is active
-  const radarCanvas = $('#djRadarCanvas', modalEl);
-  const azimuthBadge = $('#djAzimuthText', modalEl);
+function bindStudioConsole(rootEl, opts = {}) {
+  const isPage = !!opts.isPage;
+  let dj = getLiveDjStudio();
+  if (!dj) {
+    try { ensureDspGraph(); dj = getLiveDjStudio(); } catch {}
+  }
+  let curTab = opts.initialTab || settings().mstudioTab || settings().eqModalTab || 'dj';
+  const radarCanvas = $('#djRadarCanvas', rootEl);
+  const azimuthBadge = $('#djAzimuthText', rootEl);
   if (dj && radarCanvas && curTab === 'dj') {
     dj.attachRadarCanvas(radarCanvas);
-    dj.onAngleChange = (angle, text) => {
+    dj.onAngleChange = (_angle, text) => {
       if (azimuthBadge) azimuthBadge.textContent = text;
     };
   }
+  if (curTab === 'automix' || isPage) {
+    drawAutoMixCanvasPreview(0);
+  }
 
-  // Real-time VU Meter Animation Loop
-  const vuL = $('#djVuL', modalEl);
-  const vuR = $('#djVuR', modalEl);
-  function runModalVuLoop() {
-    if (!modalEl || modalEl.classList.contains('hidden')) return;
+  const vuL = $('#djVuL', rootEl);
+  const vuR = $('#djVuR', rootEl);
+  function runVuLoop() {
+    const active = isPage ? S.view === 'automix' : ($('#eqModal') && !$('#eqModal').classList.contains('hidden'));
+    if (!active) return;
     if (dj && vuL && vuR) {
       const levels = dj.getVuLevels();
       vuL.style.width = Math.round(levels.l * 100) + '%';
       vuR.style.width = Math.round(levels.r * 100) + '%';
     }
-    modalVuRaf = requestAnimationFrame(runModalVuLoop);
+    const rafId = requestAnimationFrame(runVuLoop);
+    if (isPage) S.mstudioVuRaf = rafId;
+    else modalVuRaf = rafId;
   }
-  if (modalVuRaf) cancelAnimationFrame(modalVuRaf);
-  modalVuRaf = requestAnimationFrame(runModalVuLoop);
+  if (isPage) {
+    if (S.mstudioVuRaf) cancelAnimationFrame(S.mstudioVuRaf);
+    S.mstudioVuRaf = requestAnimationFrame(runVuLoop);
+  } else {
+    if (modalVuRaf) cancelAnimationFrame(modalVuRaf);
+    modalVuRaf = requestAnimationFrame(runVuLoop);
+  }
 
-  // Tab switching
-  modalEl.querySelectorAll('.dj-tab-item').forEach(tabBtn => {
+  rootEl.querySelectorAll('.dj-tab-item').forEach(tabBtn => {
     tabBtn.addEventListener('click', () => {
       const tabId = tabBtn.dataset.tab;
       curTab = tabId;
+      S.mstudioTab = tabId;
+      settings().mstudioTab = tabId;
       settings().eqModalTab = tabId;
-      mutate({ type: 'settings.set', patch: { eqModalTab: tabId } });
-
-      modalEl.querySelectorAll('.dj-tab-item').forEach(b => b.classList.toggle('active', b === tabBtn));
-      modalEl.querySelectorAll('.dj-tab-page').forEach(p => p.classList.remove('active'));
-
+      mutate({ type: 'settings.set', patch: { mstudioTab: tabId, eqModalTab: tabId } });
+      rootEl.querySelectorAll('.dj-tab-item').forEach(b => b.classList.toggle('active', b === tabBtn));
+      rootEl.querySelectorAll('.dj-tab-page').forEach(p => p.classList.remove('active'));
       if (tabId === 'dj') {
-        $('#tabDjPage', modalEl)?.classList.add('active');
+        $('#tabDjPage', rootEl)?.classList.add('active');
         if (dj && radarCanvas) {
           dj.attachRadarCanvas(radarCanvas);
-          dj.onAngleChange = (angle, text) => {
-            if (azimuthBadge) azimuthBadge.textContent = text;
-          };
+          dj.onAngleChange = (_angle, text) => { if (azimuthBadge) azimuthBadge.textContent = text; };
         }
       } else if (tabId === 'eq') {
-        $('#tabEqPage', modalEl)?.classList.add('active');
+        $('#tabEqPage', rootEl)?.classList.add('active');
         if (dj) dj.detachRadarCanvas();
       } else if (tabId === 'automix') {
-        $('#tabAutomixPage', modalEl)?.classList.add('active');
+        $('#tabAutomixPage', rootEl)?.classList.add('active');
         if (dj) dj.detachRadarCanvas();
+        drawAutoMixCanvasPreview(0);
       }
+      if (typeof opts.onTabChange === 'function') opts.onTabChange(tabId);
     });
   });
 
-  // DJ Tab Events: 8D Modes & Intensity
-  modalEl.querySelectorAll('.dj-orbit-btn').forEach(btn => {
+  rootEl.querySelectorAll('.dj-orbit-btn').forEach(btn => {
     btn.addEventListener('click', () => {
       const mode = btn.dataset['8dMode'];
-      modalEl.querySelectorAll('.dj-orbit-btn').forEach(b => b.classList.toggle('active', b === btn));
+      rootEl.querySelectorAll('.dj-orbit-btn').forEach(b => b.classList.toggle('active', b === btn));
       if (dj) dj.set8DMode(mode);
       settings().dj8DMode = mode;
       mutate({ type: 'settings.set', patch: { dj8DMode: mode } });
       updateEqBadge();
     });
   });
-  const intInput = $('#dj8DIntInput', modalEl);
-  const intVal = $('#dj8DIntVal', modalEl);
+  const intInput = $('#dj8DIntInput', rootEl);
+  const intVal = $('#dj8DIntVal', rootEl);
   if (intInput && intVal) {
     intInput.addEventListener('input', (e) => {
       const val = parseFloat(e.target.value);
@@ -8901,13 +8977,12 @@ function openEqModal() {
     });
   }
 
-  // DJ Tab Events: Club Sub-Bass Boost
-  const bassBoostInput = $('#djBassBoostInput', modalEl);
-  const bassBoostVal = $('#djBassBoostVal', modalEl);
-  modalEl.querySelectorAll('.dj-bass-pills .dj-pill').forEach(pill => {
+  const bassBoostInput = $('#djBassBoostInput', rootEl);
+  const bassBoostVal = $('#djBassBoostVal', rootEl);
+  rootEl.querySelectorAll('.dj-bass-pills .dj-pill').forEach(pill => {
     pill.addEventListener('click', () => {
       const b = parseFloat(pill.dataset.bass);
-      modalEl.querySelectorAll('.dj-bass-pills .dj-pill').forEach(p => p.classList.toggle('active', p === pill));
+      rootEl.querySelectorAll('.dj-bass-pills .dj-pill').forEach(p => p.classList.toggle('active', p === pill));
       if (bassBoostInput) bassBoostInput.value = b;
       if (bassBoostVal) bassBoostVal.textContent = Math.round(b * 100) + '%';
       if (dj) dj.setBassBoost(b);
@@ -8920,7 +8995,7 @@ function openEqModal() {
     bassBoostInput.addEventListener('input', (e) => {
       const b = parseFloat(e.target.value);
       bassBoostVal.textContent = Math.round(b * 100) + '%';
-      modalEl.querySelectorAll('.dj-bass-pills .dj-pill').forEach(p => {
+      rootEl.querySelectorAll('.dj-bass-pills .dj-pill').forEach(p => {
         p.classList.toggle('active', Math.abs(parseFloat(p.dataset.bass) - b) < 0.04);
       });
       if (dj) dj.setBassBoost(b);
@@ -8930,123 +9005,124 @@ function openEqModal() {
     });
   }
 
-  // DJ Tab Events: Stereo Width Slider and Pills
-  const stereoInput = $('#djStereoInput', modalEl);
-  const stereoVal = $('#djStereoVal', modalEl);
-  modalEl.querySelectorAll('.dj-stereo-pills .dj-pill').forEach(pill => {
+  const stInput = $('#djStereoInput', rootEl);
+  const stVal = $('#djStereoVal', rootEl);
+  rootEl.querySelectorAll('.dj-stereo-pills .dj-pill').forEach(pill => {
     pill.addEventListener('click', () => {
       const w = parseFloat(pill.dataset.width);
-      modalEl.querySelectorAll('.dj-stereo-pills .dj-pill').forEach(p => p.classList.toggle('active', p === pill));
-      if (stereoInput) stereoInput.value = w;
-      if (stereoVal) stereoVal.textContent = Math.round(w * 100) + '%';
+      rootEl.querySelectorAll('.dj-stereo-pills .dj-pill').forEach(p => p.classList.toggle('active', p === pill));
+      if (stInput) stInput.value = w;
+      if (stVal) stVal.textContent = Math.round(w * 100) + '%';
       if (dj) dj.applyStereoWidth(w);
       settings().djStereoWidth = w;
       mutate({ type: 'settings.set', patch: { djStereoWidth: w } });
-      updateEqBadge();
     });
   });
-  if (stereoInput && stereoVal) {
-    stereoInput.addEventListener('input', (e) => {
+  if (stInput && stVal) {
+    stInput.addEventListener('input', (e) => {
       const w = parseFloat(e.target.value);
-      stereoVal.textContent = Math.round(w * 100) + '%';
-      modalEl.querySelectorAll('.dj-stereo-pills .dj-pill').forEach(p => {
+      stVal.textContent = Math.round(w * 100) + '%';
+      rootEl.querySelectorAll('.dj-stereo-pills .dj-pill').forEach(p => {
         p.classList.toggle('active', Math.abs(parseFloat(p.dataset.width) - w) < 0.05);
       });
       if (dj) dj.applyStereoWidth(w);
       settings().djStereoWidth = w;
       mutate({ type: 'settings.set', patch: { djStereoWidth: w } });
-      updateEqBadge();
     });
   }
 
-  // DJ Tab Events: Filter Sweep Slider & Reset
-  const filterInput = $('#djFilterInput', modalEl);
-  const filterVal = $('#djFilterVal', modalEl);
-  const filterReset = $('#djFilterReset', modalEl);
-  function renderFilterText(f) {
-    if (Math.abs(f) < 0.03) return 'Center (Flat)';
-    if (f < 0) return `Low-Pass ${Math.round(f * 100)}%`;
-    return `High-Pass +${Math.round(f * 100)}%`;
-  }
-  if (filterInput && filterVal) {
-    filterInput.addEventListener('input', (e) => {
-      const f = parseFloat(e.target.value);
-      filterVal.textContent = renderFilterText(f);
-      if (dj) dj.applyDjFilter(f);
-      settings().djFilter = f;
-      mutate({ type: 'settings.set', patch: { djFilter: f } });
-      updateEqBadge();
+  const fltInput = $('#djFilterInput', rootEl);
+  const fltVal = $('#djFilterVal', rootEl);
+  const fltReset = $('#djFilterReset', rootEl);
+  const updateFltText = (v) => {
+    if (!fltVal) return;
+    fltVal.textContent = Math.abs(v) < 0.03 ? 'Center (Flat)' : (v < 0 ? 'Low-Pass ' + Math.round(v * 100) + '%' : 'High-Pass +' + Math.round(v * 100) + '%');
+  };
+  if (fltInput) {
+    fltInput.addEventListener('input', (e) => {
+      const v = parseFloat(e.target.value);
+      updateFltText(v);
+      if (dj) dj.applyDjFilter(v);
+      settings().djFilter = v;
+      mutate({ type: 'settings.set', patch: { djFilter: v } });
     });
   }
-  if (filterReset && filterInput && filterVal) {
-    filterReset.addEventListener('click', () => {
-      filterInput.value = 0;
-      filterVal.textContent = 'Center (Flat)';
+  if (fltReset && fltInput) {
+    fltReset.addEventListener('click', () => {
+      fltInput.value = 0;
+      updateFltText(0);
       if (dj) dj.applyDjFilter(0);
       settings().djFilter = 0;
       mutate({ type: 'settings.set', patch: { djFilter: 0 } });
+    });
+  }
+
+  const punchBtn = $('#djBassPunchBtn', rootEl);
+  if (punchBtn) {
+    punchBtn.addEventListener('click', () => {
+      const next = !settings().djBassPunch;
+      punchBtn.classList.toggle('active', next);
+      punchBtn.querySelector('.dj-punch-led')?.classList.toggle('on', next);
+      if (dj) dj.setBassPunch(next);
+      settings().djBassPunch = next;
+      mutate({ type: 'settings.set', patch: { djBassPunch: next } });
       updateEqBadge();
     });
   }
 
-  // DJ Tab Events: Sub-Bass Punch
-  const bassPunchBtn = $('#djBassPunchBtn', modalEl);
-  if (bassPunchBtn) {
-    bassPunchBtn.addEventListener('click', () => {
-      const nextPunch = !(dj ? dj.bassPunch : !!settings().djBassPunch);
-      bassPunchBtn.classList.toggle('active', nextPunch);
-      const led = bassPunchBtn.querySelector('.dj-punch-led');
-      if (led) led.classList.toggle('on', nextPunch);
-      if (dj) dj.setBassPunch(nextPunch);
-      settings().djBassPunch = nextPunch;
-      mutate({ type: 'settings.set', patch: { djBassPunch: nextPunch } });
-      updateEqBadge();
-    });
-  }
-
-  // DJ Tab Events: Room Ambience Reverb
-  const reverbVal = $('#djReverbVal', modalEl);
-  modalEl.querySelectorAll('.dj-reverb-pills .dj-pill').forEach(pill => {
+  const revVal = $('#djReverbVal', rootEl);
+  const revLvlInput = $('#djReverbLvlInput', rootEl);
+  const revLvlVal = $('#djReverbLvlVal', rootEl);
+  rootEl.querySelectorAll('.dj-reverb-pills .dj-pill').forEach(pill => {
     pill.addEventListener('click', () => {
-      const r = pill.dataset.reverb;
-      modalEl.querySelectorAll('.dj-reverb-pills .dj-pill').forEach(p => p.classList.toggle('active', p === pill));
-      if (reverbVal) reverbVal.textContent = r === 'off' ? 'Dry' : r.toUpperCase();
-      if (dj) dj.applyReverb(r, 0.25);
-      settings().djReverbPreset = r;
-      mutate({ type: 'settings.set', patch: { djReverbPreset: r } });
-      updateEqBadge();
+      const preset = pill.dataset.reverb;
+      rootEl.querySelectorAll('.dj-reverb-pills .dj-pill').forEach(p => p.classList.toggle('active', p === pill));
+      if (revVal) revVal.textContent = preset === 'off' ? 'Dry' : preset.toUpperCase();
+      const lvl = settings().djReverbLevel != null ? settings().djReverbLevel : 0.25;
+      if (dj) dj.applyReverb(preset, lvl);
+      settings().djReverbPreset = preset;
+      mutate({ type: 'settings.set', patch: { djReverbPreset: preset } });
     });
   });
+  if (revLvlInput && revLvlVal) {
+    revLvlInput.addEventListener('input', (e) => {
+      const lvl = parseFloat(e.target.value);
+      revLvlVal.textContent = Math.round(lvl * 100) + '%';
+      const preset = settings().djReverbPreset || 'off';
+      if (dj) dj.applyReverb(preset, lvl);
+      settings().djReverbLevel = lvl;
+      mutate({ type: 'settings.set', patch: { djReverbLevel: lvl } });
+    });
+  }
 
-  // EQ Sliders & Presets
-  modalEl.querySelectorAll('.eq-slider').forEach(sl => {
+  rootEl.querySelectorAll('.eq-slider').forEach(sl => {
     sl.addEventListener('input', (e) => {
-      const idx = +e.target.dataset.band;
-      const val = parseFloat(e.target.value);
-      const gainLabel = $(`#eq-gain-${idx}`, modalEl);
+      const idx = parseInt(e.target.dataset.band, 10);
+      const val = parseInt(e.target.value, 10);
+      const gainLabel = $(`#eq-gain-${idx}`, rootEl);
       if (gainLabel) gainLabel.textContent = `${val > 0 ? '+' : ''}${val} dB`;
       const gains = [...(settings().eq || [0,0,0,0,0,0,0,0,0,0])];
       gains[idx] = val;
       settings().eq = gains;
       settings().eqPreset = 'custom';
-      modalEl.querySelectorAll('.eq-preset-btn').forEach(b => b.classList.remove('active'));
+      rootEl.querySelectorAll('.eq-preset-btn').forEach(b => b.classList.remove('active'));
       applyEqGains(gains);
       mutate({ type: 'settings.set', patch: { eq: gains, eqPreset: 'custom' } });
     });
   });
 
-  modalEl.querySelectorAll('.eq-preset-btn').forEach(btn => {
+  rootEl.querySelectorAll('.eq-preset-btn').forEach(btn => {
     btn.addEventListener('click', () => {
       const pId = btn.dataset.eqPreset;
       const preset = EQ_PRESETS[pId];
       if (!preset) return;
-      modalEl.querySelectorAll('.eq-preset-btn').forEach(b => b.classList.toggle('active', b === btn));
+      rootEl.querySelectorAll('.eq-preset-btn').forEach(b => b.classList.toggle('active', b === btn));
       const gains = [...preset.gains];
       settings().eq = gains;
       settings().eqPreset = pId;
-      modalEl.querySelectorAll('.eq-slider').forEach((sl, i) => {
+      rootEl.querySelectorAll('.eq-slider').forEach((sl, i) => {
         sl.value = gains[i];
-        const gainLabel = $(`#eq-gain-${i}`, modalEl);
+        const gainLabel = $(`#eq-gain-${i}`, rootEl);
         if (gainLabel) gainLabel.textContent = `${gains[i] > 0 ? '+' : ''}${gains[i]} dB`;
       });
       applyEqGains(gains);
@@ -9054,8 +9130,8 @@ function openEqModal() {
     });
   });
 
-  const spdInput = $('#eqSpeedInput', modalEl);
-  const spdVal = $('#eqSpeedVal', modalEl);
+  const spdInput = $('#eqSpeedInput', rootEl);
+  const spdVal = $('#eqSpeedVal', rootEl);
   if (spdInput && spdVal) {
     spdInput.addEventListener('input', (e) => {
       const val = parseFloat(e.target.value);
@@ -9065,7 +9141,7 @@ function openEqModal() {
       mutate({ type: 'settings.set', patch: { speed: val } });
     });
   }
-  const spdReset = $('#eqSpeedReset', modalEl);
+  const spdReset = $('#eqSpeedReset', rootEl);
   if (spdReset && spdInput && spdVal) {
     spdReset.addEventListener('click', () => {
       spdInput.value = 1.0;
@@ -9075,8 +9151,7 @@ function openEqModal() {
       mutate({ type: 'settings.set', patch: { speed: 1.0 } });
     });
   }
-
-  const pLock = $('#eqPitchLock', modalEl);
+  const pLock = $('#eqPitchLock', rootEl);
   if (pLock) {
     pLock.addEventListener('change', (e) => {
       settings().pitchLock = !!e.target.checked;
@@ -9085,12 +9160,12 @@ function openEqModal() {
     });
   }
 
-  // Automix Section
-  const durWrap = $('#automixDurWrap', modalEl);
-  const durPreset = $('#modalAutomixPreset', modalEl);
-  const durInput = $('#automixDurInput', modalEl);
-  const durVal = $('#automixDurVal', modalEl);
-  const descEl = $('#automixDesc', modalEl);
+  const durWrap = $('#automixDurWrap', rootEl);
+  const durPreset = $('#modalAutomixPreset', rootEl);
+  const durInput = $('#automixDurInput', rootEl);
+  const durVal = $('#automixDurVal', rootEl);
+  const descEl = $('#automixDesc', rootEl);
+  const styleWrap = $('#automixStyleWrap', rootEl);
 
   function updateAutomixDesc() {
     if (!descEl) return;
@@ -9100,28 +9175,27 @@ function openEqModal() {
     }
     const dur = settings().automixDuration;
     if (!dur || dur === 'auto') {
-      descEl.textContent = 'Dynamic Apple Music mix: intelligently analyzes track tempos, trims outro silence, and blends with asymmetric DJ curves (4s–8.5s).';
+      descEl.textContent = 'Dynamic Apple Music mix: intelligently analyzes track tempos, trims outro silence, and blends with asymmetric DJ curves (4s-8.5s).';
     } else {
       descEl.textContent = `Apple Music DJ transition: blends tracks using asymmetric DJ loudness curves over ${dur}s with zero dead-air.`;
     }
   }
 
-  const styleWrap = $('#automixStyleWrap', modalEl);
-  modalEl.querySelectorAll('.automix-mode-btn').forEach(btn => {
+  rootEl.querySelectorAll('.automix-mode-btn').forEach(btn => {
     btn.addEventListener('click', () => {
       const mode = btn.dataset.automixMode;
-      modalEl.querySelectorAll('.automix-mode-btn').forEach(b => b.classList.toggle('active', b === btn));
+      rootEl.querySelectorAll('.automix-mode-btn').forEach(b => b.classList.toggle('active', b === btn));
       if (mode === 'off') {
         settings().automix = false;
-        if (durWrap) durWrap.classList.add('hidden');
-        if (styleWrap) styleWrap.classList.add('hidden');
+        durWrap?.classList.add('hidden');
+        styleWrap?.classList.add('hidden');
         updateAutomixDesc();
         mutate({ type: 'settings.set', patch: { automix: false } });
       } else {
         settings().automix = true;
         settings().automixMode = mode;
-        if (durWrap) durWrap.classList.remove('hidden');
-        if (styleWrap) styleWrap.classList.remove('hidden');
+        durWrap?.classList.remove('hidden');
+        styleWrap?.classList.remove('hidden');
         updateAutomixDesc();
         mutate({ type: 'settings.set', patch: { automix: true, automixMode: mode } });
       }
@@ -9129,10 +9203,10 @@ function openEqModal() {
     });
   });
 
-  modalEl.querySelectorAll('[data-automix-style]').forEach(btn => {
+  rootEl.querySelectorAll('[data-automix-style]').forEach(btn => {
     btn.addEventListener('click', () => {
       const st = btn.dataset.automixStyle;
-      modalEl.querySelectorAll('[data-automix-style]').forEach(b => b.classList.toggle('active', b === btn));
+      rootEl.querySelectorAll('[data-automix-style]').forEach(b => b.classList.toggle('active', b === btn));
       settings().automixStyle = st;
       mutate({ type: 'settings.set', patch: { automixStyle: st } });
     });
@@ -9157,25 +9231,21 @@ function openEqModal() {
       updateShuffleRepeatBtns();
     });
   }
-
   if (durInput && durVal) {
     durInput.addEventListener('input', (e) => {
       const secs = Math.round(parseFloat(e.target.value));
       durVal.textContent = secs + 's';
       settings().automixDuration = secs;
       settings().crossfadeDuration = secs;
-      if (durPreset) {
-        durPreset.value = [1, 3, 5, 6, 8, 10, 12, 15].includes(secs) ? String(secs) : 'custom';
-      }
+      if (durPreset) durPreset.value = [1, 3, 5, 6, 8, 10, 12, 15].includes(secs) ? String(secs) : 'custom';
       updateAutomixDesc();
       mutate({ type: 'settings.set', patch: { automixDuration: secs, crossfadeDuration: secs } });
       updateShuffleRepeatBtns();
     });
   }
 
-  const rstBtn = $('#eqResetBtn', modalEl);
-  if (rstBtn) {
-    rstBtn.addEventListener('click', () => {
+  return {
+    resetActiveTab() {
       if (curTab === 'dj') {
         if (dj) {
           dj.set8DMode('off');
@@ -9193,27 +9263,54 @@ function openEqModal() {
         settings().djBassPunch = false;
         settings().djBassBoost = 0.0;
         settings().djReverbPreset = 'off';
-        mutate({ type: 'settings.set', patch: { dj8DMode: 'off', dj8DIntensity: 1.0, djStereoWidth: 1.0, djFilter: 0, djBassPunch: false, djBassBoost: 0.0, djReverbPreset: 'off' } });
-        openEqModal(); // re-render tab
+        settings().djReverbLevel = 0.25;
+        mutate({ type: 'settings.set', patch: { dj8DMode: 'off', dj8DIntensity: 1.0, djStereoWidth: 1.0, djFilter: 0, djBassPunch: false, djBassBoost: 0.0, djReverbPreset: 'off', djReverbLevel: 0.25 } });
+        if (isPage) renderAutoMixTabView();
+        else openEqModal();
       } else if (curTab === 'eq') {
-        const flatBtn = modalEl.querySelector('[data-eq-preset="flat"]');
-        if (flatBtn) flatBtn.click();
+        rootEl.querySelector('[data-eq-preset="flat"]')?.click();
       } else if (curTab === 'automix') {
-        const smartBtn = modalEl.querySelector('[data-automix-mode="smart"]');
-        if (smartBtn) smartBtn.click();
+        rootEl.querySelector('[data-automix-mode="smart"]')?.click();
       }
       updateEqBadge();
-    });
-  }
+    }
+  };
+}
 
+function openEqModal() {
+  const modalEl = $('#eqModal');
+  if (!modalEl) return;
+  const curTab = settings().eqModalTab || settings().mstudioTab || 'dj';
+  modalEl.innerHTML = `
+    <div class="eq-box dj-studio-box">
+      <div class="eq-header">
+        <h3>${icon('dj')} Mstudio &amp; Sound Engine</h3>
+        <div style="display:flex;align-items:center;gap:8px;">
+          <button id="eqOpenMstudioBtn" class="ghostbtn" style="padding:5px 12px;font-size:12px;">Open Mstudio</button>
+          <button class="iconbtn" data-action="eq-close">${icon('close')}</button>
+        </div>
+      </div>
+      ${buildStudioConsoleHtml(curTab, { isPage: false })}
+      <div class="eq-footer">
+        <button id="eqResetBtn" class="ghostbtn" style="padding:6px 14px;border-radius:999px;">Reset Active Tab</button>
+        <button class="primary" data-action="eq-close" style="padding:8px 20px;border-radius:999px;background:var(--accent);color:var(--accent-contrast);font-weight:700;">Done</button>
+      </div>
+    </div>
+  `;
+  modalEl.classList.remove('hidden');
+  const controller = bindStudioConsole(modalEl, { isPage: false, initialTab: curTab });
+  $('#eqOpenMstudioBtn', modalEl)?.addEventListener('click', () => {
+    modalEl.classList.add('hidden');
+    if (modalVuRaf) { cancelAnimationFrame(modalVuRaf); modalVuRaf = 0; }
+    go('automix');
+  });
+  $('#eqResetBtn', modalEl)?.addEventListener('click', () => controller.resetActiveTab());
   modalEl.onclick = (e) => {
     if (e.target === modalEl || e.target.closest('[data-action="eq-close"]')) {
       modalEl.classList.add('hidden');
-      if (dj) dj.detachRadarCanvas();
-      if (modalVuRaf) {
-        cancelAnimationFrame(modalVuRaf);
-        modalVuRaf = 0;
-      }
+      const dj = getLiveDjStudio();
+      if (dj && S.view !== 'automix') dj.detachRadarCanvas();
+      if (modalVuRaf) { cancelAnimationFrame(modalVuRaf); modalVuRaf = 0; }
       updateEqBadge();
     }
   };
@@ -9354,27 +9451,45 @@ function openImportModal() {
 
 // ---------- User Accounts & Cloud Sync ----------
 function updateAuthButtonUi() {
-  const btn = $('#topbarAuthBtn');
-  const avatar = $('#topbarAuthAvatar');
-  const nameEl = $('#topbarAuthName');
-  const dot = $('#topbarSyncDot');
-  if (!btn || !avatar || !nameEl || !dot) return;
-
+  const targets = [
+    { btn: $('#tbAuthBtn'), avatar: $('#tbAuthAvatar'), nameEl: $('#tbAuthName'), dot: $('#tbSyncDot') },
+    { btn: $('#topbarAuthBtn'), avatar: $('#topbarAuthAvatar'), nameEl: $('#topbarAuthName'), dot: $('#topbarSyncDot') }
+  ];
   const st = S.syncStatus || { status: 'idle' };
-  dot.className = 'topbar-sync-dot ' + (st.status || 'idle');
+  const isSignedIn = !!(S.user && (S.user.email || S.user.id));
 
-  if (S.user && S.user.email) {
-    const initial = (S.user.name || S.user.email)[0].toUpperCase();
-    avatar.textContent = initial;
-    avatar.classList.add('has-letter');
-    nameEl.textContent = S.user.name || S.user.email.split('@')[0];
-    const statusLabel = st.status === 'synced' ? 'Synced with cloud' : (st.status === 'syncing' ? 'Syncing...' : (st.status === 'offline' ? 'Offline' : 'Error'));
-    btn.title = `Signed in as ${S.user.email} (${statusLabel})`;
-  } else {
-    avatar.innerHTML = icon('user');
-    avatar.classList.remove('has-letter');
-    nameEl.textContent = 'Sign In';
-    btn.title = 'Account & Cloud Sync (Sign In)';
+  for (const { btn, avatar, nameEl, dot } of targets) {
+    if (!btn || !avatar || !nameEl) continue;
+    if (dot) dot.className = 'topbar-sync-dot ' + (st.status || 'idle');
+    btn.classList.toggle('signed-in', isSignedIn);
+
+    if (isSignedIn) {
+      const displayName = S.user.name || (S.user.email ? S.user.email.split('@')[0] : 'Account');
+      const initial = displayName[0].toUpperCase();
+      const avatarUrl = S.user.avatarUrl || '';
+      if (avatarUrl) {
+        avatar.innerHTML = `<img class="auth-avatar-img" src="${esc(avatarUrl)}" alt="${esc(displayName)}">`;
+        const imgEl = avatar.querySelector('img');
+        if (imgEl) {
+          imgEl.onerror = () => {
+            avatar.textContent = initial;
+            avatar.classList.add('has-letter');
+          };
+        }
+        avatar.classList.remove('has-letter');
+      } else {
+        avatar.textContent = initial;
+        avatar.classList.add('has-letter');
+      }
+      nameEl.textContent = displayName;
+      const statusLabel = st.status === 'synced' ? 'Synced with cloud' : (st.status === 'syncing' ? 'Syncing...' : (st.status === 'offline' ? 'Offline' : 'Ready'));
+      btn.title = `Signed in as ${S.user.email || displayName} (${statusLabel})`;
+    } else {
+      avatar.innerHTML = icon('user');
+      avatar.classList.remove('has-letter');
+      nameEl.textContent = 'Sign In';
+      btn.title = 'Account & Cloud Sync (Sign In)';
+    }
   }
   if (S.view === 'home') updateHomeHeroGreeting();
 }
@@ -10030,7 +10145,7 @@ function recordListening(t, seconds = 30) {
   }).catch(() => {});
 }
 
-function renderStats(tok) {
+function renderStats(tok, opts = {}) {
   const stats = (S.store && S.store.playStats) || {
     totalPlays: 0,
     totalSeconds: 0,
@@ -11198,6 +11313,18 @@ async function refreshOfflineSummary() {
     const res = await call('download:summary');
     if (res && Array.isArray(res.items)) {
       S.offlineSummary = res;
+      if (S.user && res.items.length && S.store && settings()) {
+        const existingIds = new Set((settings().cloudSavedTracks || []).map(x => x && x.id));
+        const missing = res.items.filter(x => x && x.id && !existingIds.has(x.id));
+        if (missing.length) {
+          const mergedSaved = [
+            ...missing.map(t => ({ id: t.id, title: t.title, artist: t.artist || '', album: t.album || '', duration: t.duration || 0, thumb: t.thumb || '', savedAt: Date.now() })),
+            ...(settings().cloudSavedTracks || [])
+          ].slice(0, 250);
+          settings().cloudSavedTracks = mergedSaved;
+          mutate({ type: 'settings.set', patch: { cloudSavedTracks: mergedSaved } }).catch(() => {});
+        }
+      }
       return res;
     }
   } catch {}
@@ -11249,25 +11376,60 @@ async function downloadTrackAction(track) {
   }
 }
 
+function getLocalDayKey() {
+  const d = new Date();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${d.getFullYear()}-${m}-${day}`;
+}
+
+function getDailyRotationIndex(len, dayKey) {
+  if (!len || len <= 1) return 0;
+  let hash = 0;
+  for (let i = 0; i < dayKey.length; i++) {
+    hash = ((hash * 31) + dayKey.charCodeAt(i)) >>> 0;
+  }
+  return hash % len;
+}
+
 function getFilteredHomeTracks() {
   const offlineItems = (S.offlineSummary && S.offlineSummary.items) ? S.offlineSummary.items : [];
   if (S.contentFilter === 'offline') {
-    return offlineItems.map(t => ({ ...t, isOffline: true, tagline: 'OFFLINE HI-FI • MUSIC/MY MUSIC' }));
+    return offlineItems.map(t => ({ ...t, isOffline: true, tagline: 'OFFLINE HI-FI · MUSIC/MY MUSIC' }));
   }
+  const dayKey = getLocalDayKey();
+  S.homeDailyDateKey = dayKey;
+  const stats = (S.store && S.store.playStats) || {};
+  const topArtists = Object.entries(stats.artists || {}).sort((a, b) => (b[1].plays || 0) - (a[1].plays || 0));
+  const topTracksEntries = Object.entries(stats.tracks || {}).sort((a, b) => (b[1].plays || 0) - (a[1].plays || 0));
+  const topArtistName = topArtists[0] ? topArtists[0][0] : '';
+  const activityTag = topArtistName
+    ? `DAILY MIX · INSPIRED BY ${topArtistName.toUpperCase()}`
+    : ((S.store?.recent?.length || S.store?.favorites?.length) ? 'YOUR DAILY ROTATION · PERSONALIZED' : 'DAILY FEATURED MIX · AUTOMIX');
+
   const seen = new Set();
-  const out = [];
-  const pushUnique = (t) => {
+  const pool = [];
+  const pushUnique = (t, tag) => {
     if (!t || !t.id || seen.has(t.id)) return;
     seen.add(t.id);
-    out.push({ ...t, isOffline: isTrackOffline(t) });
+    pool.push({ ...t, isOffline: isTrackOffline(t), tagline: tag || t.tagline || activityTag });
   };
+
   const active = curTrack();
-  if (active) pushUnique(active);
-  for (const t of (S.store?.recent || []).slice(0, 6)) pushUnique(t);
-  for (const t of (S.store?.favorites || []).slice(0, 6)) pushUnique(t);
-  for (const t of (S.homeOnlinePool || [])) pushUnique(t);
-  for (const t of DESKTOP_CURATED_SEED_TRACKS) pushUnique(t);
-  return out;
+  if (active) pushUnique(active, 'NOW PLAYING · AUTOMIX');
+  for (const [, st] of topTracksEntries.slice(0, 6)) {
+    pushUnique({ id: st.id, title: st.title, artist: st.artist, thumb: st.thumb, duration: st.duration, artistId: st.artistId }, activityTag);
+  }
+  for (const t of (S.store?.favorites || []).slice(0, 6)) pushUnique(t, 'LIKED DAILY MIX · FAVORITES');
+  for (const t of (S.store?.recent || []).slice(0, 6)) pushUnique(t, activityTag);
+  for (const t of (S.homeOnlinePool || [])) pushUnique(t, activityTag);
+  for (const t of DESKTOP_CURATED_SEED_TRACKS) pushUnique(t, activityTag);
+
+  if (!active && pool.length > 2) {
+    const rot = getDailyRotationIndex(Math.min(pool.length, 6), dayKey);
+    return [...pool.slice(rot), ...pool.slice(0, rot)];
+  }
+  return pool;
 }
 
 function syncHomeWithActiveTrack(track) {
@@ -11279,9 +11441,38 @@ function syncHomeWithActiveTrack(track) {
   }
 }
 
+function pauseHomeCarouselAutoScroll(ms = 12000) {
+  S.homeCarouselPausedUntil = Date.now() + ms;
+}
+
+function startHomeCarouselAutoScroll() {
+  if (S.homeCarouselTimer) {
+    clearInterval(S.homeCarouselTimer);
+    S.homeCarouselTimer = null;
+  }
+  S.homeCarouselTimer = setInterval(() => {
+    if (S.view !== 'home' || isLegacyMode() || document.hidden) return;
+    if (Date.now() < (S.homeCarouselPausedUntil || 0)) return;
+    const today = getLocalDayKey();
+    if (S.homeDailyDateKey && S.homeDailyDateKey !== today) {
+      S.homeDailyDateKey = today;
+      renderLiquidHome();
+      return;
+    }
+    const list = S.homeCarouselList || [];
+    if (list.length <= 1) return;
+    S.homeCarouselIdx = (S.homeCarouselIdx + 1) % list.length;
+    updateHomeHeroAndCarouselDom();
+    const cur = list[S.homeCarouselIdx];
+    if (cur && !curTrack()) applyAccent(cur.thumb);
+  }, 5500);
+}
+
 function stepHomeCarousel(delta) {
   const list = S.homeCarouselList || [];
   if (!list.length) return;
+  pauseHomeCarouselAutoScroll();
+  S._manualCarouselPicked = true;
   S.homeCarouselIdx = (S.homeCarouselIdx + delta + list.length) % list.length;
   const t = list[S.homeCarouselIdx];
   updateHomeHeroAndCarouselDom();
@@ -11291,6 +11482,8 @@ function stepHomeCarousel(delta) {
 function setHomeCarouselIndex(idx) {
   const list = S.homeCarouselList || [];
   if (!list.length) return;
+  pauseHomeCarouselAutoScroll();
+  S._manualCarouselPicked = true;
   S.homeCarouselIdx = Math.max(0, Math.min(list.length - 1, idx));
   const t = list[S.homeCarouselIdx];
   updateHomeHeroAndCarouselDom();
@@ -11310,7 +11503,7 @@ function updateHomeHeroAndCarouselDom() {
     const bg = hero.querySelector('.piestream-hero-bg');
     if (bg && cur.thumb) bg.src = upgradeThumbUrl(cur.thumb, true);
     const tag = hero.querySelector('.piestream-hero-tagline');
-    if (tag) tag.textContent = cur.tagline || (S.contentFilter === 'offline' ? 'OFFLINE HI-FI • MUSIC/MY MUSIC' : 'LATE NIGHT VIBES • AUTOMIX');
+    if (tag) tag.textContent = cur.tagline || (S.contentFilter === 'offline' ? 'OFFLINE HI-FI · MUSIC/MY MUSIC' : 'DAILY MIX · AUTOMIX');
     const title = hero.querySelector('.piestream-hero-title');
     if (title) title.textContent = cur.title || 'My Music';
     const sub = hero.querySelector('.piestream-hero-sub');
@@ -11399,7 +11592,7 @@ function renderLiquidHome() {
       <div class="piestream-hero" id="homeHeroBanner">
         <div class="piestream-hero-scrim"></div>
         <div class="piestream-hero-content">
-          <div class="piestream-hero-tagline">OFFLINE LIBRARY • MUSIC/MY MUSIC</div>
+          <div class="piestream-hero-tagline">OFFLINE LIBRARY · MUSIC/MY MUSIC</div>
           <h1 class="piestream-hero-title">No offline songs yet</h1>
           <div class="piestream-hero-sub">Switch to Music to download songs or place audio files inside your Music/My Music folder.</div>
           <div class="piestream-hero-actions">
@@ -11418,13 +11611,17 @@ function renderLiquidHome() {
   const isPlayingHero = !!(activeHero && curTrack()?.id === activeHero.id && S.playing);
   const heroLiked = activeHero ? isFav(activeHero) : false;
   const heroDl = activeHero ? isTrackOffline(activeHero) : false;
+  const curMood = (S.homeInfinite && S.homeInfinite.mood) || 'all';
 
   html += `
     <section id="homeHeroBanner" class="piestream-hero">
       ${heroImg ? `<img class="piestream-hero-bg" src="${esc(heroImg)}" alt="">` : ''}
       <div class="piestream-hero-scrim"></div>
       <div class="piestream-hero-content">
-        <div class="piestream-hero-tagline">${esc(activeHero?.tagline || (S.contentFilter === 'offline' ? 'OFFLINE HI-FI • MUSIC/MY MUSIC' : 'LATE NIGHT VIBES • AUTOMIX'))}</div>
+        <div class="piestream-hero-top-meta">
+          <div class="piestream-hero-tagline">${esc(activeHero?.tagline || (S.contentFilter === 'offline' ? 'OFFLINE HI-FI · MUSIC/MY MUSIC' : 'DAILY MIX · AUTOMIX'))}</div>
+          <button type="button" class="ghostbtn home-refresh-btn" data-action="home-refresh" title="Refresh daily suggestions" style="padding:5px 12px;font-size:11.5px;color:#fff;border-color:rgba(255,255,255,0.24);">${icon('sync')} Refresh Picks</button>
+        </div>
         <h1 class="piestream-hero-title">${esc(activeHero?.title || 'My Music')}</h1>
         <div class="piestream-hero-sub">${esc([activeHero?.artist, activeHero?.album, activeHero?.duration ? fmtDur(activeHero.duration) : ''].filter(Boolean).join(' · '))}</div>
         <div class="piestream-hero-actions">
@@ -11442,6 +11639,10 @@ function renderLiquidHome() {
       <div id="homeCarouselDots" class="peek-dots"></div>
     </section>
 
+    <div class="home-mood-bar">
+      ${HOME_MOODS.map(m => `<button class="home-mood-chip ${curMood === m.id ? 'active' : ''}" data-action="home-mood" data-mood="${m.id}">${m.label}</button>`).join('')}
+    </div>
+
     <section class="yml-section">
       <div class="yml-header">
         <h2 class="yml-title">You may also like</h2>
@@ -11453,25 +11654,44 @@ function renderLiquidHome() {
     </section>`;
 
   if (S.contentFilter !== 'offline') {
-    html += `<div id="homeFeed"></div>`;
+    html += `
+      <div id="homeQuickPicks"><div class="home-skeleton">${[0, 1].map(() => '<div class="skel-row"></div>').join('')}</div></div>
+      <div id="homePersonal"></div>
+      <div id="homeFeed"><div class="home-skeleton">${[0, 1, 2].map(() => '<div class="skel-row"></div>').join('')}</div></div>
+      <div id="homeInfiniteSentinel" class="home-infinite-sentinel">
+        <div id="homeInfiniteLoader" class="home-infinite-loader hidden">
+          <div class="home-spinner"></div><span>Loading more songs &amp; mixes…</span>
+        </div>
+      </div>`;
   }
 
   set(html);
   updateHomeHeroAndCarouselDom();
   bindHomeCarouselSwipe();
   if (activeHero && !curTrack()) applyAccent(activeHero.thumb);
+  startHomeCarouselAutoScroll();
 
   if (S.contentFilter !== 'offline') {
     loadLiquidHomeOnlineSuggestions();
+    loadPersonalizedFeed();
+    loadHomeFeed();
+    setupHomeInfiniteScroll();
   }
 }
 
 function bindHomeCarouselSwipe() {
+  const hero = $('#homeHeroBanner');
+  if (hero && !hero._hoverBound) {
+    hero._hoverBound = true;
+    hero.addEventListener('mouseenter', () => pauseHomeCarouselAutoScroll(15000));
+  }
   const stage = $('#homePeekingStage');
   if (!stage || stage._swipeBound) return;
   stage._swipeBound = true;
   let startX = null;
+  stage.addEventListener('mouseenter', () => pauseHomeCarouselAutoScroll(15000));
   stage.addEventListener('pointerdown', (e) => {
+    pauseHomeCarouselAutoScroll(15000);
     if (e.target.closest('button.peek-chevron')) return;
     startX = e.clientX;
   });
@@ -11486,10 +11706,10 @@ function bindHomeCarouselSwipe() {
 }
 
 async function loadLiquidHomeOnlineSuggestions() {
-  const tok = ++S.homeTok;
+  const tok = S.homeTok;
   try {
     const { seeds, artists } = getTasteSeeds();
-    const shelves = await call('ytm:home-suggestions', { seeds, artists, mood: 'all', page: 1 }).catch(() => []);
+    const shelves = await call('ytm:home-suggestions', { seeds, artists, mood: 'all', page: 0 }).catch(() => []);
     if (tok !== S.homeTok || S.view !== 'home' || S.contentFilter === 'offline') return;
     const pool = [];
     for (const sh of (shelves || [])) {
@@ -11506,14 +11726,98 @@ async function loadLiquidHomeOnlineSuggestions() {
         updateHomeHeroAndCarouselDom();
       }
     }
-    const feedEl = $('#homeFeed');
-    if (feedEl && shelves && shelves.length) {
-      feedEl.innerHTML = shelves.slice(0, 4).map((sh, idx) => renderShelfHtml(sh, idx, S.homeInfinite?.seenIds, S.homeInfinite?.seenTitles)).join('');
-    }
   } catch {}
 }
 
-// ---------- New Tab View ----------
+// ---------- New Tab View (Unlimited Scroll Discovery) ----------
+function resetNewInfiniteState(mood) {
+  if (S.newInfinite && S.newInfinite.observer) {
+    try { S.newInfinite.observer.disconnect(); } catch {}
+  }
+  S.newInfinite = {
+    mood: mood || (S.homeInfinite && S.homeInfinite.mood) || 'all',
+    page: 0,
+    loadingMore: false,
+    ytmExhausted: false,
+    shelfIdx: 0,
+    seenIds: new Set(),
+    seenTitles: new Set(),
+    observer: null
+  };
+}
+
+async function loadMoreNewView() {
+  if (S.view !== 'new' || S.contentFilter === 'offline' || !S.newInfinite || S.newInfinite.loadingMore) return;
+  const state = S.newInfinite;
+  const tok = S.viewTok;
+  state.loadingMore = true;
+  const loader = $('#newInfiniteLoader');
+  if (loader) loader.classList.remove('hidden');
+
+  try {
+    let appendedHtml = '';
+    if (!state.ytmExhausted && state.mood === 'all') {
+      try {
+        const res = await call('ytm:home-more');
+        if (tok !== S.viewTok || S.view !== 'new') return;
+        const shelves = (res && res.shelves) || [];
+        if (!res || !res.hasMore || !shelves.length) state.ytmExhausted = true;
+        for (const sh of shelves) {
+          appendedHtml += renderShelfHtml(sh, state.shelfIdx++, state.seenIds, state.seenTitles);
+        }
+      } catch {
+        state.ytmExhausted = true;
+      }
+    }
+
+    if (!appendedHtml) {
+      const { seeds, artists } = getTasteSeeds();
+      const shelves = await call('ytm:home-suggestions', {
+        seeds,
+        artists,
+        mood: state.mood,
+        page: state.page + 1
+      }).catch(() => []);
+      if (tok !== S.viewTok || S.view !== 'new') return;
+      for (const sh of (shelves || [])) {
+        appendedHtml += renderShelfHtml(sh, state.shelfIdx++, state.seenIds, state.seenTitles);
+      }
+    }
+
+    state.page++;
+    const feed = $('#newFeed');
+    if (feed && appendedHtml) {
+      feed.insertAdjacentHTML('beforeend', appendedHtml);
+    }
+  } finally {
+    state.loadingMore = false;
+    if (loader) loader.classList.add('hidden');
+  }
+}
+
+function setupNewInfiniteScroll() {
+  const sentinel = $('#newInfiniteSentinel');
+  if (!sentinel || !S.newInfinite) return;
+  if ('IntersectionObserver' in window) {
+    const obs = new IntersectionObserver((entries) => {
+      if (entries.some(e => e.isIntersecting) && S.view === 'new') {
+        loadMoreNewView();
+      }
+    }, { root: content, rootMargin: '420px 0px' });
+    obs.observe(sentinel);
+    S.newInfinite.observer = obs;
+  }
+  if (!content._newScrollBound) {
+    content._newScrollBound = true;
+    content.addEventListener('scroll', () => {
+      if (S.view !== 'new' || !S.newInfinite || S.newInfinite.loadingMore) return;
+      if (content.scrollTop + content.clientHeight >= content.scrollHeight - 480) {
+        loadMoreNewView();
+      }
+    }, { passive: true });
+  }
+}
+
 async function renderNewView(tok) {
   if (S.contentFilter === 'offline') {
     await refreshOfflineSummary();
@@ -11525,6 +11829,8 @@ async function renderNewView(tok) {
     return;
   }
   const curMood = (S.homeInfinite && S.homeInfinite.mood) || 'all';
+  resetNewInfiniteState(curMood);
+  const state = S.newInfinite;
   set(`
     <div class="home-top-head">
       <h1 class="page-title">New &amp; Discover</h1>
@@ -11533,14 +11839,29 @@ async function renderNewView(tok) {
     <div class="home-mood-bar">
       ${HOME_MOODS.map(m => `<button class="home-mood-chip ${curMood === m.id ? 'active' : ''}" data-action="home-mood" data-mood="${m.id}">${m.label}</button>`).join('')}
     </div>
-    <div id="newFeed"><div class="home-skeleton">${[0,1,2].map(() => '<div class="skel-row"></div>').join('')}</div></div>`);
+    <div id="newFeed"><div class="home-skeleton">${[0,1,2].map(() => '<div class="skel-row"></div>').join('')}</div></div>
+    <div id="newInfiniteSentinel" class="home-infinite-sentinel">
+      <div id="newInfiniteLoader" class="home-infinite-loader hidden">
+        <div class="home-spinner"></div><span>Discovering more new songs…</span>
+      </div>
+    </div>`);
   try {
-    const shelves = await call('ytm:home');
+    const { seeds, artists } = getTasteSeeds();
+    const [homeShelves, suggShelves] = await Promise.all([
+      curMood === 'all' ? call('ytm:home').catch(() => []) : Promise.resolve([]),
+      call('ytm:home-suggestions', { seeds, artists, mood: curMood, page: 0 }).catch(() => [])
+    ]);
     if (tok !== S.viewTok || S.view !== 'new') return;
     const feed = $('#newFeed');
     if (feed) {
-      feed.innerHTML = (shelves || []).map((sh, idx) => renderShelfHtml(sh, idx, new Set(), new Set())).join('') || '<div class="am-card">No new shelves loaded yet.</div>';
+      let html = '';
+      for (const sh of [...(homeShelves || []), ...(suggShelves || [])]) {
+        html += renderShelfHtml(sh, state.shelfIdx++, state.seenIds, state.seenTitles);
+      }
+      feed.innerHTML = html || '<div class="am-card">No new shelves loaded yet.</div>';
     }
+    setupNewInfiniteScroll();
+    loadMoreNewView();
   } catch (err) {
     if (tok !== S.viewTok) return;
     const feed = $('#newFeed');
@@ -11548,7 +11869,7 @@ async function renderNewView(tok) {
   }
 }
 
-// ---------- Dedicated Lyrics Tab View + Romanization + Translation + Theater Mode ----------
+// ---------- Dedicated Lyrics Tab View + Music Strip + Romanization + Translation + Theater Mode ----------
 function toggleRomanizationMode() {
   S.showRomanization = !S.showRomanization;
   if (settings()) {
@@ -11568,12 +11889,64 @@ function toggleTheaterMode(force) {
   $('#tabTheaterBtn')?.classList.toggle('active', next);
 }
 
+function renderLyricsTabMusicHeader(t) {
+  const strip = $('#tabLyricsMusicStrip');
+  if (!strip) return;
+  const fallbackPool = (S.homeCarouselList && S.homeCarouselList.length)
+    ? S.homeCarouselList
+    : getFilteredHomeTracks().slice(0, 6);
+  S.lists['lyrics-picks'] = fallbackPool;
+
+  if (!t) {
+    strip.innerHTML = `
+      <div class="tab-lyrics-music-empty">
+        <div style="display:flex;align-items:center;gap:10px;">
+          <div class="tab-lyrics-art-placeholder">${icon('music')}</div>
+          <div>
+            <div style="font-weight:800;font-size:14px;">Ready to play music &amp; synced lyrics</div>
+            <div style="font-size:12px;color:var(--muted);">Pick a song below to start music immediately on the Lyrics Stage</div>
+          </div>
+        </div>
+        <div class="tab-lyrics-pick-chips">
+          ${fallbackPool.slice(0, 4).map((trk, i) => `
+            <button type="button" class="stl-pill-btn tab-ly-pick-btn" data-action="lyrics-pick-play" data-idx="${i}">
+              ${icon('play')} <span>${esc(trk.title)}</span>
+            </button>
+          `).join('')}
+        </div>
+      </div>`;
+    return;
+  }
+
+  const art = t.thumb ? upgradeThumbUrl(t.thumb, true) : '';
+  const liked = isFav(t);
+  strip.innerHTML = `
+    <div class="tab-lyrics-music-row">
+      <div class="tab-lyrics-track-left">
+        ${art ? `<img class="tab-lyrics-art" src="${esc(art)}" alt="">` : `<div class="tab-lyrics-art-placeholder">${icon('music')}</div>`}
+        <div style="min-width:0;">
+          <div class="tab-lyrics-track-title">${esc(t.title)}</div>
+          <div class="tab-lyrics-track-sub">${esc(t.artist || 'Unknown Artist')}${t.album ? ' · ' + esc(t.album) : ''}</div>
+        </div>
+      </div>
+      <div class="tab-lyrics-track-ctrls">
+        <button type="button" class="iconbtn" data-action="lyrics-tab-prev" title="Previous">${icon('prev')}</button>
+        <button type="button" class="hero-play-pill tab-lyrics-play-btn" data-action="lyrics-tab-play">
+          ${icon(S.playing ? 'pause' : 'play')} <span>${S.playing ? 'Pause' : 'Play'}</span>
+        </button>
+        <button type="button" class="iconbtn" data-action="lyrics-tab-next" title="Next">${icon('next')}</button>
+        <button type="button" class="iconbtn ${liked ? 'liked' : ''}" data-action="lyrics-tab-fav" title="Like">${icon('heart', liked ? 'filled' : '')}</button>
+      </div>
+    </div>`;
+}
+
 function renderLyricsTabView() {
   const t = curTrack();
   const curStyle = getDisplayLyricsStyleValue(settings()?.lyricsStyle || 'stl-spatial-roulette');
   const curOff = (t && S.store?.lyricsOffsets?.[t.id]) || 0;
   set(`
     <div class="tab-lyrics-wrap">
+      <div id="tabLyricsMusicStrip" class="tab-lyrics-music-strip"></div>
       <div class="tab-lyrics-toolbar">
         <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
           <select id="tabLyricPresetSel" class="fs-select" title="Lyrics Preset">
@@ -11597,11 +11970,13 @@ function renderLyricsTabView() {
           <div id="tabDynPrev" class="stl-prev-ghost hidden"></div>
           <div id="tabDynCountdown" class="stl-countdown hidden"><div class="stl-countdown-dots"><span class="stl-countdown-dot"></span><span class="stl-countdown-dot"></span><span class="stl-countdown-dot"></span></div></div>
           <div id="tabDynPlain" class="stl-plain-scroll hidden"></div>
-          <div id="tabDynEmpty" class="stl-empty">Play a song to view synced lyrics</div>
+          <div id="tabDynEmpty" class="stl-empty">Play a song above to view synced lyrics</div>
         </div>
         <div id="tabDynNext" class="stl-next-preview hidden"></div>
       </div>
     </div>`);
+
+  renderLyricsTabMusicHeader(t);
 
   $('#tabLyricPresetSel')?.addEventListener('change', (e) => {
     setLyricsStyle(e.target.value);
@@ -11614,7 +11989,7 @@ function renderLyricsTabView() {
     if (tr) {
       if (!S.store.lyricsOffsets) S.store.lyricsOffsets = {};
       S.store.lyricsOffsets[tr.id] = val;
-      mutate({ type: 'lyricsOffset.set', trackId: tr.id, offsetMs: val }).catch(() => {});
+      mutate({ type: 'lyricsOffset.set', id: tr.id, offset: val }).catch(() => {});
     }
   });
 
@@ -11635,12 +12010,13 @@ function renderLyricsTabView() {
       }
     });
   }
-  if (t && !S.lyrics) loadLyrics(t);
+  if (t && (!S.lyrics || S.lyricsId !== t.id)) loadLyrics(t);
   else renderLyricsTabStage(t);
   checkLyricsLoop();
 }
 
 function renderLyricsTabStage(t) {
+  if (S.view === 'lyrics') renderLyricsTabMusicHeader(t);
   if (!tabDynRenderer || S.view !== 'lyrics') return;
   const curStyle = getEffectiveLyricsStyle(t);
   const cfg = getDynamicConfigForStyle(curStyle);
@@ -11654,66 +12030,32 @@ function renderLyricsTabStage(t) {
   $('#tabLyRomanBtn')?.classList.toggle('active', !!S.showRomanization);
   $('#tabLyTransBtn')?.classList.toggle('active', !!S.showTranslated);
   const dur = (curAudio && Number.isFinite(curAudio.duration) && curAudio.duration > 0) ? curAudio.duration : (t?.duration || 0);
-  tabDynRenderer.setLyricsData(S.lyrics, dur, t ? (S.lyrics === null ? 'Loading lyrics…' : 'No lyrics found for this track') : 'Play a song to view synced lyrics');
+  tabDynRenderer.setLyricsData(S.lyrics, dur, t ? (S.lyrics === null ? 'Loading lyrics…' : 'No lyrics found for this track') : 'Pick a song above to view synced lyrics');
   tabDynRenderer.update(curAudio ? curAudio.currentTime : 0);
 }
 
-// ---------- Dedicated AutoMix Tab View ----------
+// ---------- Mstudio View (Unified 8D Spatial, 10-Band EQ & AutoMix Studio) ----------
 function renderAutoMixTabView() {
-  const outTrack = curTrack() || S.homeCarouselList[0] || DESKTOP_CURATED_SEED_TRACKS[0];
-  const nextIdx = S.order[S.oi + 1];
-  const inTrack = (nextIdx != null ? S.queue[nextIdx] : null) || S.homeCarouselList[1] || DESKTOP_CURATED_SEED_TRACKS[1];
-  const outBpm = typeof MyMusicUiViews !== 'undefined' ? MyMusicUiViews.computeBpmEstimate(outTrack) : 118;
-  const inBpm = typeof MyMusicUiViews !== 'undefined' ? MyMusicUiViews.computeBpmEstimate(inTrack) : 120;
-  const dur = Number(settings().crossfadeDuration) || 6;
-
+  const activeTab = S.mstudioTab || settings().mstudioTab || settings().eqModalTab || 'dj';
   set(`
-    <div class="am-view">
+    <div class="am-view mstudio-page">
       <div class="home-top-head">
-        <h1 class="page-title">AutoMix Studio</h1>
-        <button id="btnAutomixTest" type="button" class="hero-play-pill" data-action="automix-test-transition">
-          ${icon('automix')} <span>Test Transition</span>
-        </button>
-      </div>
-      <div class="am-card am-decks-row">
         <div>
-          <div style="font-size:11px;font-weight:800;color:var(--accent);text-transform:uppercase;">Outgoing Deck</div>
-          <div style="font-size:16px;font-weight:800;margin-top:4px;">${esc(outTrack?.title || 'Current Track')}</div>
-          <div style="font-size:12.5px;color:var(--muted);">${esc(outTrack?.artist || '')} · ${outBpm} BPM</div>
+          <h1 class="page-title" style="margin:0;">Mstudio</h1>
+          <div style="font-size:12.5px;color:var(--muted);margin-top:2px;">8D Spatial Orbit · 10-Band Studio EQ · Sub-Bass · AutoMix Dual-Deck Console</div>
         </div>
-        <div style="text-align:center;">
-          <div class="yml-pill" style="font-size:11px;">TEMPO ALIGN: ${Math.round((inBpm / outBpm) * 100)}%</div>
-          <div id="amTestStatus" style="font-size:11.5px;color:var(--muted);margin-top:6px;">Ready · Midpoint swap at 50%</div>
-        </div>
-        <div style="text-align:right;">
-          <div style="font-size:11px;font-weight:800;color:var(--accent-2);text-transform:uppercase;">Incoming Deck</div>
-          <div style="font-size:16px;font-weight:800;margin-top:4px;">${esc(inTrack?.title || 'Next Track')}</div>
-          <div style="font-size:12.5px;color:var(--muted);">${esc(inTrack?.artist || '')} · ${inBpm} BPM</div>
-        </div>
+        <button id="mstudioResetBtn" type="button" class="ghostbtn">${icon('sync')} Reset Active Tab</button>
       </div>
-      <div class="am-card">
-        <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:10px;">
-          <span style="font-weight:800;">Overlapping Dual-Deck Waveforms &amp; Midpoint Envelope</span>
-          <span style="font-size:12px;color:var(--muted);">Crossfade: <b id="amDurVal">${dur}s</b></span>
-        </div>
-        <canvas id="automixWaveformCanvas" class="am-waveform-canvas"></canvas>
-        <div style="display:flex;align-items:center;gap:14px;margin-top:14px;flex-wrap:wrap;">
-          <label style="display:flex;align-items:center;gap:8px;font-size:13px;">
-            <span>Crossfade Duration</span>
-            <input id="amCrossfadeSlider" type="range" min="1" max="15" step="1" value="${dur}">
-          </label>
-          <button type="button" class="ghostbtn" data-action="toggle-automix">${settings().automix ? 'AutoMix: ON' : 'AutoMix: OFF'}</button>
-        </div>
+      <div id="mstudioConsoleRoot">
+        ${buildStudioConsoleHtml(activeTab, { isPage: true })}
       </div>
     </div>`);
 
-  $('#amCrossfadeSlider')?.addEventListener('input', (e) => {
-    const val = parseInt(e.target.value, 10) || 6;
-    settings().crossfadeDuration = val;
-    $('#amDurVal').textContent = val + 's';
-    mutate({ type: 'settings.set', patch: { crossfadeDuration: val } }).catch(() => {});
-  });
-  drawAutoMixCanvasPreview(0);
+  const rootEl = $('#mstudioConsoleRoot');
+  if (rootEl) {
+    const controller = bindStudioConsole(rootEl, { isPage: true, initialTab: activeTab });
+    $('#mstudioResetBtn')?.addEventListener('click', () => controller.resetActiveTab());
+  }
 }
 
 function drawAutoMixCanvasPreview(progress = 0) {
@@ -11741,14 +12083,10 @@ function runAutoMixTestTransition() {
   }
   const start = performance.now();
   const durMs = 1600;
-  let swapped = false;
   function frame(now) {
     const p = Math.min(1, (now - start) / durMs);
     drawAutoMixCanvasPreview(p);
     if (statusEl) statusEl.textContent = p < 0.5 ? `Blending outgoing (${Math.round(p * 100)}%)` : `Swapped at 50% midpoint (${Math.round(p * 100)}%)`;
-    if (p >= 0.5 && !swapped) {
-      swapped = true;
-    }
     if (p < 1 && S.view === 'automix') requestAnimationFrame(frame);
     else if (statusEl) statusEl.textContent = 'Transition preview complete · Ready';
   }
@@ -11775,7 +12113,8 @@ async function renderLibraryTabView(tok) {
     <div class="lib-view">
       <div class="home-top-head">
         <h1 class="page-title">Library</h1>
-        <div style="display:flex;gap:8px;align-items:center;">
+        <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+          <button type="button" class="ghostbtn" data-nav="stats">${icon('stats')} Listening Stats</button>
           <button type="button" class="ghostbtn ${layout === 'grid' ? 'active' : ''}" data-action="lib-layout" data-layout="grid">${icon('grid')}</button>
           <button type="button" class="ghostbtn ${layout === 'list' ? 'active' : ''}" data-action="lib-layout" data-layout="list">${icon('list')}</button>
           <button type="button" class="dl-folder-btn" data-action="dl-open-folder">${icon('folder')} Music/My Music</button>
@@ -11788,7 +12127,7 @@ async function renderLibraryTabView(tok) {
         </div>
         <div style="display:flex;gap:6px;flex-wrap:wrap;">
           <button type="button" class="stl-pill-btn ${activeTab === 'offline' ? 'active' : ''}" data-action="lib-tab" data-tab="offline">Offline (${offlineItems.length})</button>
-          <button type="button" class="stl-pill-btn ${activeTab === 'liked' ? 'active' : ''}" data-action="lib-tab" data-tab="liked">Liked (${(S.store.favorites || []).length})</button>
+          <button type="button" class="stl-pill-btn ${activeTab === 'liked' ? 'active' : ''}" data-action="lib-tab" data-tab="liked">Liked / Saved (${(S.store.favorites || []).length})</button>
           <button type="button" class="stl-pill-btn ${activeTab === 'recent' ? 'active' : ''}" data-action="lib-tab" data-tab="recent">Recent (${(S.store.recent || []).length})</button>
         </div>
       </div>
@@ -11800,7 +12139,7 @@ async function renderLibraryTabView(tok) {
     </div>`);
 }
 
-// ---------- Quick Search Command Overlay (Ctrl+K / Cmd+K) ----------
+// ---------- Ctrl+K / Cmd+K Quick Search Command Palette ----------
 function openQuickSearchModal() {
   const modal = $('#quickSearchModal');
   if (!modal) return;
@@ -11926,7 +12265,7 @@ async function toggleHudOverlay() {
     const res = await call('hud:toggle');
     S.hudOpen = !!(res && res.open);
     $('#btnHudToggle')?.classList.toggle('active', S.hudOpen);
-    if (S.hudOpen) syncHudOverlay(true);
+    if (S.hudOpen) { syncHudOverlay(true); setTimeout(() => syncHudOverlay(true), 260); }
     toast(S.hudOpen ? 'Floating Game HUD Overlay active (click-through)' : 'Game HUD Overlay closed');
   } catch (e) {
     toast('HUD error: ' + ((e && e.message) || e));

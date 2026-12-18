@@ -44,11 +44,73 @@ class _HomeScreenState extends State<HomeScreen> {
 
   List<YtmHomeShelf> _ytmShelves = [];
   Map<String, List<Track>> _songFeed = {};
+  List<Track> _suggestedTracks = [];
+  String? _homeContinuation;
+  int _homeFeedPage = 0;
+  bool _loadingMore = false;
+  bool _hasMoreOnline = true;
+  int _visibleTrackLimit = 14;
+  Timer? _autoScrollTimer;
+  DateTime _autoScrollPausedUntil = DateTime.fromMillisecondsSinceEpoch(0);
+  bool _userInteracting = false;
+  String _dailyDateKey = '';
+
+  static String _todayKey() {
+    final now = DateTime.now();
+    final m = now.month.toString().padLeft(2, '0');
+    final d = now.day.toString().padLeft(2, '0');
+    return '${now.year}-$m-$d';
+  }
+
+  static int _dailyRotationIndex(int len, String dayKey) {
+    if (len <= 1) return 0;
+    var hash = 0;
+    for (var i = 0; i < dayKey.length; i++) {
+      hash = ((hash * 31) + dayKey.codeUnitAt(i)) & 0x7FFFFFFF;
+    }
+    return hash % len;
+  }
+
+  void _pauseAutoScroll([Duration duration = const Duration(seconds: 12)]) {
+    _autoScrollPausedUntil = DateTime.now().add(duration);
+  }
+
+  void _startAutoScrollTimer() {
+    _autoScrollTimer?.cancel();
+    _autoScrollTimer = Timer.periodic(const Duration(seconds: 5), (_) {
+      if (!mounted) return;
+      final isCurrentRoute = ModalRoute.of(context)?.isCurrent ?? true;
+      if (!isCurrentRoute || _userInteracting || DateTime.now().isBefore(_autoScrollPausedUntil)) {
+        return;
+      }
+      final today = _todayKey();
+      if (_dailyDateKey.isNotEmpty && _dailyDateKey != today) {
+        _dailyDateKey = today;
+        unawaited(_loadOnlineSuggestions());
+      }
+      if (!_carouselCtrl.hasClients) return;
+      final library = context.read<LibraryProvider>();
+      final player = context.read<PlayerProvider>();
+      final tracks = _buildTracksList(player, library);
+      final count = math.min(tracks.length, 8);
+      if (count <= 1) return;
+      final nextIdx = (_carouselIndex + 1) % count;
+      unawaited(
+        _carouselCtrl.animateToPage(
+          nextIdx,
+          duration: const Duration(milliseconds: 520),
+          curve: Curves.easeOutCubic,
+        ),
+      );
+    });
+  }
 
   @override
   void initState() {
     super.initState();
+    _dailyDateKey = _todayKey();
     _carouselCtrl = PageController(viewportFraction: 0.44, initialPage: 0);
+    _scrollCtrl.addListener(_onHomeScroll);
     final cachedShelves = _storage.getCachedHomeShelves();
     final cachedFeed = _storage.getCachedHomeFeed();
     if (cachedShelves.isNotEmpty) {
@@ -59,30 +121,151 @@ class _HomeScreenState extends State<HomeScreen> {
     } else if (cachedShelves.every((s) => s.songs.isEmpty && s.videos.isEmpty)) {
       _songFeed = YoutubeService.getInstantHomeFeed();
     }
+    _startAutoScrollTimer();
     unawaited(_loadOnlineSuggestions());
   }
 
   @override
   void dispose() {
+    _autoScrollTimer?.cancel();
+    _scrollCtrl.removeListener(_onHomeScroll);
     _carouselCtrl.dispose();
     _scrollCtrl.dispose();
     super.dispose();
   }
 
+  void _onHomeScroll() {
+    if (!_scrollCtrl.hasClients || _loadingMore) return;
+    final pos = _scrollCtrl.position;
+    if (pos.pixels >= pos.maxScrollExtent - 380) {
+      unawaited(_loadMoreHomeTracks());
+    }
+  }
+
+  ({List<Track> seeds, List<String> artists}) _collectTasteSeeds() {
+    final library = context.read<LibraryProvider>();
+    final seeds = <Track>[];
+    final seenIds = <String>{};
+    for (final t in [...library.favorites.take(4), ...library.recents.take(4)]) {
+      if (t.id.isNotEmpty && seenIds.add(t.id)) seeds.add(t);
+    }
+    final rawArtists = (library.playStats['artists'] as Map?) ?? const {};
+    final rankedArtists = rawArtists.entries.toList()
+      ..sort((a, b) {
+        final pa = (a.value is Map ? (a.value['plays'] as num?)?.toInt() : 0) ?? 0;
+        final pb = (b.value is Map ? (b.value['plays'] as num?)?.toInt() : 0) ?? 0;
+        return pb.compareTo(pa);
+      });
+    final artists = rankedArtists.map((e) => e.key.toString()).where((s) => s.isNotEmpty).take(5).toList();
+    return (seeds: seeds, artists: artists);
+  }
+
   Future<void> _loadOnlineSuggestions() async {
     try {
-      final homeRes = await _yt.getYtmHomePage();
-      if (mounted && homeRes.shelves.isNotEmpty) {
-        setState(() => _ytmShelves = homeRes.shelves);
-        unawaited(_storage.saveCachedHomeShelves(homeRes.shelves));
+      final taste = _collectTasteSeeds();
+      final results = await Future.wait([
+        _yt.getYtmHomePage(),
+        _yt.getHomeSuggestions(seeds: taste.seeds, artists: taste.artists, mood: 'all', page: 0),
+      ]);
+      if (!mounted) return;
+      final homeRes = results[0] as YtmHomePage;
+      final sugg = results[1] as Map<String, List<Track>>;
+      final flatSugg = <Track>[];
+      for (final list in sugg.values) {
+        flatSugg.addAll(list);
       }
+      setState(() {
+        if (homeRes.shelves.isNotEmpty) {
+          _ytmShelves = homeRes.shelves;
+          unawaited(_storage.saveCachedHomeShelves(homeRes.shelves));
+        }
+        if (flatSugg.isNotEmpty) {
+          _suggestedTracks = flatSugg;
+        }
+        _homeContinuation = homeRes.continuation;
+        _homeFeedPage = 1;
+        _hasMoreOnline = true;
+      });
     } catch (_) {}
+  }
+
+  Future<void> _loadMoreHomeTracks() async {
+    if (_loadingMore) return;
+    final library = context.read<LibraryProvider>();
+    if (library.isOfflineFilter) {
+      if (_visibleTrackLimit < library.downloaded.length) {
+        setState(() => _visibleTrackLimit += 16);
+      }
+      return;
+    }
+    setState(() {
+      _loadingMore = true;
+      _visibleTrackLimit += 16;
+    });
+    if (!_hasMoreOnline) {
+      if (mounted) setState(() => _loadingMore = false);
+      return;
+    }
+    try {
+      final nextBatch = <Track>[];
+      if (_homeContinuation != null && _homeContinuation!.isNotEmpty) {
+        final morePage = await _yt.getYtmHomePage(continuation: _homeContinuation);
+        _homeContinuation = morePage.continuation;
+        for (final sh in morePage.shelves) {
+          nextBatch.addAll(sh.songs);
+        }
+      }
+      final taste = _collectTasteSeeds();
+      final moreSugg = await _yt.getHomeSuggestions(
+        seeds: taste.seeds,
+        artists: taste.artists,
+        mood: 'all',
+        page: _homeFeedPage++,
+      );
+      for (final list in moreSugg.values) {
+        nextBatch.addAll(list);
+      }
+      if (mounted) {
+        setState(() {
+          if (nextBatch.isNotEmpty) {
+            final seen = _suggestedTracks.map((t) => t.id).toSet();
+            for (final t in nextBatch) {
+              if (t.id.isNotEmpty && seen.add(t.id)) {
+                _suggestedTracks.add(t);
+              }
+            }
+          } else if (_homeContinuation == null || _homeContinuation!.isEmpty) {
+            _hasMoreOnline = false;
+          }
+          _loadingMore = false;
+        });
+      }
+    } catch (_) {
+      if (mounted) setState(() => _loadingMore = false);
+    }
+  }
+
+  String? _topActivityArtist(LibraryProvider library) {
+    final rawArtists = library.playStats['artists'];
+    if (rawArtists is! Map || rawArtists.isEmpty) return null;
+    String? bestName;
+    var bestPlays = 0;
+    for (final e in rawArtists.entries) {
+      final plays = (e.value is Map ? (e.value['plays'] as num?)?.toInt() : 0) ?? 0;
+      if (plays > bestPlays) {
+        bestPlays = plays;
+        bestName = e.key.toString();
+      }
+    }
+    return bestName;
   }
 
   List<Track> _buildTracksList(PlayerProvider player, LibraryProvider library) {
     if (library.isOfflineFilter) {
       return library.downloaded;
     }
+    final dayKey = _todayKey();
+    _dailyDateKey = dayKey;
     final seen = <String>{};
     final out = <Track>[];
     void addTrack(Track t) {
@@ -92,10 +275,24 @@ class _HomeScreenState extends State<HomeScreen> {
     }
 
     if (player.currentTrack != null) addTrack(player.currentTrack!);
+
+    final rawStatsTracks = library.playStats['tracks'];
+    if (rawStatsTracks is Map && rawStatsTracks.isNotEmpty) {
+      final sorted = rawStatsTracks.values.whereType<Map>().toList()
+        ..sort((a, b) => ((b['plays'] as num?)?.toInt() ?? 0).compareTo((a['plays'] as num?)?.toInt() ?? 0));
+      for (final m in sorted.take(6)) {
+        try {
+          addTrack(Track.fromJson(Map<String, dynamic>.from(m)));
+        } catch (_) {}
+      }
+    }
+    for (final t in library.favorites.take(6)) {
+      addTrack(t);
+    }
     for (final t in library.recents.take(6)) {
       addTrack(t);
     }
-    for (final t in library.favorites.take(6)) {
+    for (final t in _suggestedTracks) {
       addTrack(t);
     }
     for (final s in _ytmShelves) {
@@ -110,6 +307,13 @@ class _HomeScreenState extends State<HomeScreen> {
     }
     for (final t in YoutubeService.getCuratedTopHits()) {
       addTrack(t);
+    }
+    if (player.currentTrack == null && out.length > 2) {
+      final rotCount = math.min(out.length, 6);
+      final rot = _dailyRotationIndex(rotCount, dayKey);
+      if (rot > 0) {
+        return [...out.sublist(rot, rotCount), ...out.sublist(0, rot), ...out.sublist(rotCount)];
+      }
     }
     return out;
   }
@@ -150,21 +354,13 @@ class _HomeScreenState extends State<HomeScreen> {
       unawaited(
         _carouselCtrl.animateToPage(
           idx,
-          duration: const Duration(milliseconds: 340),
+          duration: const Duration(milliseconds: 360),
           curve: Curves.easeOutCubic,
         ),
       );
     }
-    unawaited(theme.applyAccentFromThumb(picked.thumb));
-    if (player.isPlaying) {
-      unawaited(
-        player.playTrack(
-          picked,
-          queue: carouselTracks,
-          index: idx,
-          contextTitle: 'Featured Carousel',
-        ),
-      );
+    if (!player.isPlaying) {
+      unawaited(theme.applyAccentFromThumb(picked.thumb));
     }
   }
 
@@ -196,12 +392,16 @@ class _HomeScreenState extends State<HomeScreen> {
     final accent = theme.accent;
     final contrastInk = AppTheme.contrastInkFor(accent);
     final isLight = theme.isLightMode;
-    final lowRes = library.lowResourceMode;
     final topPad = MediaQuery.paddingOf(context).top;
     final bottomPad = MediaQuery.paddingOf(context).bottom;
+    final shownTracks = tracks.take(_visibleTrackLimit).toList();
 
-    return ListView(
+    return RefreshIndicator(
+      color: accent,
+      onRefresh: _loadOnlineSuggestions,
+      child: ListView(
       controller: _scrollCtrl,
+      physics: const BouncingScrollPhysics(parent: AlwaysScrollableScrollPhysics()),
       padding: EdgeInsets.zero,
       children: [
         // 1. Edge-to-Edge Top Hero Banner bleeding behind status bar
@@ -220,39 +420,44 @@ class _HomeScreenState extends State<HomeScreen> {
         // 2. Peeking Track Carousel (firm guaranteed visible height ~118px)
         const SizedBox(height: 14),
         if (carouselTracks.isNotEmpty) ...[
-          SizedBox(
-            height: 118,
-            child: PageView.builder(
-              controller: _carouselCtrl,
-              itemCount: carouselTracks.length,
-              clipBehavior: Clip.none,
-              onPageChanged: (i) =>
-                  _onSelectCarouselIndex(i, carouselTracks, theme, player),
-              itemBuilder: (ctx, i) {
-                final t = carouselTracks[i];
-                final isCenter = i == _carouselIndex;
-                final scale = isCenter ? 1.0 : 0.84;
-                final opacity = isCenter ? 1.0 : 0.56;
-                Widget card = Transform.scale(
-                  scale: scale,
-                  child: Opacity(
-                    opacity: opacity,
-                    child: Container(
+          RepaintBoundary(
+            child: SizedBox(
+              height: 118,
+              child: NotificationListener<ScrollNotification>(
+                onNotification: (n) {
+                  if (n is ScrollStartNotification) {
+                    _userInteracting = true;
+                    _pauseAutoScroll();
+                  } else if (n is ScrollEndNotification) {
+                    _userInteracting = false;
+                  }
+                  return false;
+                },
+                child: PageView.builder(
+                  controller: _carouselCtrl,
+                  itemCount: carouselTracks.length,
+                  clipBehavior: Clip.none,
+                  onPageChanged: (i) =>
+                      _onSelectCarouselIndex(i, carouselTracks, theme, player),
+                  itemBuilder: (ctx, i) {
+                    final t = carouselTracks[i];
+                    final isCenter = i == _carouselIndex;
+                    final cardBody = Container(
                       margin: const EdgeInsets.symmetric(horizontal: 5),
                       decoration: BoxDecoration(
                         borderRadius: BorderRadius.circular(18),
                         border: Border.all(
                           color: isCenter
-                              ? accent.withValues(alpha: 0.82)
+                              ? accent.withValues(alpha: 0.85)
                               : AppTheme.borderSubtle(isLight),
                           width: isCenter ? 2.0 : 1.0,
                         ),
                         boxShadow: isCenter
                             ? [
                                 BoxShadow(
-                                  color: accent.withValues(alpha: 0.34),
-                                  blurRadius: 18,
-                                  offset: const Offset(0, 6),
+                                  color: accent.withValues(alpha: 0.30),
+                                  blurRadius: 14,
+                                  offset: const Offset(0, 5),
                                 ),
                               ]
                             : null,
@@ -268,13 +473,6 @@ class _HomeScreenState extends State<HomeScreen> {
                               preferMaxRes: true,
                               cropLetterbox: true,
                             ),
-                            if (!isCenter && !lowRes)
-                              BackdropFilter(
-                                filter: ui.ImageFilter.blur(sigmaX: 1.8, sigmaY: 1.8),
-                                child: Container(
-                                  color: Colors.black.withValues(alpha: 0.16),
-                                ),
-                              ),
                             Positioned(
                               left: 0,
                               right: 0,
@@ -303,28 +501,46 @@ class _HomeScreenState extends State<HomeScreen> {
                           ],
                         ),
                       ),
-                    ),
-                  ),
-                );
-                return GestureDetector(
-                  key: ValueKey('peek-card-${t.id}'),
-                  onTap: () {
-                    if (isCenter) {
-                      unawaited(
-                        player.playTrack(
-                          t,
-                          queue: carouselTracks,
-                          index: i,
-                          contextTitle: 'Featured Carousel',
-                        ),
-                      );
-                    } else {
-                      _onSelectCarouselIndex(i, carouselTracks, theme, player);
-                    }
+                    );
+                    return GestureDetector(
+                      key: ValueKey('peek-card-${t.id}'),
+                      onTap: () {
+                        _pauseAutoScroll();
+                        if (isCenter) {
+                          unawaited(
+                            player.playTrack(
+                              t,
+                              queue: carouselTracks,
+                              index: i,
+                              contextTitle: 'Featured Carousel',
+                            ),
+                          );
+                        } else {
+                          _onSelectCarouselIndex(i, carouselTracks, theme, player);
+                        }
+                      },
+                      child: AnimatedBuilder(
+                        animation: _carouselCtrl,
+                        child: cardBody,
+                        builder: (_, child) {
+                          double page = _carouselIndex.toDouble();
+                          if (_carouselCtrl.hasClients &&
+                              _carouselCtrl.position.haveDimensions) {
+                            page = _carouselCtrl.page ?? page;
+                          }
+                          final dist = (page - i).abs().clamp(0.0, 1.0);
+                          final scale = ui.lerpDouble(1.0, 0.86, dist)!;
+                          final opacity = ui.lerpDouble(1.0, 0.62, dist)!;
+                          return Transform.scale(
+                            scale: scale,
+                            child: Opacity(opacity: opacity, child: child),
+                          );
+                        },
+                      ),
+                    );
                   },
-                  child: card,
-                );
-              },
+                ),
+              ),
             ),
           ),
 
@@ -451,8 +667,8 @@ class _HomeScreenState extends State<HomeScreen> {
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 14),
             child: Column(
-              children: List.generate(tracks.take(20).length, (i) {
-                final t = tracks[i];
+              children: List.generate(shownTracks.length, (i) {
+                final t = shownTracks[i];
                 final isFav = library.isFavorite(t.id);
                 final isOffline =
                     library.isDownloaded(t.id) || (t.localPath?.isNotEmpty == true);
@@ -460,7 +676,8 @@ class _HomeScreenState extends State<HomeScreen> {
                 final isCurrent = player.currentTrack?.id == t.id;
                 final durText = _fmtDur(t.durationSec);
 
-                return Padding(
+                return RepaintBoundary(
+                  child: Padding(
                   padding: const EdgeInsets.only(bottom: 10),
                   child: InkWell(
                     borderRadius: BorderRadius.circular(18),
@@ -472,8 +689,7 @@ class _HomeScreenState extends State<HomeScreen> {
                           ? 'Offline · Music/My Music'
                           : 'You may also like',
                     ),
-                    child: AnimatedContainer(
-                      duration: const Duration(milliseconds: 280),
+                    child: Container(
                       padding: const EdgeInsets.all(10),
                       decoration: BoxDecoration(
                         color: AppTheme.cardBg(isLight),
@@ -584,14 +800,27 @@ class _HomeScreenState extends State<HomeScreen> {
                       ),
                     ),
                   ),
+                  ),
                 );
               }),
+            ),
+          ),
+        if (_loadingMore)
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 14),
+            child: Center(
+              child: SizedBox(
+                width: 22,
+                height: 22,
+                child: CircularProgressIndicator(strokeWidth: 2, color: accent),
+              ),
             ),
           ),
 
         // Generous bottom scroll clearance above floating MiniPlayer + Nav Bar
         SizedBox(height: 196 + bottomPad),
       ],
+      ),
     );
   }
 
@@ -608,13 +837,18 @@ class _HomeScreenState extends State<HomeScreen> {
   }) {
     final isPlayingHero =
         track != null && player.currentTrack?.id == track.id && player.isPlaying;
+    final topArtist = _topActivityArtist(library);
     final tagline = library.isOfflineFilter
         ? 'OFFLINE HI-FI · MUSIC/MY MUSIC'
-        : 'LATE NIGHT VIBES · AUTOMIX';
+        : (topArtist != null && topArtist.isNotEmpty
+            ? 'DAILY MIX · INSPIRED BY ${topArtist.toUpperCase()}'
+            : 'LATE NIGHT VIBES · AUTOMIX');
+    final heroHeight = math.max(368.0, MediaQuery.sizeOf(context).height * 0.44) + topPad;
 
-    return SizedBox(
+    return RepaintBoundary(
+      child: SizedBox(
       width: double.infinity,
-      height: 318 + topPad,
+      height: heroHeight,
       child: Stack(
         fit: StackFit.expand,
         children: [
@@ -751,6 +985,32 @@ class _HomeScreenState extends State<HomeScreen> {
                     ),
                   ),
                 ),
+                const SizedBox(width: 6),
+                Tooltip(
+                  message: 'Account & Preferences',
+                  child: InkWell(
+                    key: const Key('home_settings_button'),
+                    borderRadius: BorderRadius.circular(999),
+                    onTap: () {
+                      HapticFeedback.selectionClick();
+                      widget.onNavigate('settings');
+                    },
+                    child: Container(
+                      width: 34,
+                      height: 34,
+                      decoration: BoxDecoration(
+                        color: Colors.black.withValues(alpha: 0.42),
+                        shape: BoxShape.circle,
+                        border: Border.all(color: Colors.white.withValues(alpha: 0.26)),
+                      ),
+                      child: const Icon(
+                        Icons.settings_rounded,
+                        color: Colors.white,
+                        size: 17,
+                      ),
+                    ),
+                  ),
+                ),
               ],
             ),
           ),
@@ -867,6 +1127,7 @@ class _HomeScreenState extends State<HomeScreen> {
             ),
           ),
         ],
+      ),
       ),
     );
   }

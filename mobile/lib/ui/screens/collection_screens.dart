@@ -202,6 +202,10 @@ class DownloadsView extends StatelessWidget {
     final player = context.read<PlayerProvider>();
     final accent = context.watch<ThemeProvider>().accent;
     final list = library.downloaded;
+    final localIds = list.map((t) => t.id).toSet();
+    final cloudOnly = library.cloudSavedTracks
+        .where((t) => !localIds.contains(t.id))
+        .toList();
 
     return ListenableBuilder(
       listenable: DownloadService(),
@@ -209,8 +213,12 @@ class DownloadsView extends StatelessWidget {
         final dl = DownloadService();
         final active = dl.activeTracks;
 
-        return ListView(
-          padding: const EdgeInsets.fromLTRB(16, 6, 16, 24),
+        return RefreshIndicator(
+          color: accent,
+          onRefresh: () => library.syncFromCloud(force: true),
+          child: ListView(
+          physics: const AlwaysScrollableScrollPhysics(),
+          padding: const EdgeInsets.fromLTRB(16, 6, 16, 180),
           children: [
             Padding(
               padding: const EdgeInsets.only(top: 6, bottom: 12),
@@ -312,7 +320,56 @@ class DownloadsView extends StatelessWidget {
               }),
               const SizedBox(height: 12),
             ],
-            if (list.isEmpty && active.isEmpty)
+            if (cloudOnly.isNotEmpty) ...[
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      'SAVED ON DESKTOP & CLOUD (${cloudOnly.length})',
+                      style: const TextStyle(
+                        color: AppTheme.muted,
+                        fontSize: 11,
+                        fontWeight: FontWeight.w800,
+                        letterSpacing: 0.9,
+                      ),
+                    ),
+                  ),
+                  TextButton.icon(
+                    onPressed: () => dl.enqueueTracks(cloudOnly),
+                    icon: const Icon(Icons.download_for_offline_rounded, size: 16),
+                    label: const Text('Download All', style: TextStyle(fontSize: 12)),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 6),
+              TrackCardGrid(
+                tracks: cloudOnly,
+                onOpenAlbum: onOpenAlbum,
+                onOpenArtist: onOpenArtist,
+                onTapTrack: (i, track) => player.playTrack(
+                  track,
+                  queue: cloudOnly,
+                  index: i,
+                  contextTitle: 'Cloud Saved',
+                ),
+                trailingBuilder: (_, track) => IconButton(
+                  constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
+                  padding: EdgeInsets.zero,
+                  icon: Icon(
+                    dl.isDownloading(track.id)
+                        ? Icons.downloading_rounded
+                        : Icons.download_rounded,
+                    color: accent,
+                    size: 18,
+                  ),
+                  onPressed: dl.isDownloading(track.id)
+                      ? null
+                      : () => dl.downloadTrack(track),
+                ),
+              ),
+              const SizedBox(height: 18),
+            ],
+            if (list.isEmpty && active.isEmpty && cloudOnly.isEmpty)
               Padding(
                 padding: const EdgeInsets.symmetric(vertical: 38),
                 child: Column(
@@ -369,6 +426,7 @@ class DownloadsView extends StatelessWidget {
                 ),
               ),
           ],
+        ),
         );
       },
     );

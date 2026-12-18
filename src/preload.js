@@ -5,7 +5,7 @@ const CHANNELS = new Set([
   'ytm:playlist', 'ytm:stream', 'ytm:invalidate-stream', 'ytm:lyrics', 'ytm:translate', 'ytm:romanize', 'ytm:radio',
   'ytm:precache', 'ytm:precache-stats', 'ytm:precache-clear', 'ytm:network-stats',
   'library:get', 'library:mutate',
-  'window:setMiniMode', 'window:setFullScreen', 'window:getFullScreen', 'window:setKeepAwake', 'window:minimize', 'window:maximize', 'window:close', 'window:getState', 'hud:toggle', 'hud:sync', 'hud:getState', 'presence:update', 'presence:get-status', 'presence:refresh', 'app:open-external',
+  'window:setMiniMode', 'window:setFullScreen', 'window:getFullScreen', 'window:setKeepAwake', 'window:minimize', 'window:maximize', 'window:close', 'window:getState', 'hud:toggle', 'hud:sync', 'hud:getState', 'hud:pull', 'presence:update', 'presence:get-status', 'presence:refresh', 'app:open-external',
   'download:start', 'download:list', 'download:summary', 'download:reveal',
   'import:url', 'import:csv', 'import:match',
   'player:status',
@@ -18,7 +18,7 @@ const EVENTS = new Set([
   'cmd:toggle', 'cmd:next', 'cmd:prev',
   'updates:available', 'updates:progress', 'updates:error', 'updates:not-available',
   'updates:downloaded', 'updates:deferred-for-playback',
-  'auth:state-changed', 'auth:sync-status', 'library:updated', 'presence:status-changed', 'window:fullscreen-changed', 'window:maximized-changed', 'hud:state-changed', 'hud:update', 'power:resume'
+  'auth:state-changed', 'auth:sync-status', 'library:updated', 'presence:status-changed', 'window:fullscreen-changed', 'window:maximized-changed', 'window:mini-changed', 'hud:state-changed', 'hud:update', 'power:resume'
 ]);
 
 contextBridge.exposeInMainWorld('api', {

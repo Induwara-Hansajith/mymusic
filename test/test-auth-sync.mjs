@@ -173,3 +173,26 @@ test('AuthSync: Full Account Management (Profile, Password, Force Sync, Deletion
   assert.equal(delRes.ok, true);
   assert.equal(authSync.isLoggedIn(), false, 'Should be signed out after account deletion');
 });
+
+test('AuthSync: Merge Algorithm unions cloudSavedTracks across Desktop and Mobile without duplicates', () => {
+  const localLib = {
+    settings: {
+      cloudSavedTracks: [
+        { id: 'desk_1', title: 'Desktop Save', artist: 'Artist D', savedAt: 200 },
+        { id: 'shared_1', title: 'Shared Song', artist: 'Artist S', savedAt: 100 }
+      ]
+    }
+  };
+  const remoteRecord = {
+    settings: {
+      cloudSavedTracks: [
+        { id: 'mob_1', title: 'Mobile Save', artist: 'Artist M', savedAt: 300 },
+        { id: 'shared_1', title: 'Shared Song', artist: 'Artist S', savedAt: 150 }
+      ]
+    }
+  };
+  const merged = authSync.mergeLibraries(localLib, remoteRecord);
+  const saved = merged.settings.cloudSavedTracks || [];
+  assert.equal(saved.length, 3, 'Should union desktop and mobile saved tracks');
+  assert.deepEqual(saved.map(x => x.id).sort(), ['desk_1', 'mob_1', 'shared_1']);
+});

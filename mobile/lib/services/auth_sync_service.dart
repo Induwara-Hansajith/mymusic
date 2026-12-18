@@ -615,6 +615,7 @@ class AuthSyncService extends ChangeNotifier {
   bool _isSyncing = false;
   bool _googleInProgress = false;
   Timer? _pushTimer;
+  Timer? _periodicSyncTimer;
   VoidCallback? onLibrarySynced;
 
   CloudSyncStatus get syncStatus => _syncStatus;
@@ -1102,10 +1103,32 @@ class AuthSyncService extends ChangeNotifier {
     }
   }
 
+  void startPeriodicSync({Duration interval = const Duration(seconds: 45)}) {
+    _periodicSyncTimer?.cancel();
+    _periodicSyncTimer = Timer.periodic(interval, (_) {
+      if (isSignedIn && !_isSyncing) {
+        unawaited(syncNowIfDue(minInterval: const Duration(seconds: 25)));
+      }
+    });
+  }
+
+  void stopPeriodicSync() {
+    _periodicSyncTimer?.cancel();
+    _periodicSyncTimer = null;
+  }
+
+  Future<bool> syncNowIfDue({Duration minInterval = const Duration(seconds: 4)}) async {
+    if (!isSignedIn || _isSyncing) return false;
+    if (_lastSyncedAt != null && DateTime.now().difference(_lastSyncedAt!) < minInterval) {
+      return false;
+    }
+    return syncNow();
+  }
+
   void scheduleAutoPush() {
     if (!isSignedIn) return;
     _pushTimer?.cancel();
-    _pushTimer = Timer(const Duration(milliseconds: 2500), () {
+    _pushTimer = Timer(const Duration(milliseconds: 900), () {
       forcePush();
     });
   }
@@ -1169,7 +1192,7 @@ class AuthSyncService extends ChangeNotifier {
               'settings': merged['settings'],
               'play_stats': merged['playStats'],
               'lyrics_offsets': merged['lyricsOffsets'],
-              'client_version': '1.4.0-beta.1-android',
+              'client_version': '1.5.0-beta.1-android',
               'updated_at': DateTime.now().toUtc().toIso8601String(),
             }),
           )
@@ -1222,7 +1245,7 @@ class AuthSyncService extends ChangeNotifier {
               'settings': local['settings'],
               'play_stats': local['playStats'],
               'lyrics_offsets': local['lyricsOffsets'],
-              'client_version': '1.4.0-beta.1-android',
+              'client_version': '1.5.0-beta.1-android',
               'updated_at': DateTime.now().toUtc().toIso8601String(),
             }),
           )
@@ -1408,6 +1431,22 @@ class AuthSyncService extends ChangeNotifier {
     final localDiscordId = (localSettings['discordAppId'] ?? '').toString().trim();
     final remoteDiscordId = (remoteSettings['discordAppId'] ?? '').toString().trim();
     mergedSettings['discordAppId'] = localDiscordId.isNotEmpty ? localDiscordId : remoteDiscordId;
+
+    // Union cloud-saved / downloaded tracks across Desktop & Mobile (most recent remote-first order, capped at 250)
+    final seenSaved = <String>{};
+    final mergedSaved = <dynamic>[];
+    for (final item in [
+      ...(remoteSettings['cloudSavedTracks'] as List? ?? []),
+      ...(localSettings['cloudSavedTracks'] as List? ?? []),
+    ]) {
+      if (item is Map && item['id'] is String && (item['id'] as String).isNotEmpty) {
+        if (seenSaved.add(item['id'] as String)) {
+          mergedSaved.add(item);
+          if (mergedSaved.length >= 250) break;
+        }
+      }
+    }
+    mergedSettings['cloudSavedTracks'] = mergedSaved;
 
     // 4. PlayStats merge
     final localStats = Map<String, dynamic>.from(local['playStats'] as Map? ?? {});

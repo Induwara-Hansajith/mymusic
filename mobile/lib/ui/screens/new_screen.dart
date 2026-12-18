@@ -30,8 +30,13 @@ class NewScreen extends StatefulWidget {
 class _NewScreenState extends State<NewScreen> {
   final YoutubeService _yt = YoutubeService();
   final StorageService _storage = StorageService();
+  final ScrollController _scrollCtrl = ScrollController();
   String _selectedMood = 'all';
   bool _loading = false;
+  bool _loadingMore = false;
+  bool _hasMore = true;
+  String? _continuation;
+  int _page = 1;
   List<YtmHomeShelf> _shelves = [];
   Map<String, List<Track>> _moodFeed = {};
 
@@ -47,28 +52,103 @@ class _NewScreenState extends State<NewScreen> {
   @override
   void initState() {
     super.initState();
+    _scrollCtrl.addListener(_onScroll);
     _shelves = _storage.getCachedHomeShelves();
     _moodFeed = YoutubeService.getInstantHomeFeed();
     unawaited(_load());
   }
 
+  @override
+  void dispose() {
+    _scrollCtrl.removeListener(_onScroll);
+    _scrollCtrl.dispose();
+    super.dispose();
+  }
+
+  void _onScroll() {
+    if (!_scrollCtrl.hasClients || _loading || _loadingMore || !_hasMore) return;
+    final pos = _scrollCtrl.position;
+    if (pos.pixels >= pos.maxScrollExtent - 380) {
+      unawaited(_loadMore());
+    }
+  }
+
   Future<void> _load() async {
     if (_loading) return;
-    setState(() => _loading = true);
+    setState(() {
+      _loading = true;
+      _hasMore = true;
+      _page = 1;
+      _continuation = null;
+    });
     try {
       if (_selectedMood == 'all') {
         final page = await _yt.getYtmHomePage();
-        if (mounted && page.shelves.isNotEmpty) {
-          setState(() => _shelves = page.shelves);
+        if (mounted) {
+          setState(() {
+            if (page.shelves.isNotEmpty) _shelves = page.shelves;
+            _continuation = page.continuation;
+          });
         }
       } else {
-        final res = await _yt.getHomeSuggestions(mood: _selectedMood, page: 1);
+        final res = await _yt.getHomeSuggestions(mood: _selectedMood, page: 0);
         if (mounted && res.isNotEmpty) {
           setState(() => _moodFeed = res);
         }
       }
     } catch (_) {}
     if (mounted) setState(() => _loading = false);
+  }
+
+  Future<void> _loadMore() async {
+    if (_loadingMore || !_hasMore) return;
+    setState(() => _loadingMore = true);
+    try {
+      if (_selectedMood == 'all') {
+        if (_continuation != null && _continuation!.isNotEmpty) {
+          final more = await _yt.getYtmHomePage(continuation: _continuation);
+          if (mounted) {
+            setState(() {
+              _continuation = more.continuation;
+              if (more.shelves.isNotEmpty) {
+                final existingTitles = _shelves.map((s) => s.title).toSet();
+                for (final sh in more.shelves) {
+                  if (existingTitles.add(sh.title)) _shelves.add(sh);
+                }
+              }
+            });
+          }
+        } else {
+          final res = await _yt.getHomeSuggestions(mood: 'all', page: _page++);
+          if (mounted) {
+            setState(() {
+              if (res.isEmpty) _hasMore = false;
+              for (final e in res.entries) {
+                if (e.value.isNotEmpty) {
+                  _shelves.add(YtmHomeShelf(title: e.key, songs: e.value));
+                }
+              }
+            });
+          }
+        }
+      } else {
+        final res = await _yt.getHomeSuggestions(mood: _selectedMood, page: _page++);
+        if (mounted) {
+          setState(() {
+            if (res.isEmpty) {
+              _hasMore = false;
+            } else {
+              for (final e in res.entries) {
+                if (e.value.isEmpty) continue;
+                final key = _moodFeed.containsKey(e.key) ? '${e.key} · Mix $_page' : e.key;
+                _moodFeed[key] = e.value;
+              }
+            }
+          });
+        }
+      }
+    } catch (_) {}
+    if (mounted) setState(() => _loadingMore = false);
   }
 
   @override
@@ -135,6 +215,8 @@ class _NewScreenState extends State<NewScreen> {
       color: accent,
       onRefresh: _load,
       child: ListView(
+        controller: _scrollCtrl,
+        physics: const BouncingScrollPhysics(parent: AlwaysScrollableScrollPhysics()),
         padding: EdgeInsets.fromLTRB(16, topPad + 14, 16, 196 + bottomPad),
         children: [
           Row(
@@ -174,8 +256,7 @@ class _NewScreenState extends State<NewScreen> {
                     setState(() => _selectedMood = m.$1);
                     unawaited(_load());
                   },
-                  child: AnimatedContainer(
-                    duration: const Duration(milliseconds: 260),
+                  child: Container(
                     alignment: Alignment.center,
                     padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
                     decoration: BoxDecoration(
@@ -272,6 +353,17 @@ class _NewScreenState extends State<NewScreen> {
               ),
               const SizedBox(height: 14),
             ],
+          if (_loadingMore)
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 14),
+              child: Center(
+                child: SizedBox(
+                  width: 22,
+                  height: 22,
+                  child: CircularProgressIndicator(strokeWidth: 2, color: accent),
+                ),
+              ),
+            ),
         ],
       ),
     );

@@ -65,7 +65,9 @@ class _MyMusicAppState extends State<MyMusicApp> with WidgetsBindingObserver {
     WidgetsBinding.instance.addObserver(this);
     DownloadService().onDownloadCompleted = () {
       _libraryProvider.refreshDownloaded();
+      AuthSyncService().scheduleAutoPush();
     };
+    AuthSyncService().startPeriodicSync();
     AudioPlayerService().onFavoritesChanged = () {
       _libraryProvider.refreshFavorites();
     };
@@ -85,6 +87,7 @@ class _MyMusicAppState extends State<MyMusicApp> with WidgetsBindingObserver {
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
       AudioPlayerService().setAppForeground(true);
+      unawaited(AuthSyncService().syncNowIfDue());
     } else if (state == AppLifecycleState.paused ||
         state == AppLifecycleState.inactive ||
         state == AppLifecycleState.detached) {
@@ -103,6 +106,7 @@ class _MyMusicAppState extends State<MyMusicApp> with WidgetsBindingObserver {
 
   @override
   void dispose() {
+    AuthSyncService().stopPeriodicSync();
     WidgetsBinding.instance.removeObserver(this);
     AudioPlayerService().onFavoritesChanged = null;
     _playerProvider.removeListener(_onPlayerChanged);

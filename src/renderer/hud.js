@@ -131,6 +131,11 @@
   if (window.api && typeof window.api.on === 'function') {
     window.api.on('hud:update', applyUpdate);
   }
+  if (window.api && typeof window.api.invoke === 'function') {
+    window.api.invoke('hud:pull').then((res) => {
+      if (res && res.ok && res.data) applyUpdate(res.data);
+    }).catch(() => {});
+  }
 
   state.rafId = requestAnimationFrame(tick);
 })();

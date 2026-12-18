@@ -1,4 +1,6 @@
 html, body.hud-overlay-body {
+  opacity: 1 !important;
+  visibility: visible !important;
   margin: 0;
   padding: 0;
   width: 100%;
@@ -137,4 +139,23 @@ html, body.hud-overlay-body {
 
 .hud-lyrics-shell .stl-next-preview {
   padding-bottom: 24px;
+}
+
+.hud-top-row {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+
+.hud-live-badge {
+  flex: none;
+  padding: 2px 6px;
+  border-radius: 999px;
+  font-size: 9px;
+  font-weight: 900;
+  letter-spacing: 0.08em;
+  background: color-mix(in srgb, var(--hud-accent) 28%, rgba(255, 255, 255, 0.08));
+  color: #f8fafc;
+  border: 1px solid color-mix(in srgb, var(--hud-accent) 55%, transparent);
 }

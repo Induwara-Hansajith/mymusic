@@ -21,6 +21,7 @@ class AuthSyncEngine extends EventEmitter {
     this.data = null;
     this.pushTimer = null;
     this.isSyncing = false;
+    this.pendingPush = false;
     this.disposed = false;
   }
 
@@ -468,7 +469,7 @@ class AuthSyncEngine extends EventEmitter {
                   id: userData.id,
                   email: userData.email,
                   name: (userData.user_metadata && (userData.user_metadata.full_name || userData.user_metadata.name)) || userData.email.split('@')[0],
-                  avatarUrl: (userData.user_metadata && userData.user_metadata.avatar_url) || ''
+                  avatarUrl: (userData.user_metadata && (userData.user_metadata.avatar_url || userData.user_metadata.picture)) || ''
                 };
                 d.session = {
                   accessToken: accessToken,
@@ -619,8 +620,8 @@ class AuthSyncEngine extends EventEmitter {
       d.user = {
         id: resData.user.id,
         email: resData.user.email,
-        name: (resData.user.user_metadata && resData.user.user_metadata.name) || resData.user.email.split('@')[0],
-        avatarUrl: ''
+        name: (resData.user.user_metadata && (resData.user.user_metadata.full_name || resData.user.user_metadata.name)) || resData.user.email.split('@')[0],
+        avatarUrl: (resData.user.user_metadata && (resData.user.user_metadata.avatar_url || resData.user.user_metadata.picture)) || ''
       };
       d.session = {
         accessToken: resData.access_token,
@@ -928,11 +929,23 @@ class AuthSyncEngine extends EventEmitter {
 
   notifyMutation(_mutationPayload, _currentStore) {
     if (!this.isLoggedIn()) return;
+    this.pendingPush = true;
     if (this.pushTimer) clearTimeout(this.pushTimer);
     this.pushTimer = setTimeout(() => {
       this.pushTimer = null;
+      this.pendingPush = false;
       this.pushToCloud().catch(() => {});
-    }, 2500);
+    }, 700);
+  }
+
+  async flushPendingPush() {
+    if (this.pushTimer) {
+      clearTimeout(this.pushTimer);
+      this.pushTimer = null;
+    }
+    if (!this.isLoggedIn() || !this.pendingPush) return;
+    this.pendingPush = false;
+    await this.pushToCloud().catch(() => {});
   }
 
   mergeLibraries(localLib, remoteRecord) {
@@ -1016,7 +1029,22 @@ class AuthSyncEngine extends EventEmitter {
       discordShowTimestamps: remoteSettings.discordShowTimestamps !== undefined ? remoteSettings.discordShowTimestamps : localSettings.discordShowTimestamps,
       discordShowWhenPaused: remoteSettings.discordShowWhenPaused !== undefined ? remoteSettings.discordShowWhenPaused : localSettings.discordShowWhenPaused,
       discordShowButtons: remoteSettings.discordShowButtons !== undefined ? remoteSettings.discordShowButtons : localSettings.discordShowButtons,
-      discordAppId: localSettings.discordAppId || remoteSettings.discordAppId || ''
+      discordAppId: localSettings.discordAppId || remoteSettings.discordAppId || '',
+      cloudSavedTracks: (() => {
+        const seenSaved = new Set();
+        const combined = [];
+        for (const t of [
+          ...(Array.isArray(localSettings.cloudSavedTracks) ? localSettings.cloudSavedTracks : []),
+          ...(Array.isArray(remoteSettings.cloudSavedTracks) ? remoteSettings.cloudSavedTracks : [])
+        ]) {
+          if (t && t.id && !seenSaved.has(t.id)) {
+            seenSaved.add(t.id);
+            combined.push(t);
+            if (combined.length >= 250) break;
+          }
+        }
+        return combined;
+      })()
     };
 
     // 4. PlayStats merge
@@ -1118,6 +1146,10 @@ class AuthSyncEngine extends EventEmitter {
 
       this.setSyncStatus('synced');
       this.isSyncing = false;
+      if (this.pendingPush) {
+        this.pendingPush = false;
+        setTimeout(() => this.pushToCloud().catch(() => {}), 150);
+      }
       return { ok: true, status: 'synced' };
     } catch (err) {
       this.isSyncing = false;
@@ -1128,7 +1160,8 @@ class AuthSyncEngine extends EventEmitter {
   }
 
   async pushToCloud() {
-    if (!this.isLoggedIn() || this.isSyncing) return;
+    if (!this.isLoggedIn()) return;
+    if (this.isSyncing) { this.pendingPush = true; return; }
     const d = this.load();
     const url = d.config.supabaseUrl;
     const key = d.config.supabaseAnonKey;

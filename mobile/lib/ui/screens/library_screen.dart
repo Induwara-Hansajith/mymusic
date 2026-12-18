@@ -71,11 +71,21 @@ class _LibraryScreenState extends State<LibraryScreen> {
                 ),
               ),
               IconButton(
-                tooltip: 'Listening Stats',
-                constraints: const BoxConstraints.tightFor(width: 34, height: 34),
+                tooltip: 'Sync Library Now',
+                constraints: const BoxConstraints.tightFor(width: 30, height: 30),
                 padding: EdgeInsets.zero,
                 visualDensity: VisualDensity.compact,
-                icon: Icon(Icons.bar_chart_rounded, color: AppTheme.textMuted(isLight), size: 20),
+                icon: Icon(Icons.sync_rounded, color: AppTheme.textMuted(isLight), size: 19),
+                onPressed: () {
+                  library.syncFromCloud(force: true);
+                },
+              ),
+              IconButton(
+                tooltip: 'Listening Stats',
+                constraints: const BoxConstraints.tightFor(width: 30, height: 30),
+                padding: EdgeInsets.zero,
+                visualDensity: VisualDensity.compact,
+                icon: Icon(Icons.bar_chart_rounded, color: AppTheme.textMuted(isLight), size: 19),
                 onPressed: () => widget.onNavigate('stats'),
               ),
               IconButton(
@@ -86,35 +96,42 @@ class _LibraryScreenState extends State<LibraryScreen> {
                 icon: Icon(Icons.settings_rounded, color: AppTheme.textMuted(isLight), size: 20),
                 onPressed: () => widget.onNavigate('settings'),
               ),
-              const SizedBox(width: 4),
+            ],
+          ),
+        ),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
+          child: Wrap(
+            spacing: 8,
+            runSpacing: 6,
+            children: [
               OutlinedButton.icon(
                 style: OutlinedButton.styleFrom(
-                  padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
+                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
                   minimumSize: const Size(0, 32),
                   tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                   side: BorderSide(color: AppTheme.borderSubtle(isLight)),
                   shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(999)),
                 ),
                 icon: Icon(Icons.file_download_outlined, color: AppTheme.textPrimary(isLight), size: 15),
-                label: Text('Import', style: TextStyle(color: AppTheme.textPrimary(isLight), fontSize: 11.5)),
+                label: Text('Import', style: TextStyle(color: AppTheme.textPrimary(isLight), fontSize: 12)),
                 onPressed: () => showImportPlaylistModal(
                   context,
                   onImported: widget.onOpenPlaylist,
                 ),
               ),
-              const SizedBox(width: 6),
               ElevatedButton.icon(
                 style: ElevatedButton.styleFrom(
                   backgroundColor: accent,
                   foregroundColor: contrastInk,
-                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
                   minimumSize: const Size(0, 32),
                   tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                   elevation: 0,
                   shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(999)),
                 ),
                 icon: const Icon(Icons.add_rounded, size: 16),
-                label: const Text('New', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700)),
+                label: const Text('New', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
                 onPressed: widget.onCreatePlaylist,
               ),
             ],
@@ -214,7 +231,11 @@ class _LibraryScreenState extends State<LibraryScreen> {
     final recentCount = library.recentTracks.length;
     final dlCount = library.downloaded.length;
 
-    return ListView(
+    return RefreshIndicator(
+      color: accent,
+      onRefresh: () => library.syncFromCloud(force: true),
+      child: ListView(
+      physics: const AlwaysScrollableScrollPhysics(),
       padding: EdgeInsets.fromLTRB(16, 4, 16, 196 + bottomPad),
       children: [
         Container(
@@ -263,9 +284,13 @@ class _LibraryScreenState extends State<LibraryScreen> {
             listenable: DownloadService(),
             builder: (_, _) {
               final activeCount = DownloadService().activeTracks.length;
+              final localIds = library.downloaded.map((t) => t.id).toSet();
+              final cloudExtra = library.cloudSavedTracks.where((t) => !localIds.contains(t.id)).length;
               final sub = activeCount > 0
                   ? '$activeCount downloading · $dlCount offline'
-                  : '$dlCount offline track${dlCount == 1 ? '' : 's'}';
+                  : (cloudExtra > 0
+                      ? '$dlCount offline · $cloudExtra cloud saved'
+                      : '$dlCount offline track${dlCount == 1 ? '' : 's'}');
               return _collectionCard(
                 icon: Icons.download_done_rounded,
                 iconBg: const Color(0xFF10B981),
@@ -383,6 +408,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
             },
           ),
       ],
+      ),
     );
   }
 

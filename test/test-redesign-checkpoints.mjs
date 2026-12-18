@@ -149,9 +149,13 @@ async function run() {
       const heroTitleBefore = document.querySelector('.piestream-hero-title')?.textContent?.trim();
       document.querySelector('[data-action="carousel-next"]')?.click();
       const heroTitleAfter = document.querySelector('.piestream-hero-title')?.textContent?.trim();
+      const heroRect = document.getElementById('homeHeroBanner')?.getBoundingClientRect();
       return {
         hasTitlebar: !!tb && getComputedStyle(tb).display !== 'none',
         tabs,
+        mstudioLabel: document.querySelector('[data-nav="automix"] .nav-label')?.textContent?.trim() || '',
+        heroH: heroRect ? heroRect.height : 0,
+        hasAutoLoadContainers: !!document.getElementById('homeQuickPicks') && !!document.getElementById('homeFeed'),
         carouselH: stage ? stage.getBoundingClientRect().height : 0,
         dotsCount: document.querySelectorAll('#homeCarouselDots .peek-dot').length,
         hasYml: !!document.querySelector('.yml-section') && document.querySelector('.yml-lossless-tag')?.textContent?.trim() === 'LOSSLESS',
@@ -161,11 +165,14 @@ async function run() {
     })()`);
     assert.equal(shell.hasTitlebar, true, 'Frameless titlebar must be visible');
     assert.deepEqual(shell.tabs, ['home', 'new', 'lyrics', 'automix', 'library']);
+    assert.equal(shell.mstudioLabel, 'Mstudio', 'AutoMix tab must be renamed to Mstudio');
+    assert.ok(shell.heroH >= 330, 'Hero banner must be enlarged >= 330px so user sees it fully, got ' + shell.heroH);
+    assert.equal(shell.hasAutoLoadContainers, true, 'Home must include Quick Picks & Feed auto-load sections');
     assert.ok(shell.carouselH >= 180, 'Desktop peeking carousel must hold fixed visible height, got ' + shell.carouselH);
     assert.ok(shell.dotsCount >= 2, 'Pagination dots must render');
     assert.equal(shell.hasYml, true, 'You may also like LOSSLESS header must render');
     assert.notEqual(shell.heroTitleBefore, shell.heroTitleAfter, 'Clicking carousel next must switch active Hero track');
-    console.log('PASS [E2E 1] Desktop titlebar, 5 tabs, Hero & Peeking Carousel');
+    console.log('PASS [E2E 1] Desktop titlebar, 5 tabs (Mstudio), Hero (>=330px), auto-load & Peeking Carousel');
 
     // 2. Dark & Light Mode + Purple / Amber-Gold / Blue dynamic theming & contrast
     await client.eval(`setHue(276)`);
@@ -188,10 +195,11 @@ async function run() {
     assert.ok(['#ffffff', 'rgb(255, 255, 255)'].includes(lightCheck.lightBlueInk), 'Blue theme must keep crisp white button ink, got ' + lightCheck.lightBlueInk);
     console.log('PASS [E2E 2] Dark/Light toggle & Purple/Amber/Blue auto-contrast');
 
-    // 3. Dedicated Lyrics Tab + Outline-Free Sinhala + Romanization + Theater Mode
+    // 3. Dedicated Lyrics Tab + Music Strip + Outline-Free Sinhala + Romanization + Theater Mode
     await client.eval(`document.querySelector('[data-nav="lyrics"]')?.click()`);
     await sleep(250);
     const lyricsCheck = await client.eval(`(() => {
+      const hasMusicStrip = !!(document.getElementById('tabLyricsMusicStrip') && (document.querySelector('[data-action="lyrics-pick-play"]') || document.querySelector('[data-action="lyrics-tab-play"]')));
       S.lyrics = { synced: [{ t: 0, text: 'ඔබ මගේ හදවතේ' }, { t: 8, text: 'Starlight' }], plain: null };
       S.showRomanization = true;
       renderLyricsTabStage({ id: 'si_1', title: 'Oba Mage', artist: 'Test', duration: 180 });
@@ -203,19 +211,81 @@ async function run() {
       const theaterOn = document.body.classList.contains('theater-mode');
       document.getElementById('btnExitTheater')?.click();
       const theaterOff = !document.body.classList.contains('theater-mode');
-      return { stroke, roman, theaterOn, theaterOff };
+      return { hasMusicStrip, stroke, roman, theaterOn, theaterOff };
     })()`);
+    assert.equal(lyricsCheck.hasMusicStrip, true, 'Lyrics navbar tab must show music strip / playback picks');
     assert.ok(lyricsCheck.stroke === '0px' || lyricsCheck.stroke === '', 'Lyric text must have zero stroke outline, got ' + lyricsCheck.stroke);
     assert.equal(lyricsCheck.roman, 'oba magee hadawathee', 'Romanization sub-line must render');
     assert.equal(lyricsCheck.theaterOn, true, 'Theater Mode must hide shell chrome');
     assert.equal(lyricsCheck.theaterOff, true, 'Exit Theater button must restore shell');
-    console.log('PASS [E2E 3] Outline-free Indic lyrics, Romanization & Theater Mode');
+    console.log('PASS [E2E 3] Lyrics music strip, outline-free Indic lyrics, Romanization & Theater Mode');
 
-    // 4. Dedicated AutoMix Tab, Library Offline Storage & Quick Search Overlay (Ctrl+K)
+    // 4. Mstudio (8D + EQ + AutoMix Deck), New & Discover infinite sentinel, Stats, Auth Avatar & Mini Mode recovery
     await client.eval(`document.querySelector('[data-nav="automix"]')?.click()`);
-    await sleep(200);
-    const hasAutoMixCanvas = await client.eval(`!!document.getElementById('automixWaveformCanvas') && !!document.getElementById('btnAutomixTest')`);
-    assert.equal(hasAutoMixCanvas, true, 'AutoMix tab must render waveform canvas and Test Transition button');
+    await sleep(250);
+    const mstudioCheck = await client.eval(`(() => {
+      const hasRadar = !!document.getElementById('djRadarCanvas');
+      const hasEq = document.querySelectorAll('#mstudioConsoleRoot .eq-slider').length === 10;
+      const hasAutoMix = !!document.getElementById('automixWaveformCanvas') && !!document.getElementById('btnAutomixTest');
+      return { hasRadar, hasEq, hasAutoMix };
+    })()`);
+    assert.equal(mstudioCheck.hasRadar, true, 'Mstudio must render 8D Spatial Radar');
+    assert.equal(mstudioCheck.hasEq, true, 'Mstudio must render 10-band EQ');
+    assert.equal(mstudioCheck.hasAutoMix, true, 'Mstudio must render AutoMix waveform canvas and Test Transition button');
+
+    await client.eval(`document.querySelector('[data-nav="new"]')?.click()`);
+    await sleep(250);
+    const hasNewInfinite = await client.eval(`!!document.getElementById('newFeed') && !!document.getElementById('newInfiniteSentinel')`);
+    assert.equal(hasNewInfinite, true, 'New & Discover must render feed and infinite scroll sentinel');
+
+    await client.eval(`document.querySelector('[data-nav="stats"]')?.click()`);
+    await sleep(250);
+    const statsOk = await client.eval(`!!(document.querySelector('.stats-view .vh-title')?.textContent?.includes('Listening Analytics') && document.querySelectorAll('.stats-view .stat-card').length === 4)`);
+    assert.equal(statsOk, true, 'Listening Stats must render Listening Analytics and 4 stat cards cleanly');
+
+    const npLightOk = await client.eval(`(() => {
+      document.getElementById('btnThemeToggle')?.click();
+      openNowPlayingOverlay();
+      switchFsTab('lyrics');
+      const lyricsActive = document.querySelector('.fs-tab-btn[data-tab="lyrics"]')?.classList.contains('active');
+      switchFsTab('queue');
+      const queueActive = document.querySelector('.fs-tab-btn[data-tab="queue"]')?.classList.contains('active');
+      switchFsTab('stage');
+      const stageActive = document.querySelector('.fs-tab-btn[data-tab="stage"]')?.classList.contains('active');
+      const tabColor = getComputedStyle(document.querySelector('.fs-tab-btn.active')).color;
+      closeNowPlayingOverlay();
+      document.getElementById('btnThemeToggle')?.click();
+      return { lyricsActive, queueActive, stageActive, tabColor };
+    })()`);
+    assert.equal(npLightOk.lyricsActive && npLightOk.queueActive && npLightOk.stageActive, true, 'Now Playing / Lyrics / Up Next tabs must switch cleanly');
+    assert.ok(npLightOk.tabColor === 'rgb(255, 255, 255)', 'Overlay tab buttons must stay bright white even in Light Mode, got ' + npLightOk.tabColor);
+
+    const authAvatarOk = await client.eval(`(() => {
+      const prev = S.user;
+      S.user = { id: 'u-test', email: 'indu@example.com', name: 'Indu', avatarUrl: 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7' };
+      updateAuthButtonUi();
+      const imgOk = !!document.querySelector('#tbAuthAvatar img.auth-avatar-img');
+      const txt = document.getElementById('tbAuthName')?.textContent?.trim();
+      S.user = prev;
+      updateAuthButtonUi();
+      return imgOk && txt === 'Indu';
+    })()`);
+    assert.equal(authAvatarOk, true, 'Signed-in user must show profile picture and name instead of Sign In in titlebar');
+
+    await client.eval(`toggleMiniMode(true)`);
+    await sleep(300);
+    const miniExitCheck = await client.eval(`(() => {
+      const onMini = document.body.classList.contains('mini-mode');
+      const r = document.getElementById('pb-mini')?.getBoundingClientRect();
+      const visibleExit = !!r && r.width >= 60 && r.height >= 24;
+      document.getElementById('pb-mini')?.click();
+      return { onMini, visibleExit };
+    })()`);
+    await sleep(300);
+    const miniRestored = await client.eval(`!document.body.classList.contains('mini-mode')`);
+    assert.equal(miniExitCheck.onMini, true, 'Mini Mode must activate');
+    assert.equal(miniExitCheck.visibleExit, true, 'Mini Mode exit/Full App button must remain visible');
+    assert.equal(miniRestored, true, 'Clicking Mini/Full App button in Mini Mode must restore full window');
 
     await client.eval(`document.querySelector('[data-nav="library"]')?.click()`);
     await sleep(300);
@@ -227,7 +297,7 @@ async function run() {
     const qsOpen = await client.eval(`!document.getElementById('quickSearchModal')?.classList.contains('hidden') && !!document.getElementById('qsInput')`);
     assert.equal(qsOpen, true, 'Ctrl+K must open Quick Search Overlay');
     await client.eval(`closeQuickSearchModal()`);
-    console.log('PASS [E2E 4] AutoMix waveform view, Library storage & Ctrl+K Quick Search');
+    console.log('PASS [E2E 4] Mstudio (8D/EQ/AutoMix), New infinite scroll, Stats, Auth avatar, Mini Mode exit, Library & Ctrl+K');
 
     // 5. Offline filter toggle + Bottom scroll clearance + Secondary Floating Game HUD Overlay window
     await client.eval(`document.querySelector('[data-nav="home"]')?.click()`);

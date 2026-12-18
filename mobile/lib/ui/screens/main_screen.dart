@@ -213,6 +213,9 @@ class _MainScreenState extends State<MainScreen> {
       _searchOverlayOpen = false;
     });
     _searchFocus.unfocus();
+    if (index == _tabLibrary) {
+      unawaited(context.read<LibraryProvider>().syncFromCloud());
+    }
   }
 
   void _go(String view, {String? id, String? extra}) {
@@ -547,7 +550,7 @@ class _MainScreenState extends State<MainScreen> {
               child: Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 5),
                 child: AnimatedContainer(
-                  duration: AppTheme.themeTransitionDuration,
+                  duration: const Duration(milliseconds: 180),
                   curve: Curves.easeOutCubic,
                   decoration: BoxDecoration(
                     color: active ? accent.withValues(alpha: isLight ? 0.20 : 0.28) : Colors.transparent,

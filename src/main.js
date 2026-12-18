@@ -1108,8 +1108,10 @@ ipcMain.handle('hud:sync', wrap((p) => {
   }
   return true;
 }));
+ipcMain.handle('hud:pull', wrap(() => lastHudPayload));
 ipcMain.handle('hud:getState', wrap(() => ({
   open: !!(hudWindow && !hudWindow.isDestroyed()),
+  visible: !!(hudWindow && !hudWindow.isDestroyed() && hudWindow.isVisible()),
   ignoreMouseEvents: !!(hudWindow && !hudWindow.isDestroyed() && hudWindow._ignoreMouseEvents),
   alwaysOnTop: !!(hudWindow && !hudWindow.isDestroyed() && hudWindow.isAlwaysOnTop()),
   transparent: true,
@@ -1130,7 +1132,18 @@ ipcMain.handle('app:open-external', wrap(async (p) => {
 }));
 
 // New features: Downloader, Importer, Player Status
-ipcMain.handle('download:start', wrap((p) => downloader.downloadTrack(p.track)));
+ipcMain.handle('download:start', wrap(async (p) => {
+  const res = await downloader.downloadTrack(p.track);
+  if (p && p.track && p.track.id) {
+    try {
+      store.mutate({ type: 'saved.add', track: p.track });
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.webContents.send('library:updated', store.all());
+      }
+    } catch {}
+  }
+  return res;
+}));
 ipcMain.handle('download:list', wrap(() => downloader.list()));
 ipcMain.handle('download:summary', wrap(() => downloader.summary()));
 ipcMain.handle('download:reveal', wrap((p) => downloader.reveal(p.path)));
@@ -1174,7 +1187,10 @@ authSync.on('library-merged', (lib) => {
 
 function createHudWindow() {
   if (hudWindow && !hudWindow.isDestroyed()) return hudWindow;
-  const display = screen.getPrimaryDisplay();
+  let display = screen.getPrimaryDisplay();
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    try { display = screen.getDisplayMatching(mainWindow.getBounds()); } catch {}
+  }
   const bounds = (display && display.workArea) ? display.workArea : { x: 0, y: 0, width: 1280, height: 720 };
 
   const hud = new BrowserWindow({
@@ -1210,12 +1226,16 @@ function createHudWindow() {
     if (url !== hudUrl) e.preventDefault();
   });
 
-  hud.once('ready-to-show', () => {
+  const revealHud = () => {
     if (hud.isDestroyed()) return;
     hud.setIgnoreMouseEvents(true, { forward: true });
+    try { hud.setAlwaysOnTop(true, 'screen-saver'); } catch {}
     hud.showInactive();
+    try { hud.moveTop(); } catch {}
     if (lastHudPayload) hud.webContents.send('hud:update', lastHudPayload);
-  });
+  };
+  hud.once('ready-to-show', revealHud);
+  hud.webContents.once('did-finish-load', revealHud);
 
   hud.on('closed', () => {
     if (hudWindow === hud) hudWindow = null;
@@ -1233,7 +1253,13 @@ function setHudOverlayEnabled(enable) {
   const currentlyOpen = !!(hudWindow && !hudWindow.isDestroyed());
   const target = typeof enable === 'boolean' ? enable : !currentlyOpen;
   if (target) {
-    createHudWindow();
+    const hud = createHudWindow();
+    if (hud && !hud.isDestroyed()) {
+      hud.setIgnoreMouseEvents(true, { forward: true });
+      try { hud.setAlwaysOnTop(true, 'screen-saver'); } catch {}
+      if (!hud.isVisible()) hud.showInactive();
+      try { hud.moveTop(); } catch {}
+    }
     if (mainWindow && !mainWindow.isDestroyed()) {
       mainWindow.webContents.send('hud:state-changed', { open: true });
     }
@@ -1310,8 +1336,10 @@ function setWindowFullScreen(enable) {
 }
 
 function setMiniMode(enable) {
-  const win = BrowserWindow.getAllWindows()[0];
-  if (!win) return false;
+  const win = (mainWindow && !mainWindow.isDestroyed())
+    ? mainWindow
+    : (BrowserWindow.getAllWindows().find(w => w !== hudWindow) || BrowserWindow.getAllWindows()[0]);
+  if (!win || win.isDestroyed()) return false;
   const target = typeof enable === 'boolean' ? enable : !isMiniMode;
   if (target === isMiniMode) return isMiniMode;
   if (target && win.isFullScreen()) {
@@ -1322,8 +1350,8 @@ function setMiniMode(enable) {
   if (isMiniMode) {
     if (win.isMaximized()) win.unmaximize();
     normalBounds = win.getBounds();
-    win.setMinimumSize(360, 135);
-    win.setSize(380, 140);
+    win.setMinimumSize(380, 92);
+    win.setSize(440, 108);
     win.setResizable(false);
     win.setAlwaysOnTop(true, 'floating');
   } else {
@@ -1335,6 +1363,9 @@ function setMiniMode(enable) {
     } else {
       win.setSize(1360, 860);
     }
+  }
+  if (!win.isDestroyed()) {
+    win.webContents.send('window:mini-changed', { mini: isMiniMode });
   }
   return isMiniMode;
 }
@@ -1427,6 +1458,7 @@ app.on('before-quit', () => {
     hudWindow = null;
   }
   appIsQuitting = true;
+  authSync.flushPendingPush().catch(() => {});
   setKeepAwake(false);
   setPlaybackAppSuspension(false);
   presenceManager.destroy().catch(() => {});

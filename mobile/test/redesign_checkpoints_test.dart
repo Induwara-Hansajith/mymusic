@@ -296,4 +296,56 @@ void main() {
     );
     expect(player.midpointHandoffCount, startCount + 1);
   });
+
+  testWidgets('Checkpoint 8: Enlarged Home hero, zero carousel BackdropFilter, Home settings icon, and Desktop cloud-saved tracks sync',
+      (WidgetTester tester) async {
+    const cloudSaved = Track(
+      id: 'desk_cloud_1',
+      title: 'Desktop Saved Symphony',
+      artist: 'Desktop Artist',
+      durationSec: 215,
+      thumb: '',
+    );
+    await StorageService().addCloudSavedTrack(cloudSaved);
+
+    tester.view.physicalSize = const Size(360, 780);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(() {
+      tester.view.resetPhysicalSize();
+      tester.view.resetDevicePixelRatio();
+    });
+
+    await tester.pumpWidget(const MyMusicApp());
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 350));
+
+    // Smooth carousel uses zero expensive BackdropFilter inside cards
+    expect(
+      find.descendant(of: find.byType(HomeScreen), matching: find.byType(BackdropFilter)),
+      findsNothing,
+    );
+
+    // Enlarged hero banner height >= 360px
+    final heroRect = tester.getRect(find.byType(HomeScreen));
+    final pageTop = tester.getTopLeft(find.byType(PageView)).dy;
+    expect(pageTop - heroRect.top, greaterThanOrEqualTo(360.0));
+
+    // Settings icon button on Home opens SettingsScreen cleanly
+    final settingsBtn = find.byKey(const Key('home_settings_button'));
+    expect(settingsBtn, findsOneWidget);
+    await tester.tap(settingsBtn);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 350));
+    expect(find.text('Account & Cloud Sync'), findsOneWidget);
+
+    // Library -> Downloads shows tracks saved from Desktop & Cloud
+    await tester.tap(find.text('Library'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 350));
+    expect(find.textContaining('cloud saved'), findsOneWidget);
+    await tester.tap(find.text('Downloads').first);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 350));
+    expect(find.text('Desktop Saved Symphony'), findsOneWidget);
+  });
 }

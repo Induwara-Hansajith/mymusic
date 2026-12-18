@@ -272,6 +272,52 @@ class StorageService {
     list.removeWhere((t) => t.id == track.id);
     list.insert(0, track);
     await saveDownloaded(list);
+    await addCloudSavedTrack(track);
+  }
+
+  List<Track> getCloudSavedTracks() {
+    final raw = getSettingsMap()['cloudSavedTracks'];
+    if (raw is! List) return const [];
+    final seen = <String>{};
+    final out = <Track>[];
+    for (final item in raw) {
+      if (item is! Map) continue;
+      try {
+        final t = Track.fromJson(Map<String, dynamic>.from(item));
+        if (t.id.isNotEmpty && seen.add(t.id)) {
+          out.add(t);
+        }
+      } catch (_) {}
+    }
+    return out;
+  }
+
+  Future<void> saveCloudSavedTracks(List<Track> tracks) async {
+    final seen = <String>{};
+    final cleaned = <Map<String, dynamic>>[];
+    for (final t in tracks) {
+      if (t.id.isEmpty || !seen.add(t.id)) continue;
+      final json = Track(
+        id: t.id,
+        title: t.title,
+        artist: t.artist,
+        album: t.album,
+        thumb: t.thumb,
+        durationSec: t.durationSec,
+        artistId: t.artistId,
+      ).toJson();
+      json['savedAt'] = DateTime.now().millisecondsSinceEpoch;
+      cleaned.add(json);
+      if (cleaned.length >= 250) break;
+    }
+    await patchSettings({'cloudSavedTracks': cleaned});
+  }
+
+  Future<void> addCloudSavedTrack(Track track) async {
+    if (track.id.isEmpty) return;
+    final current = getCloudSavedTracks().where((t) => t.id != track.id).toList();
+    current.insert(0, track);
+    await saveCloudSavedTracks(current);
   }
 
   Future<void> removeDownloaded(String trackId) async {
@@ -441,6 +487,9 @@ class StorageService {
       'updateDeferredVersion': map['updateDeferredVersion'] as String? ?? '',
       'outputDeviceName':
           map['outputDeviceName'] as String? ?? 'Default output · Auto-route',
+      'cloudSavedTracks': (map['cloudSavedTracks'] is List)
+          ? List<dynamic>.from(map['cloudSavedTracks'] as List)
+          : <dynamic>[],
     };
   }
 
@@ -459,6 +508,18 @@ class StorageService {
     if (safePatch.containsKey('dynamicLyricsConfig')) {
       safePatch['dynamicLyricsConfig'] =
           DynamicLyricsConfig.fromJson(safePatch['dynamicLyricsConfig']).toJson();
+    }
+    if (safePatch['cloudSavedTracks'] is List) {
+      final seen = <String>{};
+      final normSaved = <Map<String, dynamic>>[];
+      for (final item in (safePatch['cloudSavedTracks'] as List)) {
+        if (item is! Map) continue;
+        final id = (item['id'] ?? '').toString().trim();
+        if (id.isEmpty || !seen.add(id)) continue;
+        normSaved.add(Map<String, dynamic>.from(item));
+        if (normSaved.length >= 250) break;
+      }
+      safePatch['cloudSavedTracks'] = normSaved;
     }
     if (safePatch.containsKey('discordAppId')) {
       final rawId = (safePatch['discordAppId'] ?? '').toString().replaceAll(RegExp(r'\s+'), '');

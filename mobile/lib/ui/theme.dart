@@ -260,9 +260,7 @@ class AppTheme {
     EdgeInsetsGeometry? padding,
   }) {
     final radius = BorderRadius.circular(borderRadius);
-    final box = AnimatedContainer(
-      duration: themeTransitionDuration,
-      curve: Curves.easeOutCubic,
+    final box = Container(
       padding: padding,
       decoration: liquidGlassDecoration(
         borderRadius: borderRadius,
