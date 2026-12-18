@@ -15,12 +15,14 @@ class NewScreen extends StatefulWidget {
   final void Function(String albumId) onOpenAlbum;
   final void Function(String artistId, String artistName) onOpenArtist;
   final void Function(String playlistId) onOpenYtPlaylist;
+  final bool embedded;
 
   const NewScreen({
     super.key,
     required this.onOpenAlbum,
     required this.onOpenArtist,
     required this.onOpenYtPlaylist,
+    this.embedded = false,
   });
 
   @override
@@ -159,13 +161,13 @@ class _NewScreenState extends State<NewScreen> {
     final isLight = theme.isLightMode;
     final accent = theme.accent;
     final contrastInk = AppTheme.contrastInkFor(accent);
-    final topPad = MediaQuery.paddingOf(context).top;
-    final bottomPad = MediaQuery.paddingOf(context).bottom;
+    final topPad = widget.embedded ? 0.0 : MediaQuery.paddingOf(context).top;
+    final bottomPad = widget.embedded ? 0.0 : MediaQuery.paddingOf(context).bottom;
 
     if (library.isOfflineFilter) {
       final dl = library.downloaded;
       return ListView(
-        padding: EdgeInsets.fromLTRB(16, topPad + 16, 16, 196 + bottomPad),
+        padding: EdgeInsets.fromLTRB(16, topPad + 8, 16, (widget.embedded ? 24 : 112) + bottomPad),
         children: [
           Text(
             'New · Offline',
@@ -217,7 +219,7 @@ class _NewScreenState extends State<NewScreen> {
       child: ListView(
         controller: _scrollCtrl,
         physics: const BouncingScrollPhysics(parent: AlwaysScrollableScrollPhysics()),
-        padding: EdgeInsets.fromLTRB(16, topPad + 14, 16, 196 + bottomPad),
+        padding: EdgeInsets.fromLTRB(16, topPad + 8, 16, (widget.embedded ? 24 : 112) + bottomPad),
         children: [
           Row(
             children: [

@@ -119,6 +119,9 @@ const DEFAULTS = () => ({
     eqModalTab: 'dj',
     mstudioTab: 'dj',
     cloudSavedTracks: [],
+    speedDialPins: [],
+    homeHiddenIds: [],
+    homeShelfPrefs: { order: [], hidden: [] },
     sidebarCollapsed: false,
     audioQuality: 'auto',
     preCacheCount: 5
@@ -255,6 +258,16 @@ function load() {
   if (!['music', 'offline'].includes(data.settings.contentFilter)) data.settings.contentFilter = 'music';
   if (!['dj', 'eq', 'automix'].includes(data.settings.mstudioTab)) data.settings.mstudioTab = 'dj';
   if (!Array.isArray(data.settings.cloudSavedTracks)) data.settings.cloudSavedTracks = [];
+  if (!Array.isArray(data.settings.speedDialPins)) data.settings.speedDialPins = [];
+  if (!Array.isArray(data.settings.homeHiddenIds)) data.settings.homeHiddenIds = [];
+  if (!data.settings.homeShelfPrefs || typeof data.settings.homeShelfPrefs !== 'object' || Array.isArray(data.settings.homeShelfPrefs)) {
+    data.settings.homeShelfPrefs = { order: [], hidden: [] };
+  } else {
+    data.settings.homeShelfPrefs = {
+      order: Array.isArray(data.settings.homeShelfPrefs.order) ? data.settings.homeShelfPrefs.order.map(String).filter(Boolean).slice(0, 60) : [],
+      hidden: Array.isArray(data.settings.homeShelfPrefs.hidden) ? data.settings.homeShelfPrefs.hidden.map(String).filter(Boolean).slice(0, 60) : []
+    };
+  }
   data.settings.hudOverlayEnabled = !!data.settings.hudOverlayEnabled;
   data.settings.lyricsRomanization = !!data.settings.lyricsRomanization;
   data.settings.lyricsTranslation = !!data.settings.lyricsTranslation;
@@ -418,6 +431,39 @@ function mutate(p) {
           }
         }
         d.settings.cloudSavedTracks = sanitized;
+      }
+      if ('speedDialPins' in patch && Array.isArray(patch.speedDialPins)) {
+        const seenPins = new Set();
+        const pins = [];
+        for (const item of patch.speedDialPins) {
+          if (!item || !item.id || seenPins.has(String(item.id))) continue;
+          seenPins.add(String(item.id));
+          pins.push({
+            id: String(item.id).slice(0, 120),
+            kind: ['song', 'video', 'album', 'artist', 'playlist'].includes(item.kind) ? item.kind : (['song', 'video', 'album', 'artist', 'playlist'].includes(item.type) ? item.type : 'song'),
+            title: String(item.title || item.name || 'Untitled').slice(0, 200),
+            subtitle: String(item.subtitle || item.artist || item.owner || '').slice(0, 200),
+            artist: String(item.artist || '').slice(0, 200),
+            artistId: item.artistId ? String(item.artistId).slice(0, 120) : null,
+            album: String(item.album || '').slice(0, 200),
+            albumId: item.albumId ? String(item.albumId).slice(0, 120) : null,
+            duration: Number(item.duration) || 0,
+            thumb: String(item.thumb || '').slice(0, 600),
+            cardShape: ['square', 'round', 'wide'].includes(item.cardShape) ? item.cardShape : 'square',
+            pinnedAt: Number(item.pinnedAt) || Date.now()
+          });
+          if (pins.length >= 30) break;
+        }
+        d.settings.speedDialPins = pins;
+      }
+      if ('homeHiddenIds' in patch && Array.isArray(patch.homeHiddenIds)) {
+        d.settings.homeHiddenIds = [...new Set(patch.homeHiddenIds.map(x => String(x || '').trim()).filter(Boolean))].slice(0, 200);
+      }
+      if ('homeShelfPrefs' in patch && patch.homeShelfPrefs && typeof patch.homeShelfPrefs === 'object' && !Array.isArray(patch.homeShelfPrefs)) {
+        d.settings.homeShelfPrefs = {
+          order: Array.isArray(patch.homeShelfPrefs.order) ? [...new Set(patch.homeShelfPrefs.order.map(x => String(x || '').trim()).filter(Boolean))].slice(0, 60) : [],
+          hidden: Array.isArray(patch.homeShelfPrefs.hidden) ? [...new Set(patch.homeShelfPrefs.hidden.map(x => String(x || '').trim()).filter(Boolean))].slice(0, 60) : []
+        };
       }
       if ('sidebarCollapsed' in patch) d.settings.sidebarCollapsed = !!patch.sidebarCollapsed;
       if ('discordPresence' in patch) d.settings.discordPresence = !!patch.discordPresence;

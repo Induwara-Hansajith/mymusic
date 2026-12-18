@@ -14,6 +14,7 @@ class LibraryScreen extends StatefulWidget {
   final void Function(String albumId) onOpenAlbum;
   final void Function(String artistId, String artistName) onOpenArtist;
   final VoidCallback onCreatePlaylist;
+  final bool embedded;
 
   const LibraryScreen({
     super.key,
@@ -22,6 +23,7 @@ class LibraryScreen extends StatefulWidget {
     required this.onOpenAlbum,
     required this.onOpenArtist,
     required this.onCreatePlaylist,
+    this.embedded = false,
   });
 
   @override
@@ -46,7 +48,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
     final accent = theme.accent;
     final isLight = theme.isLightMode;
     final contrastInk = AppTheme.contrastInkFor(accent);
-    final topPad = MediaQuery.paddingOf(context).top;
+    final topPad = widget.embedded ? 0.0 : MediaQuery.paddingOf(context).top;
 
     final playlists = library.playlists;
 
@@ -54,7 +56,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Padding(
-          padding: EdgeInsets.fromLTRB(16, topPad + 12, 16, 10),
+          padding: EdgeInsets.fromLTRB(16, topPad + 8, 16, 10),
           child: Row(
             children: [
               Expanded(

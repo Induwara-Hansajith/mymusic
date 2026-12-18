@@ -349,6 +349,11 @@ class YtmInnertubeService {
     final pageType = (nav?['browseEndpoint']?['browseEndpointContextSupportedConfigs']
             ?['browseEndpointContextMusicConfig']?['pageType'] as String?) ??
         '';
+    final videoType = (nav?['watchEndpoint']?['watchEndpointMusicSupportedConfigs']
+            ?['watchEndpointMusicConfig']?['musicVideoType'] as String?) ??
+        '';
+    final aspect = (item['aspectRatio'] as String?) ?? '';
+    final isWideAspect = aspect.contains('16_9') || aspect.contains('RECTANGLE');
     final title = _runsText(item['title']);
     final sub = _runsText(item['subtitle']);
     final subParts = sub
@@ -379,15 +384,95 @@ class YtmInnertubeService {
       );
     }
     if (videoId != null && videoId.isNotEmpty) {
+      final isVideo = isWideAspect ||
+          videoType == 'MUSIC_VIDEO_TYPE_OMV' ||
+          videoType == 'MUSIC_VIDEO_TYPE_UGC' ||
+          sub.toLowerCase().contains('views');
       return Track(
         id: videoId,
         title: title,
         artist: subParts.isNotEmpty ? subParts.first : 'Unknown',
         durationSec: 180,
         thumb: thumb.isNotEmpty ? thumb : 'https://i.ytimg.com/vi/$videoId/hqdefault.jpg',
+        type: isVideo ? 'video' : 'song',
       );
     }
     return null;
+  }
+
+  Track? _parseMultiRowItem(Map<String, dynamic> item) {
+    final onTap = item['onTap'] as Map?;
+    final overlayEp = ((item['overlay'] as Map?)?['musicItemThumbnailOverlayRenderer']
+            ?['content']?['musicPlayButtonRenderer']?['playNavigationEndpoint'] as Map?);
+    final videoId = (onTap?['watchEndpoint']?['videoId'] as String?) ??
+        (overlayEp?['watchEndpoint']?['videoId'] as String?);
+    if (videoId == null || videoId.isEmpty) return null;
+    final title = _runsText(item['title']);
+    final sub = _runsText(item['subtitle']);
+    final subParts = sub
+        .split('•')
+        .map((s) => s.trim())
+        .where((s) => s.isNotEmpty && !_kindRe.hasMatch(s) && !_metricRe.hasMatch(s))
+        .toList();
+    int dur = 0;
+    for (final p in subParts) {
+      if (_timeRe.hasMatch(p)) dur = _parseDuration(p);
+    }
+    final thumb = _extractThumb(item);
+    return Track(
+      id: videoId,
+      title: title.isEmpty ? 'Unknown title' : title,
+      artist: subParts.isNotEmpty ? subParts.first : 'Unknown',
+      durationSec: dur > 0 ? dur : 180,
+      thumb: thumb.isNotEmpty ? thumb : 'https://i.ytimg.com/vi/$videoId/hqdefault.jpg',
+      type: 'song',
+    );
+  }
+
+  List<YtmHomeChip> _extractChips(Map? sectionList) {
+    final raw = sectionList?['header']?['chipCloudRenderer']?['chips'] as List? ?? [];
+    final out = <YtmHomeChip>[];
+    for (final node in raw) {
+      if (node is! Map) continue;
+      final chip = node['chipCloudChipRenderer'] as Map?;
+      if (chip == null) continue;
+      final label = _runsText(chip['text']).trim();
+      if (label.isEmpty) continue;
+      final browseEp = chip['navigationEndpoint']?['browseEndpoint'] as Map?;
+      out.add(YtmHomeChip(
+        id: label.toLowerCase().replaceAll(RegExp(r'[^a-z0-9]+'), ''),
+        label: label,
+        browseId: browseEp?['browseId'] as String?,
+        params: browseEp?['params'] as String?,
+      ));
+    }
+    return out;
+  }
+
+  List<YtmMoodTile> _extractMoodTilesFromSections(List sections) {
+    final out = <YtmMoodTile>[];
+    final seen = <String>{};
+    for (final sec in sections) {
+      if (sec is! Map) continue;
+      final carousel = sec['musicCarouselShelfRenderer'] as Map?;
+      final grid = sec['gridRenderer'] as Map?;
+      final items = (carousel?['contents'] as List?) ?? (grid?['items'] as List?) ?? const [];
+      for (final node in items) {
+        if (node is! Map) continue;
+        final btn = node['musicNavigationButtonRenderer'] as Map?;
+        if (btn == null) continue;
+        final title = _runsText(btn['buttonText']).trim();
+        if (title.isEmpty || !seen.add(title.toLowerCase())) continue;
+        final browseEp = btn['clickCommand']?['browseEndpoint'] as Map?;
+        out.add(YtmMoodTile(
+          id: 'mood:${title.toLowerCase().replaceAll(RegExp(r'[^a-z0-9]+'), '-')}',
+          title: title,
+          browseId: browseEp?['browseId'] as String?,
+          params: browseEp?['params'] as String?,
+        ));
+      }
+    }
+    return out;
   }
 
   String? _extractContinuationToken(Map? sectionList) {
@@ -416,13 +501,25 @@ class YtmInnertubeService {
       if (sec is! Map) continue;
       final carousel = sec['musicCarouselShelfRenderer'] as Map?;
       final listShelf = sec['musicShelfRenderer'] as Map?;
-      final shelf = carousel ?? listShelf;
+      final gridShelf = sec['gridRenderer'] as Map?;
+      final shelf = carousel ?? listShelf ?? gridShelf;
       if (shelf == null) continue;
 
+      final headerRenderer = carousel?['header']?['musicCarouselShelfBasicHeaderRenderer'] as Map?;
       final title = carousel != null
-          ? _runsText(carousel['header']?['musicCarouselShelfBasicHeaderRenderer']?['title'])
-          : _runsText(listShelf?['title']);
-      final contents = shelf['contents'] as List? ?? [];
+          ? _runsText(headerRenderer?['title'])
+          : (listShelf != null
+              ? _runsText(listShelf['title'])
+              : _runsText(gridShelf?['header']?['gridHeaderRenderer']?['title']));
+      final strapline = _runsText(headerRenderer?['strapline']);
+      final moreBrowse = (headerRenderer?['moreContentButton']?['buttonRenderer']
+              ?['navigationEndpoint']?['browseEndpoint'] as Map?) ??
+          (listShelf?['bottomEndpoint']?['browseEndpoint'] as Map?);
+      final moreBrowseId = moreBrowse?['browseId'] as String?;
+      final moreParams = moreBrowse?['params'] as String?;
+      final numPerCol = (carousel?['numItemsPerColumn'] as num?)?.toInt() ?? 0;
+
+      final contents = (shelf['contents'] as List?) ?? (shelf['items'] as List?) ?? [];
 
       final songs = <Track>[];
       final videos = <Track>[];
@@ -436,13 +533,28 @@ class YtmInnertubeService {
           final t = _parseListItemAsTrack(
             Map<String, dynamic>.from(node['musicResponsiveListItemRenderer'] as Map),
           );
+          if (t != null) {
+            if (t.type == 'video') {
+              videos.add(t);
+            } else {
+              songs.add(t);
+            }
+          }
+        } else if (node['musicMultiRowListItemRenderer'] is Map) {
+          final t = _parseMultiRowItem(
+            Map<String, dynamic>.from(node['musicMultiRowListItemRenderer'] as Map),
+          );
           if (t != null) songs.add(t);
         } else if (node['musicTwoRowItemRenderer'] is Map) {
           final parsed = _parseTwoRowItem(
             Map<String, dynamic>.from(node['musicTwoRowItemRenderer'] as Map),
           );
           if (parsed is Track) {
-            songs.add(parsed);
+            if (parsed.type == 'video' || title.toLowerCase().contains('video')) {
+              videos.add(parsed.copyWith(type: 'video'));
+            } else {
+              songs.add(parsed);
+            }
           } else if (parsed is YtmAlbum) {
             albums.add(parsed);
           } else if (parsed is YtmArtist) {
@@ -453,8 +565,17 @@ class YtmInnertubeService {
         }
       }
 
+      final lowerTitle = title.toLowerCase();
+      final isQuickPicks = (numPerCol >= 4 ||
+              lowerTitle.contains('quick pick') ||
+              (songs.length >= 4 && albums.isEmpty && artists.isEmpty && playlists.isEmpty && videos.isEmpty && carousel != null));
       final out = YtmHomeShelf(
+        id: 'shelf:${(title.isEmpty ? 'foryou' : title).toLowerCase().replaceAll(RegExp(r'[^a-z0-9]+'), '-')}',
         title: title.isEmpty ? 'For you' : title,
+        strapline: strapline,
+        shelfKind: isQuickPicks ? 'quick_picks' : 'carousel',
+        moreBrowseId: moreBrowseId,
+        moreParams: moreParams,
         songs: songs,
         videos: videos,
         albums: albums,
@@ -466,7 +587,7 @@ class YtmInnertubeService {
     return shelves;
   }
 
-  Future<YtmHomePage> getHomePage({String? continuation}) async {
+  Future<YtmHomePage> getHomePage({String? continuation, String? browseParams}) async {
     if (continuation != null && continuation.isNotEmpty) {
       final data = await _post('browse', {'continuation': continuation});
       if (data == null) return const YtmHomePage();
@@ -478,7 +599,11 @@ class YtmInnertubeService {
       );
     }
 
-    final data = await _post('browse', {'browseId': 'FEmusic_home'});
+    final body = <String, dynamic>{'browseId': 'FEmusic_home'};
+    if (browseParams != null && browseParams.isNotEmpty) {
+      body['params'] = browseParams;
+    }
+    final data = await _post('browse', body);
     if (data == null) return const YtmHomePage();
 
     final tabs = data['contents']?['singleColumnBrowseResultsRenderer']?['tabs'] as List? ?? [];
@@ -486,10 +611,129 @@ class YtmInnertubeService {
     final sectionList = (tabs[0] as Map?)?['tabRenderer']?['content']
         ?['sectionListRenderer'] as Map?;
     final sections = sectionList?['contents'] as List? ?? [];
+    final chips = _extractChips(sectionList);
+    final firstShelves = _parseHomeSections(sections).toList();
+    var nextCont = _extractContinuationToken(sectionList);
+
+    // Pull 1 continuation slice on initial fetch so carousels + Quick Picks are rich
+    if ((browseParams == null || browseParams.isEmpty) &&
+        nextCont != null &&
+        nextCont.isNotEmpty) {
+      final contPage = await getHomePage(continuation: nextCont);
+      for (final sh in contPage.shelves) {
+        if (!firstShelves.any((e) => e.title.toLowerCase() == sh.title.toLowerCase())) {
+          firstShelves.add(sh);
+        }
+      }
+      nextCont = contPage.continuation;
+    }
+
     return YtmHomePage(
-      shelves: _parseHomeSections(sections).take(10).toList(),
-      continuation: _extractContinuationToken(sectionList),
+      chips: chips,
+      shelves: firstShelves.take(12).toList(),
+      continuation: nextCont,
     );
+  }
+
+  Future<Map<String, dynamic>> getExploreAndCharts() async {
+    final results = await Future.wait([
+      _post('browse', {'browseId': 'FEmusic_explore'}),
+      _post('browse', {'browseId': 'FEmusic_charts'}),
+    ]);
+
+    final exploreData = results[0];
+    final chartsData = results[1];
+    final extraShelves = <YtmHomeShelf>[];
+    final moodTiles = <YtmMoodTile>[];
+
+    List sectionsOf(Map<String, dynamic>? d) {
+      if (d == null) return const [];
+      final tabs = d['contents']?['singleColumnBrowseResultsRenderer']?['tabs'] as List? ?? [];
+      if (tabs.isEmpty) return const [];
+      final sl = (tabs[0] as Map?)?['tabRenderer']?['content']?['sectionListRenderer'] as Map?;
+      return sl?['contents'] as List? ?? const [];
+    }
+
+    final exploreSections = sectionsOf(exploreData);
+    moodTiles.addAll(_extractMoodTilesFromSections(exploreSections));
+    extraShelves.addAll(_parseHomeSections(exploreSections));
+
+    final chartsSections = sectionsOf(chartsData);
+    extraShelves.addAll(_parseHomeSections(chartsSections));
+
+    return {
+      'shelves': extraShelves,
+      'moodTiles': moodTiles,
+    };
+  }
+
+  Future<YtmHomePage> getRichHome({String? moodParams}) async {
+    final futures = await Future.wait([
+      getHomePage(browseParams: moodParams),
+      getExploreAndCharts(),
+    ]);
+    final home = futures[0] as YtmHomePage;
+    final exploreMap = futures[1] as Map<String, dynamic>;
+    final extraShelves = (exploreMap['shelves'] as List<YtmHomeShelf>?) ?? const [];
+    final moodTiles = (exploreMap['moodTiles'] as List<YtmMoodTile>?) ?? const [];
+
+    final merged = <YtmHomeShelf>[...home.shelves];
+    if (moodParams == null || moodParams.isEmpty) {
+      final seenTitles = merged.map((s) => s.title.toLowerCase()).toSet();
+      for (final sh in extraShelves) {
+        if (seenTitles.add(sh.title.toLowerCase())) {
+          merged.add(sh);
+        }
+      }
+    }
+
+    return YtmHomePage(
+      chips: home.chips,
+      shelves: merged.take(14).toList(),
+      moodTiles: moodTiles,
+      continuation: home.continuation,
+    );
+  }
+
+  Future<YtmHomeShelf?> browseMore({
+    required String browseId,
+    String? params,
+    required String title,
+  }) async {
+    final body = <String, dynamic>{'browseId': browseId};
+    if (params != null && params.isNotEmpty) body['params'] = params;
+    final data = await _post('browse', body);
+    if (data != null) {
+      final tabs = data['contents']?['singleColumnBrowseResultsRenderer']?['tabs'] as List? ?? [];
+      if (tabs.isNotEmpty) {
+        final sl = (tabs[0] as Map?)?['tabRenderer']?['content']?['sectionListRenderer'] as Map?;
+        final sections = sl?['contents'] as List? ?? [];
+        final parsed = _parseHomeSections(sections);
+        if (parsed.isNotEmpty) {
+          final songs = <Track>[];
+          final videos = <Track>[];
+          final albums = <YtmAlbum>[];
+          final artists = <YtmArtist>[];
+          final playlists = <YtmPlaylistRef>[];
+          for (final sh in parsed) {
+            songs.addAll(sh.songs);
+            videos.addAll(sh.videos);
+            albums.addAll(sh.albums);
+            artists.addAll(sh.artists);
+            playlists.addAll(sh.playlists);
+          }
+          return YtmHomeShelf(
+            title: title,
+            songs: songs,
+            videos: videos,
+            albums: albums,
+            artists: artists,
+            playlists: playlists,
+          );
+        }
+      }
+    }
+    return null;
   }
 
   Future<List<YtmHomeShelf>> getHomeShelves() async {

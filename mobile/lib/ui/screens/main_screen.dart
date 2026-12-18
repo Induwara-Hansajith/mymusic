@@ -3,6 +3,8 @@ import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
+import '../../models/track.dart';
+import '../../models/ytm_models.dart';
 import '../../providers/library_provider.dart';
 import '../../providers/player_provider.dart';
 import '../../providers/search_provider.dart';
@@ -10,9 +12,10 @@ import '../../providers/theme_provider.dart';
 import '../../services/app_update_service.dart';
 import '../../services/audio_player_service.dart';
 import '../../services/auth_sync_service.dart';
+import '../../services/youtube_service.dart';
 import '../theme.dart';
 import '../widgets/aurora_backdrop.dart';
-import '../widgets/mini_player.dart';
+import '../widgets/now_playing_sheet.dart';
 import '../widgets/thumb_image.dart';
 import 'browse_screens.dart';
 import 'collection_screens.dart';
@@ -40,26 +43,19 @@ class MainScreen extends StatefulWidget {
 }
 
 class _MainScreenState extends State<MainScreen> {
-  static const int _tabHome = 0;
-  static const int _tabNew = 1;
-  static const int _tabLibrary = 2;
-
   final TextEditingController _searchCtrl = TextEditingController();
   final FocusNode _searchFocus = FocusNode();
   final AuthSyncService _auth = AuthSyncService();
   final AppUpdateService _updater = AppUpdateService();
 
-  int _activeTab = _tabHome;
-  final List<List<_NavRoute>> _tabStacks = [[], [], []];
+  final List<_NavRoute> _overlayStack = [];
   bool _searchOverlayOpen = false;
   StreamSubscription<String?>? _errSub;
   bool _updateDialogOpen = false;
   Timer? _liveSearchTimer;
+  YtmHomeShelf? _activeBrowseShelf;
 
-  _NavRoute? get _currentOverlay {
-    final stack = _tabStacks[_activeTab];
-    return stack.isNotEmpty ? stack.last : null;
-  }
+  _NavRoute? get _currentOverlay => _overlayStack.isNotEmpty ? _overlayStack.last : null;
 
   @override
   void initState() {
@@ -203,48 +199,32 @@ class _MainScreenState extends State<MainScreen> {
     super.dispose();
   }
 
-  void _selectTab(int index, {bool popToRoot = false}) {
-    HapticFeedback.selectionClick();
-    setState(() {
-      if (_activeTab == index || popToRoot) {
-        _tabStacks[index].clear();
-      }
-      _activeTab = index;
-      _searchOverlayOpen = false;
-    });
-    _searchFocus.unfocus();
-    if (index == _tabLibrary) {
-      unawaited(context.read<LibraryProvider>().syncFromCloud());
-    }
-  }
-
   void _go(String view, {String? id, String? extra}) {
     if (view == 'home') {
-      _selectTab(_tabHome, popToRoot: true);
-      return;
-    }
-    if (view == 'new') {
-      _selectTab(_tabNew, popToRoot: true);
-      return;
-    }
-    if (view == 'library') {
-      _selectTab(_tabLibrary, popToRoot: true);
+      HapticFeedback.selectionClick();
+      setState(() {
+        _overlayStack.clear();
+        _searchOverlayOpen = false;
+      });
+      _searchFocus.unfocus();
       return;
     }
     if (view == 'search') {
       _openSearchOverlay();
       return;
     }
+    if (view == 'library') {
+      unawaited(context.read<LibraryProvider>().syncFromCloud());
+    }
 
-    final stack = _tabStacks[_activeTab];
-    if (stack.isNotEmpty) {
-      final top = stack.last;
+    if (_overlayStack.isNotEmpty) {
+      final top = _overlayStack.last;
       if (top.view == view && top.id == id && top.extra == extra) return;
     }
     setState(() {
       _searchOverlayOpen = false;
-      stack.add(_NavRoute(view, id: id, extra: extra));
-      if (stack.length > 30) stack.removeAt(0);
+      _overlayStack.add(_NavRoute(view, id: id, extra: extra));
+      if (_overlayStack.length > 30) _overlayStack.removeAt(0);
     });
     _searchFocus.unfocus();
   }
@@ -255,13 +235,8 @@ class _MainScreenState extends State<MainScreen> {
       _searchFocus.unfocus();
       return;
     }
-    final stack = _tabStacks[_activeTab];
-    if (stack.isNotEmpty) {
-      setState(() => stack.removeLast());
-      return;
-    }
-    if (_activeTab != _tabHome) {
-      setState(() => _activeTab = _tabHome);
+    if (_overlayStack.isNotEmpty) {
+      setState(() => _overlayStack.removeLast());
     }
   }
 
@@ -324,6 +299,24 @@ class _MainScreenState extends State<MainScreen> {
     final bottomPad = MediaQuery.paddingOf(context).bottom;
     Widget child;
     switch (route.view) {
+      case 'new':
+        child = NewScreen(
+          embedded: true,
+          onOpenAlbum: (id) => _go('album', id: id),
+          onOpenArtist: (id, name) => _go('artist', id: id, extra: name),
+          onOpenYtPlaylist: (id) => _go('ytplaylist', id: id),
+        );
+        break;
+      case 'library':
+        child = LibraryScreen(
+          embedded: true,
+          onOpenPlaylist: (id) => _go('localpl', id: id),
+          onNavigate: (v) => _go(v),
+          onOpenAlbum: (id) => _go('album', id: id),
+          onOpenArtist: (id, name) => _go('artist', id: id, extra: name),
+          onCreatePlaylist: _showCreatePlaylistDialog,
+        );
+        break;
       case 'liked':
         child = LikedSongsView(
           onOpenAlbum: (id) => _go('album', id: id),
@@ -349,6 +342,14 @@ class _MainScreenState extends State<MainScreen> {
         break;
       case 'settings':
         child = const SettingsScreen();
+        break;
+      case 'browse':
+        child = BrowseShelfView(
+          shelf: _activeBrowseShelf ?? YtmHomeShelf(title: route.id ?? 'Discover'),
+          onOpenAlbum: (id) => _go('album', id: id),
+          onOpenArtist: (id, name) => _go('artist', id: id, extra: name),
+          onOpenYtPlaylist: (id) => _go('ytplaylist', id: id),
+        );
         break;
       case 'album':
         child = AlbumDetailView(
@@ -427,7 +428,7 @@ class _MainScreenState extends State<MainScreen> {
             ),
             Expanded(
               child: Padding(
-                padding: EdgeInsets.only(bottom: 148 + bottomPad),
+                padding: EdgeInsets.only(bottom: 92 + bottomPad),
                 child: child,
               ),
             ),
@@ -437,13 +438,43 @@ class _MainScreenState extends State<MainScreen> {
     );
   }
 
+  Future<void> _openNowPlayingSheet({int initialTab = 0}) async {
+    final player = context.read<PlayerProvider>();
+    final library = context.read<LibraryProvider>();
+    if (player.currentTrack == null) {
+      final seedQueue = _fallbackPlayQueue(library);
+      if (seedQueue.isEmpty) return;
+      unawaited(
+        player.playTrack(
+          seedQueue.first,
+          queue: seedQueue,
+          index: 0,
+          contextTitle: library.isOfflineFilter ? 'Offline Library' : 'Quick Play',
+        ),
+      );
+    }
+    if (!mounted) return;
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (_) => NowPlayingSheet(initialTab: initialTab),
+    );
+  }
+
+  List<Track> _fallbackPlayQueue(LibraryProvider library) {
+    if (library.isOfflineFilter) return library.downloaded;
+    if (library.recents.isNotEmpty) return library.recents;
+    if (library.favorites.isNotEmpty) return library.favorites;
+    return YoutubeService.getCuratedTopHits();
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = context.watch<ThemeProvider>();
     final library = context.watch<LibraryProvider>();
     final accent = theme.accent;
     final isLight = theme.isLightMode;
-    final legacy = theme.legacyMode;
     final lowRes = library.lowResourceMode;
     final overlay = _currentOverlay;
 
@@ -453,57 +484,53 @@ class _MainScreenState extends State<MainScreen> {
         if (!didPop) _navBack();
       },
       child: Scaffold(
-        backgroundColor: AppTheme.canvasBg(isLight),
+        backgroundColor: isLight ? AppTheme.lightBg : const Color(0xFF0A0B0F),
         resizeToAvoidBottomInset: false,
         body: AuroraBackdrop(
           child: Stack(
             fit: StackFit.expand,
             children: [
-              // Primary 3-Tab Content (Home bleeds behind top status bar!)
-              IndexedStack(
-                index: _activeTab,
-                children: [
-                  HomeScreen(
-                    onNavigate: (v) => _go(v),
-                    onOpenAlbum: (id) => _go('album', id: id),
-                    onOpenArtist: (id, name) => _go('artist', id: id, extra: name),
-                    onOpenYtPlaylist: (id) => _go('ytplaylist', id: id),
-                  ),
-                  NewScreen(
-                    onOpenAlbum: (id) => _go('album', id: id),
-                    onOpenArtist: (id, name) => _go('artist', id: id, extra: name),
-                    onOpenYtPlaylist: (id) => _go('ytplaylist', id: id),
-                  ),
-                  LibraryScreen(
-                    onOpenPlaylist: (id) => _go('localpl', id: id),
-                    onNavigate: (v) => _go(v),
-                    onOpenAlbum: (id) => _go('album', id: id),
-                    onOpenArtist: (id, name) => _go('artist', id: id, extra: name),
-                    onCreatePlaylist: _showCreatePlaylistDialog,
-                  ),
-                ],
+              // Primary Home Window (edge-to-edge under native top status bar)
+              HomeScreen(
+                onNavigate: (v) => _go(v),
+                onOpenAlbum: (id) => _go('album', id: id),
+                onOpenArtist: (id, name) => _go('artist', id: id, extra: name),
+                onOpenYtPlaylist: (id) => _go('ytplaylist', id: id),
+                onOpenBrowseShelf: (shelf) {
+                  _activeBrowseShelf = shelf;
+                  _go('browse', id: shelf.title);
+                },
               ),
 
               if (overlay != null) Positioned.fill(child: _buildOverlayView(overlay)),
 
-              // Floating Bottom Overlays: MiniPlayer Capsule + 3-Tab Bar + Detached Search Circle
+              // Floating Translucent 5-Button Playback Control Capsule (sole bottom anchor)
               Positioned(
-                left: 0,
-                right: 0,
+                left: 16,
+                right: 16,
                 bottom: 0,
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    const MiniPlayer(includeBottomSafeArea: false),
-                    const SizedBox(height: 6),
-                    _buildBottomAppleBar(
-                      accent: accent,
-                      isLight: isLight,
-                      legacy: legacy,
-                      lowRes: lowRes,
-                      hasOverlay: overlay != null,
+                child: SafeArea(
+                  top: false,
+                  child: Padding(
+                    padding: const EdgeInsets.only(bottom: 10),
+                    child: FloatingPlaybackCapsule(
+                      onOpenNowPlaying: () => _openNowPlayingSheet(initialTab: 0),
+                      onOpenQueue: () => _openNowPlayingSheet(initialTab: 2),
+                      onPlayFallback: () {
+                        final player = context.read<PlayerProvider>();
+                        final q = _fallbackPlayQueue(library);
+                        if (q.isEmpty) return;
+                        unawaited(
+                          player.playTrack(
+                            q.first,
+                            queue: q,
+                            index: 0,
+                            contextTitle: library.isOfflineFilter ? 'Offline Library' : 'Quick Play',
+                          ),
+                        );
+                      },
                     ),
-                  ],
+                  ),
                 ),
               ),
 
@@ -518,126 +545,6 @@ class _MainScreenState extends State<MainScreen> {
                 ),
             ],
           ),
-        ),
-      ),
-    );
-  }
-
-  Widget _buildBottomAppleBar({
-    required Color accent,
-    required bool isLight,
-    required bool legacy,
-    required bool lowRes,
-    required bool hasOverlay,
-  }) {
-    final contrastInk = AppTheme.contrastInkFor(accent);
-    final items = <(int, IconData, IconData, String)>[
-      (_tabHome, Icons.home_outlined, Icons.home_rounded, 'Home'),
-      (_tabNew, Icons.auto_awesome_outlined, Icons.auto_awesome_rounded, 'New'),
-      (_tabLibrary, Icons.library_music_outlined, Icons.library_music_rounded, 'Library'),
-    ];
-
-    final navRow = SizedBox(
-      height: 58,
-      child: Row(
-        children: items.map((item) {
-          final idx = item.$1;
-          final active = !hasOverlay && _activeTab == idx;
-          return Expanded(
-            child: InkWell(
-              borderRadius: BorderRadius.circular(26),
-              onTap: () => _selectTab(idx),
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 5),
-                child: AnimatedContainer(
-                  duration: const Duration(milliseconds: 180),
-                  curve: Curves.easeOutCubic,
-                  decoration: BoxDecoration(
-                    color: active ? accent.withValues(alpha: isLight ? 0.20 : 0.28) : Colors.transparent,
-                    borderRadius: BorderRadius.circular(22),
-                    border: active
-                        ? Border.all(color: accent.withValues(alpha: 0.45))
-                        : null,
-                  ),
-                  child: Column(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      Icon(
-                        active ? item.$3 : item.$2,
-                        color: active ? accent : AppTheme.textMuted(isLight),
-                        size: 20,
-                      ),
-                      const SizedBox(height: 1),
-                      Text(
-                        item.$4,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          color: active ? AppTheme.textPrimary(isLight) : AppTheme.textMuted(isLight),
-                          fontSize: 10.5,
-                          fontWeight: active ? FontWeight.w800 : FontWeight.w600,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            ),
-          );
-        }).toList(),
-      ),
-    );
-
-    final searchCircle = GestureDetector(
-      key: const Key('detached_search_button'),
-      onTap: _openSearchOverlay,
-      child: AppTheme.liquidGlassSurface(
-        borderRadius: 999,
-        isLight: isLight,
-        tint: isLight
-            ? AppTheme.lightPlayerbarBg
-            : AppTheme.playerbarBg.withValues(alpha: 0.86),
-        glowColor: accent,
-        strong: true,
-        elevated: true,
-        enableBlur: !lowRes,
-        blurSigma: 18,
-        child: SizedBox(
-          width: 58,
-          height: 58,
-          child: Icon(
-            Icons.search_rounded,
-            color: _searchOverlayOpen ? contrastInk : AppTheme.textPrimary(isLight),
-            size: 24,
-          ),
-        ),
-      ),
-    );
-
-    return SafeArea(
-      top: false,
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
-        child: Row(
-          children: [
-            Expanded(
-              child: AppTheme.liquidGlassSurface(
-                borderRadius: 999,
-                isLight: isLight,
-                tint: isLight
-                    ? AppTheme.lightPlayerbarBg
-                    : AppTheme.playerbarBg.withValues(alpha: 0.86),
-                glowColor: accent,
-                strong: true,
-                elevated: true,
-                enableBlur: !lowRes,
-                blurSigma: 18,
-                child: navRow,
-              ),
-            ),
-            const SizedBox(width: 10),
-            searchCircle,
-          ],
         ),
       ),
     );
@@ -857,6 +764,183 @@ class _MainScreenState extends State<MainScreen> {
     return BackdropFilter(
       filter: ui.ImageFilter.blur(sigmaX: 22, sigmaY: 22),
       child: content,
+    );
+  }
+}
+
+class FloatingPlaybackCapsule extends StatelessWidget {
+  final VoidCallback onOpenNowPlaying;
+  final VoidCallback onOpenQueue;
+  final VoidCallback onPlayFallback;
+
+  const FloatingPlaybackCapsule({
+    super.key,
+    required this.onOpenNowPlaying,
+    required this.onOpenQueue,
+    required this.onPlayFallback,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final hasTrack = context.select<PlayerProvider, bool>((p) => p.currentTrack != null);
+    final isPlaying = context.select<PlayerProvider, bool>((p) => p.isPlaying);
+    final isLoading = context.select<PlayerProvider, bool>((p) => p.isLoading);
+    final shuffleEnabled = context.select<PlayerProvider, bool>((p) => p.shuffleEnabled);
+    final isLight = context.select<ThemeProvider, bool>((t) => t.isLightMode);
+    final accent = context.select<ThemeProvider, Color>((t) => t.accent);
+    final player = context.read<PlayerProvider>();
+
+    final fg = isLight ? const Color(0xFF0F172A) : Colors.white;
+    final playFill = isLight ? const Color(0xFF0F172A) : Colors.white;
+    final playInk = isLight ? Colors.white : const Color(0xFF0A0B0F);
+
+    return RepaintBoundary(
+      key: const Key('floating_playback_capsule'),
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: onOpenNowPlaying,
+        onVerticalDragEnd: (details) {
+          if ((details.primaryVelocity ?? 0) < -180) {
+            onOpenNowPlaying();
+          }
+        },
+        child: Container(
+          height: 68,
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(999),
+            boxShadow: [
+              BoxShadow(
+                color: Colors.black.withValues(alpha: isLight ? 0.14 : 0.45),
+                blurRadius: 24,
+                offset: const Offset(0, 10),
+              ),
+            ],
+          ),
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(999),
+            child: BackdropFilter(
+              filter: ui.ImageFilter.blur(sigmaX: 28, sigmaY: 28),
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 10),
+                decoration: BoxDecoration(
+                  color: isLight
+                      ? const Color(0xCCFFFFFF)
+                      : const Color(0x8E14161D),
+                  borderRadius: BorderRadius.circular(999),
+                  border: Border.all(
+                    color: isLight
+                        ? Colors.black.withValues(alpha: 0.08)
+                        : Colors.white.withValues(alpha: 0.14),
+                  ),
+                ),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                  children: [
+                    IconButton(
+                      key: const Key('capsule_shuffle_btn'),
+                      tooltip: 'Shuffle',
+                      constraints: const BoxConstraints(minWidth: 44, minHeight: 44),
+                      icon: Icon(
+                        Icons.shuffle_rounded,
+                        size: 22,
+                        color: shuffleEnabled ? accent : fg.withValues(alpha: 0.88),
+                      ),
+                      onPressed: () {
+                        HapticFeedback.selectionClick();
+                        unawaited(player.toggleShuffle());
+                      },
+                    ),
+                    IconButton(
+                      key: const Key('capsule_prev_btn'),
+                      tooltip: 'Previous Track',
+                      constraints: const BoxConstraints(minWidth: 44, minHeight: 44),
+                      icon: Icon(
+                        Icons.skip_previous_rounded,
+                        size: 27,
+                        color: fg,
+                      ),
+                      onPressed: () {
+                        HapticFeedback.selectionClick();
+                        unawaited(player.previous());
+                      },
+                    ),
+                    GestureDetector(
+                      key: const Key('capsule_play_btn'),
+                      onTap: () {
+                        HapticFeedback.selectionClick();
+                        if (hasTrack) {
+                          unawaited(player.togglePlay());
+                        } else {
+                          onPlayFallback();
+                        }
+                      },
+                      child: Container(
+                        width: 52,
+                        height: 52,
+                        decoration: BoxDecoration(
+                          color: playFill,
+                          shape: BoxShape.circle,
+                          boxShadow: [
+                            BoxShadow(
+                              color: Colors.black.withValues(alpha: 0.28),
+                              blurRadius: 12,
+                              offset: const Offset(0, 4),
+                            ),
+                          ],
+                        ),
+                        child: Center(
+                          child: isLoading
+                              ? SizedBox(
+                                  width: 20,
+                                  height: 20,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2.2,
+                                    color: playInk,
+                                  ),
+                                )
+                              : Icon(
+                                  isPlaying ? Icons.pause_rounded : Icons.play_arrow_rounded,
+                                  color: playInk,
+                                  size: 29,
+                                ),
+                        ),
+                      ),
+                    ),
+                    IconButton(
+                      key: const Key('capsule_next_btn'),
+                      tooltip: 'Next Track',
+                      constraints: const BoxConstraints(minWidth: 44, minHeight: 44),
+                      icon: Icon(
+                        Icons.skip_next_rounded,
+                        size: 27,
+                        color: fg,
+                      ),
+                      onPressed: () {
+                        HapticFeedback.selectionClick();
+                        unawaited(player.next());
+                      },
+                    ),
+                    IconButton(
+                      key: const Key('capsule_queue_btn'),
+                      tooltip: 'Queue & Up Next',
+                      constraints: const BoxConstraints(minWidth: 44, minHeight: 44),
+                      icon: Icon(
+                        Icons.queue_music_rounded,
+                        size: 23,
+                        color: fg.withValues(alpha: 0.90),
+                      ),
+                      onPressed: () {
+                        HapticFeedback.selectionClick();
+                        onOpenQueue();
+                      },
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
     );
   }
 }

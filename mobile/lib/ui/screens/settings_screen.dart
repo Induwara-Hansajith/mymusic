@@ -259,15 +259,19 @@ class _SettingsScreenState extends State<SettingsScreen> with WidgetsBindingObse
                 onChanged: (v) async {
                   await theme.setLegacyMode(v);
                   if (!context.mounted) return;
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    SnackBar(
-                      content: Text(
-                        v
-                            ? 'Legacy Mode enabled (Classic UI & Old Lyrics)'
-                            : 'Liquid Glass UI & Dynamic Lyrics Studio v5 enabled',
+                  ScaffoldMessenger.of(context)
+                    ..hideCurrentSnackBar()
+                    ..showSnackBar(
+                      SnackBar(
+                        behavior: SnackBarBehavior.floating,
+                        margin: const EdgeInsets.fromLTRB(16, 0, 16, 92),
+                        content: Text(
+                          v
+                              ? 'Legacy Mode enabled (Classic UI & Old Lyrics)'
+                              : 'Liquid Glass UI & Dynamic Lyrics Studio v5 enabled',
+                        ),
                       ),
-                    ),
-                  );
+                    );
                 },
               ),
               const SizedBox(height: 8),
@@ -291,15 +295,19 @@ class _SettingsScreenState extends State<SettingsScreen> with WidgetsBindingObse
                     final next = !theme.legacyMode;
                     await theme.setLegacyMode(next);
                     if (!context.mounted) return;
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      SnackBar(
-                        content: Text(
-                          next
-                              ? 'Legacy Mode enabled (Classic UI & Old Lyrics)'
-                              : 'Liquid Glass UI & Dynamic Lyrics Studio v5 enabled',
+                    ScaffoldMessenger.of(context)
+                      ..hideCurrentSnackBar()
+                      ..showSnackBar(
+                        SnackBar(
+                          behavior: SnackBarBehavior.floating,
+                          margin: const EdgeInsets.fromLTRB(16, 0, 16, 92),
+                          content: Text(
+                            next
+                                ? 'Legacy Mode enabled (Classic UI & Old Lyrics)'
+                                : 'Liquid Glass UI & Dynamic Lyrics Studio v5 enabled',
+                          ),
                         ),
-                      ),
-                    );
+                      );
                   },
                 ),
               ),

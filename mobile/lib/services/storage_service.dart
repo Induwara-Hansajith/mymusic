@@ -490,6 +490,26 @@ class StorageService {
       'cloudSavedTracks': (map['cloudSavedTracks'] is List)
           ? List<dynamic>.from(map['cloudSavedTracks'] as List)
           : <dynamic>[],
+      'speedDialPins': (map['speedDialPins'] is List)
+          ? List<dynamic>.from(map['speedDialPins'] as List)
+          : <dynamic>[],
+      'homeHiddenIds': (map['homeHiddenIds'] is List)
+          ? (map['homeHiddenIds'] as List).map((e) => e.toString()).toList()
+          : <String>[],
+      'homeShelfPrefs': (map['homeShelfPrefs'] is Map)
+          ? <String, dynamic>{
+              'order': ((map['homeShelfPrefs'] as Map)['order'] is List)
+                  ? ((map['homeShelfPrefs'] as Map)['order'] as List)
+                      .map((e) => e.toString())
+                      .toList()
+                  : <String>[],
+              'hidden': ((map['homeShelfPrefs'] as Map)['hidden'] is List)
+                  ? ((map['homeShelfPrefs'] as Map)['hidden'] as List)
+                      .map((e) => e.toString())
+                      .toList()
+                  : <String>[],
+            }
+          : <String, dynamic>{'order': <String>[], 'hidden': <String>[]},
     };
   }
 
@@ -533,6 +553,37 @@ class StorageService {
           safePatch['discordAppId'] = clean;
         }
       }
+    }
+    if (safePatch['speedDialPins'] is List) {
+      final seenPins = <String>{};
+      final normPins = <Map<String, dynamic>>[];
+      for (final item in (safePatch['speedDialPins'] as List)) {
+        if (item is! Map) continue;
+        final id = (item['id'] ?? '').toString().trim();
+        if (id.isEmpty || !seenPins.add(id)) continue;
+        normPins.add(Map<String, dynamic>.from(item));
+        if (normPins.length >= 30) break;
+      }
+      safePatch['speedDialPins'] = normPins;
+    }
+    if (safePatch['homeHiddenIds'] is List) {
+      safePatch['homeHiddenIds'] = (safePatch['homeHiddenIds'] as List)
+          .map((e) => e.toString())
+          .where((s) => s.isNotEmpty)
+          .toSet()
+          .take(200)
+          .toList();
+    }
+    if (safePatch['homeShelfPrefs'] is Map) {
+      final p = safePatch['homeShelfPrefs'] as Map;
+      safePatch['homeShelfPrefs'] = {
+        'order': (p['order'] is List)
+            ? (p['order'] as List).map((e) => e.toString()).where((s) => s.isNotEmpty).take(60).toList()
+            : <String>[],
+        'hidden': (p['hidden'] is List)
+            ? (p['hidden'] as List).map((e) => e.toString()).where((s) => s.isNotEmpty).take(60).toList()
+            : <String>[],
+      };
     }
     cur.addAll(safePatch);
     await prefs.setString('mymusic_settings_map', jsonEncode(cur));
@@ -616,6 +667,8 @@ class StorageService {
   // ---------------- Home Shelves Disk Cache (instant cold start) ----------------
   List<YtmHomeShelf> getCachedHomeShelves() {
     if (_prefs == null) return const [];
+    final rich = getCachedRichHome();
+    if (rich != null && rich.shelves.isNotEmpty) return rich.shelves;
     final raw = prefs.getString('mymusic_home_shelves_cache');
     if (raw == null || raw.isEmpty) return const [];
     try {
@@ -629,6 +682,27 @@ class StorageService {
       }
     } catch (_) {}
     return const [];
+  }
+
+  YtmHomePage? getCachedRichHome() {
+    if (_prefs == null) return null;
+    final raw = prefs.getString('mymusic_home_rich_cache_v2');
+    if (raw == null || raw.isEmpty) return null;
+    try {
+      final decoded = jsonDecode(raw);
+      if (decoded is Map) {
+        final page = YtmHomePage.fromJson(Map<String, dynamic>.from(decoded));
+        if (page.shelves.isNotEmpty) return page;
+      }
+    } catch (_) {}
+    return null;
+  }
+
+  Future<void> saveCachedRichHome(YtmHomePage page) async {
+    if (_prefs == null || page.shelves.isEmpty) return;
+    try {
+      await prefs.setString('mymusic_home_rich_cache_v2', jsonEncode(page.toJson()));
+    } catch (_) {}
   }
 
   Future<void> saveCachedHomeShelves(List<YtmHomeShelf> shelves) async {

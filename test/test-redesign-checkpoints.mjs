@@ -136,19 +136,31 @@ async function run() {
     await client.send('Runtime.enable');
 
     for (let i = 0; i < 45; i++) {
-      const ready = await client.eval(`!!document.querySelector('#homeHeroBanner') && !!document.querySelector('#homePeekingCarousel')`).catch(() => false);
+      const ready = await client.eval(`!!document.querySelector('#homeHeroBanner') && !!document.querySelector('#homeCarouselDots')`).catch(() => false);
       if (ready) break;
       await sleep(300);
     }
 
-    // 1. Titlebar, 5 sidebar tabs, PieStream Hero, Fixed-Height Peeking Carousel, You May Also Like
+    // 1. Titlebar, 5 sidebar tabs, PieStream Hero (no scroll strip underneath, no Now Playing conflict), You May Also Like
     const shell = await client.eval(`(() => {
       const tb = document.getElementById('titlebar');
       const tabs = Array.from(document.querySelectorAll('#sidebar .sidebar-main-nav .navbtn')).map(b => b.dataset.nav);
-      const stage = document.getElementById('homePeekingStage');
+      const hasLittleScrollStrip = !!document.getElementById('homePeekingCarousel');
       const heroTitleBefore = document.querySelector('.piestream-hero-title')?.textContent?.trim();
+      const heroTagBefore = document.querySelector('.piestream-hero-tagline')?.textContent?.trim() || '';
       document.querySelector('[data-action="carousel-next"]')?.click();
       const heroTitleAfter = document.querySelector('.piestream-hero-title')?.textContent?.trim();
+      // Simulate playing an unrelated track and verify Hero Banner does NOT switch to NOW PLAYING
+      const unrelated = { id: 'unrelated_np_999', title: 'Unrelated Playing Song', artist: 'Other Artist', duration: 200 };
+      S.queue = [unrelated];
+      S.order = [0];
+      S.oi = 0;
+      setNowPlaying(unrelated, { restoreOnly: true });
+      const heroTitleWhilePlaying = document.querySelector('.piestream-hero-title')?.textContent?.trim();
+      const heroTagWhilePlaying = document.querySelector('.piestream-hero-tagline')?.textContent?.trim() || '';
+      renderLiquidHome();
+      const heroTitleAfterHomeRerender = document.querySelector('.piestream-hero-title')?.textContent?.trim();
+      const heroTagAfterHomeRerender = document.querySelector('.piestream-hero-tagline')?.textContent?.trim() || '';
       const heroRect = document.getElementById('homeHeroBanner')?.getBoundingClientRect();
       return {
         hasTitlebar: !!tb && getComputedStyle(tb).display !== 'none',
@@ -156,11 +168,16 @@ async function run() {
         mstudioLabel: document.querySelector('[data-nav="automix"] .nav-label')?.textContent?.trim() || '',
         heroH: heroRect ? heroRect.height : 0,
         hasAutoLoadContainers: !!document.getElementById('homeQuickPicks') && !!document.getElementById('homeFeed'),
-        carouselH: stage ? stage.getBoundingClientRect().height : 0,
+        hasLittleScrollStrip,
         dotsCount: document.querySelectorAll('#homeCarouselDots .peek-dot').length,
         hasYml: !!document.querySelector('.yml-section') && document.querySelector('.yml-lossless-tag')?.textContent?.trim() === 'LOSSLESS',
         heroTitleBefore,
-        heroTitleAfter
+        heroTitleAfter,
+        heroTagBefore,
+        heroTitleWhilePlaying,
+        heroTagWhilePlaying,
+        heroTitleAfterHomeRerender,
+        heroTagAfterHomeRerender
       };
     })()`);
     assert.equal(shell.hasTitlebar, true, 'Frameless titlebar must be visible');
@@ -168,11 +185,15 @@ async function run() {
     assert.equal(shell.mstudioLabel, 'Mstudio', 'AutoMix tab must be renamed to Mstudio');
     assert.ok(shell.heroH >= 330, 'Hero banner must be enlarged >= 330px so user sees it fully, got ' + shell.heroH);
     assert.equal(shell.hasAutoLoadContainers, true, 'Home must include Quick Picks & Feed auto-load sections');
-    assert.ok(shell.carouselH >= 180, 'Desktop peeking carousel must hold fixed visible height, got ' + shell.carouselH);
-    assert.ok(shell.dotsCount >= 2, 'Pagination dots must render');
+    assert.equal(shell.hasLittleScrollStrip, false, 'Little peeking scroll strip below Hero banner must be removed');
+    assert.ok(shell.dotsCount >= 2, 'Hero pagination dots must render inline');
     assert.equal(shell.hasYml, true, 'You may also like LOSSLESS header must render');
-    assert.notEqual(shell.heroTitleBefore, shell.heroTitleAfter, 'Clicking carousel next must switch active Hero track');
-    console.log('PASS [E2E 1] Desktop titlebar, 5 tabs (Mstudio), Hero (>=330px), auto-load & Peeking Carousel');
+    assert.notEqual(shell.heroTitleBefore, shell.heroTitleAfter, 'Clicking hero next must switch active Hero pick');
+    assert.equal(shell.heroTitleWhilePlaying, shell.heroTitleAfter, 'Playing an unrelated track must not hijack Hero banner title');
+    assert.equal(shell.heroTagWhilePlaying.includes('NOW PLAYING'), false, 'Hero banner must never show NOW PLAYING');
+    assert.notEqual(shell.heroTitleAfterHomeRerender, 'Unrelated Playing Song', 'Home re-render while playing must not inject Now Playing into Hero banner');
+    assert.equal(shell.heroTagAfterHomeRerender.includes('NOW PLAYING'), false, 'Home re-render must never show NOW PLAYING in Hero banner');
+    console.log('PASS [E2E 1] Desktop titlebar, 5 tabs (Mstudio), Hero (>=330px, no Now Playing conflict), no scroll strip & auto-load');
 
     // 2. Dark & Light Mode + Purple / Amber-Gold / Blue dynamic theming & contrast
     await client.eval(`setHue(276)`);
@@ -332,6 +353,97 @@ async function run() {
     assert.equal(hudCheck.state.data.frameless, true, 'Game HUD window must be frameless');
     assert.equal(hudCheck.state.data.alwaysOnTop, true, 'Game HUD window must stay always on top');
     console.log('PASS [E2E 5] Offline filter, bottom clearance & click-through Game HUD window');
+
+    // 6. Structured BitChord / YT Music Home card-and-list shelves & Offline shelf parity
+    const homeShelvesCheck = await client.eval(`(async () => {
+      S.homeBundle = {
+        chips: [{ id: 'relax', label: 'Relax', endpoint: null }, { id: 'focus', label: 'Focus', endpoint: null }],
+        shelves: [
+          {
+            id: 'shelf:qp',
+            title: 'Quick picks',
+            shelfKind: 'quick_picks',
+            songs: Array.from({ length: 8 }, (_, i) => ({ id: 'qp_' + i, type: 'song', title: 'QP Track ' + i, artist: 'Artist ' + i, duration: 195 })),
+            videos: [], albums: [], artists: [], playlists: []
+          },
+          {
+            id: 'shelf:mv',
+            title: 'New music videos',
+            shelfKind: 'carousel',
+            songs: [],
+            videos: [{ id: 'vid_1', type: 'video', cardShape: 'wide', title: 'Live Video 16:9', artist: 'Performer', duration: 240 }],
+            albums: [], artists: [], playlists: []
+          },
+          {
+            id: 'shelf:artists',
+            title: 'Top artists',
+            shelfKind: 'carousel',
+            songs: [], videos: [], albums: [], playlists: [],
+            artists: [{ id: 'UC_test_1', type: 'artist', cardShape: 'round', name: 'Circular Artist', title: 'Circular Artist' }]
+          },
+          {
+            id: 'shelf:albums',
+            title: 'Recommended albums',
+            shelfKind: 'carousel',
+            songs: [], videos: [], artists: [], playlists: [],
+            albums: [{ id: 'MPREb_test_1', type: 'album', cardShape: 'square', title: 'Square Album', artist: 'Album Artist' }]
+          }
+        ],
+        moodTiles: [{ id: 'm1', title: 'Chill' }, { id: 'm2', title: 'Energize' }, { id: 'm3', title: 'Workout' }, { id: 'm4', title: 'Focus' }]
+      };
+      S.contentFilter = 'music';
+      renderLiquidHome();
+      const moodChips = document.querySelectorAll('.home-mood-bar .home-mood-chip').length;
+      const customizeBtn = !!document.querySelector('[data-action="open-home-customize"]');
+      const sdTiles = document.querySelectorAll('#homeSpeedDial .speed-dial-grid .sd-tile').length;
+      const qpCols = document.querySelectorAll('#homeQuickPicks .qp-cols-scroller .qp-col').length;
+      const qpFirstColRows = document.querySelectorAll('#homeQuickPicks .qp-cols-scroller .qp-col:first-child .qp-col-row').length;
+      const qpPlayAll = !!document.querySelector('#homeQuickPicks [data-action="home-play-all"]');
+      const wideCard = !!document.querySelector('#homeFeed .hc-card.is-wide');
+      const roundCard = !!document.querySelector('#homeFeed .hc-card.is-round');
+      const squareCard = !!document.querySelector('#homeFeed .hc-card.is-square');
+      const moodTiles = document.querySelectorAll('#homeMoodTiles .mood-tile').length;
+      const sdRect = document.getElementById('homeSpeedDial')?.getBoundingClientRect().top || 0;
+      const qpRect = document.getElementById('homeQuickPicks')?.getBoundingClientRect().top || 0;
+      const feedRect = document.getElementById('homeFeed')?.getBoundingClientRect().top || 0;
+      const mtRect = document.getElementById('homeMoodTiles')?.getBoundingClientRect().top || 0;
+      const ymlRect = document.querySelector('.yml-section')?.getBoundingClientRect().top || 0;
+
+      // Pin Speed Dial item via toggleSpeedDialPin & verify Offline albums/artists parity
+      await toggleSpeedDialPin(S.speedDialItems[0]);
+      const pinnedBadge = !!document.querySelector('#homeSpeedDial .sd-pin-badge');
+      S.offlineSummary = {
+        items: [
+          { id: 'off_1', title: 'Local Song A', artist: 'Local Star', album: 'Disk Album', duration: 200, isOffline: true },
+          { id: 'off_2', title: 'Local Song B', artist: 'Local Star', album: 'Disk Album', duration: 180, isOffline: true }
+        ],
+        totalBytes: 8192
+      };
+      S.contentFilter = 'offline';
+      renderLiquidHome();
+      const offQp = document.querySelectorAll('#homeQuickPicks .qp-col-row').length;
+      const offAlb = !!document.querySelector('#homeFeed [data-action="offline-album"]');
+      const offArt = !!document.querySelector('#homeFeed [data-action="offline-artist"]');
+      S.contentFilter = 'music';
+      renderLiquidHome();
+      return {
+        moodChips, customizeBtn, sdTiles, qpCols, qpFirstColRows, qpPlayAll,
+        wideCard, roundCard, squareCard, moodTiles, pinnedBadge,
+        orderOk: sdRect < qpRect && qpRect < feedRect && feedRect < mtRect && mtRect < ymlRect,
+        offQp, offAlb, offArt
+      };
+    })()`);
+    assert.ok(homeShelvesCheck.moodChips >= 6, 'Mood chips bar must render filter pills');
+    assert.equal(homeShelvesCheck.customizeBtn, true, 'Home your way button must render');
+    assert.ok(homeShelvesCheck.sdTiles >= 4, 'Speed dial grid must render guest/local tiles');
+    assert.ok(homeShelvesCheck.qpCols >= 2 && homeShelvesCheck.qpFirstColRows === 4, 'Quick picks must render 4-row horizontal columns');
+    assert.equal(homeShelvesCheck.qpPlayAll, true, 'Quick picks must expose Play all button');
+    assert.ok(homeShelvesCheck.wideCard && homeShelvesCheck.roundCard && homeShelvesCheck.squareCard, 'Discovery carousels must adapt shape to wide 16:9, circular artist, and square album cards');
+    assert.ok(homeShelvesCheck.moodTiles >= 4, 'Moods & genres tiles strip must render');
+    assert.equal(homeShelvesCheck.orderOk, true, 'Home sections must render in order: Speed Dial -> Quick Picks -> Carousels -> Mood Tiles -> You may also like');
+    assert.equal(homeShelvesCheck.pinnedBadge, true, 'Pinning a Speed Dial item must render pinned indicator');
+    assert.ok(homeShelvesCheck.offQp >= 2 && homeShelvesCheck.offAlb && homeShelvesCheck.offArt, 'Offline mode must render Quick Picks columns, Albums, and Artists strictly from Music/My Music');
+    console.log('PASS [E2E 6] Home Speed Dial, 4-row Quick Picks, Card Shapes, Mood Tiles & Offline Shelves');
 
     console.log('\n======================================================');
     console.log('ALL 7 DESKTOP REDESIGN CHECKPOINTS PASSED!');

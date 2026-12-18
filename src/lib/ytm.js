@@ -43,6 +43,7 @@ function getYtDlpPath() {
 }
 
 let ytm = null;
+let ytClient = null;
 let initPromise = null;
 const streamCache = new Map(); // videoId -> { urls, expires }
 const lyricsCache = new Map(); // key -> lyrics result
@@ -70,6 +71,7 @@ function ensureInit() {
     initPromise = (async () => {
       const { Innertube } = require('youtubei.js');
       const yt = await Innertube.create();
+      ytClient = yt;
       ytm = yt.music;
     })().catch(e => { initPromise = null; throw e; });
   }
@@ -300,16 +302,31 @@ function classifyCardShelf(card, out) {
   }
 }
 
+function thumbArrayOf(thumb) {
+  if (!thumb) return [];
+  if (Array.isArray(thumb)) return thumb;
+  if (Array.isArray(thumb.contents)) return thumb.contents;
+  if (Array.isArray(thumb.thumbnails)) return thumb.thumbnails;
+  return [];
+}
+
+function isWideThumb(thumb) {
+  const arr = thumbArrayOf(thumb);
+  return arr.some(t => t && Number(t.width) > 0 && Number(t.height) > 0 && (Number(t.width) / Number(t.height)) >= 1.35);
+}
+
 // MusicTwoRowItem = carousel cards (home feed, artist shelves).
 function twoRowItem(item) {
   const p0 = payloadOf(item.title) || (item.endpoint && item.endpoint.payload) || {};
   const pageType = ((p0.browseEndpointContextSupportedConfigs || {}).browseEndpointContextMusicConfig || {}).pageType || '';
-  const thumb = lastThumb(item.thumbnail);
+  const thumb = bestThumb(item.thumbnail) || lastThumb(item.thumbnail);
+  const wideThumb = isWideThumb(item.thumbnail);
   const title = typeof item.title === 'string' ? item.title : T(item.title);
-  const subs = [
+  const rawSub = [
     ...(item.subtitle ? [T(item.subtitle)] : []),
     ...((item.flex_columns || []).slice(1).map(c => T(c.title)))
-  ].flatMap(t => String(t).split(' • '))
+  ].filter(Boolean).join(' • ');
+  const subs = rawSub.split(' • ')
     .map(s => (s || '').trim())
     .filter(s => s && !KIND_RE.test(s) && !METRIC_RE.test(s) && !TIME_RE.test(s) && !/^\d{4}$/.test(s));
 
@@ -317,28 +334,116 @@ function twoRowItem(item) {
   if (!id) return null;
 
   if (/^MPRE/.test(id) || pageType.indexOf('ALBUM') >= 0) {
-    return { id, title, artist: subs[0] || '', artistId: null, thumb, year: '', type: 'album' };
+    const artistObj = (item.artists && item.artists[0]) || null;
+    const artistId = (artistObj && (artistObj.channel_id || (artistObj.endpoint && artistObj.endpoint.payload && artistObj.endpoint.payload.browseId))) || null;
+    return {
+      id, title, artist: subs[0] || (artistObj && artistObj.name) || '', artistId,
+      thumb, year: item.year ? String(item.year) : '', subtitle: rawSub || subs[0] || 'Album',
+      type: 'album', cardShape: 'square'
+    };
   }
   if (/^UC/.test(id) || pageType === 'MUSIC_PAGE_TYPE_ARTIST') {
-    return { id, name: title, thumb, type: 'artist' };
+    return {
+      id, name: title, title, thumb, subscribers: item.subscribers || rawSub || '',
+      subtitle: item.subscribers || rawSub || 'Artist', type: 'artist', cardShape: 'round'
+    };
   }
   if (/^(VL|PL)/.test(id) || pageType.indexOf('PLAYLIST') >= 0) {
-    return { id, title, owner: subs[subs.length - 1] || '', thumb, type: 'playlist' };
+    return {
+      id, title, owner: subs[subs.length - 1] || '', thumb,
+      subtitle: rawSub || subs[0] || 'Playlist',
+      type: 'playlist', cardShape: wideThumb ? 'wide' : 'square'
+    };
   }
-  if (p0.videoId) {
+  if (p0.videoId || VIDEO_ID.test(id)) {
+    const vid = p0.videoId || id;
     const vt = ((p0.watchEndpointMusicSupportedConfigs || {}).watchEndpointMusicConfig || {}).musicVideoType || '';
-    return { id: p0.videoId, title, artist: subs[0] || '', thumb, duration: 0, type: vt === 'MUSIC_VIDEO_TYPE_ATV' ? 'song' : 'video' };
+    const isVideo = item.item_type === 'video' || vt === 'MUSIC_VIDEO_TYPE_OMV' || vt === 'MUSIC_VIDEO_TYPE_UGV' || (wideThumb && vt !== 'MUSIC_VIDEO_TYPE_ATV');
+    const artistObj = item.author || (item.artists && item.artists[0]) || null;
+    const artistId = (artistObj && (artistObj.channel_id || (artistObj.endpoint && artistObj.endpoint.payload && artistObj.endpoint.payload.browseId))) || null;
+    return {
+      id: vid,
+      title,
+      artist: subs[0] || (artistObj && artistObj.name) || 'Unknown',
+      artistId,
+      thumb: thumb || `https://i.ytimg.com/vi/${vid}/maxresdefault.jpg`,
+      duration: durOfRun(item) || 0,
+      subtitle: rawSub || subs[0] || '',
+      views: item.views && item.views !== 'N/A' ? item.views : '',
+      type: isVideo ? 'video' : 'song',
+      cardShape: isVideo ? 'wide' : 'square'
+    };
   }
   return null;
 }
 
+function multiRowItem(node) {
+  if (!node) return null;
+  const p0 = (node.on_tap && node.on_tap.payload) ||
+    (node.overlay && node.overlay.content && node.overlay.content.endpoint && node.overlay.content.endpoint.payload) || {};
+  const id = p0.videoId || p0.browseId || null;
+  if (!id) return null;
+  const title = T(node.title) || T(node.second_title) || 'Unknown';
+  const rawSub = T(node.subtitle) || '';
+  const parts = rawSub.split(' • ').map(s => s.trim()).filter(s => s && !KIND_RE.test(s) && !METRIC_RE.test(s) && !TIME_RE.test(s));
+  const durPart = rawSub.split(' • ').find(x => TIME_RE.test(String(x || '').trim())) || '';
+  const thumb = bestThumb(node.thumbnail) || lastThumb(node.thumbnail) || (VIDEO_ID.test(id) ? `https://i.ytimg.com/vi/${id}/maxresdefault.jpg` : '');
+  if (p0.videoId || VIDEO_ID.test(id)) {
+    const vid = p0.videoId || id;
+    const vt = ((p0.watchEndpointMusicSupportedConfigs || {}).watchEndpointMusicConfig || {}).musicVideoType || '';
+    const isVideo = vt === 'MUSIC_VIDEO_TYPE_OMV' || vt === 'MUSIC_VIDEO_TYPE_UGV';
+    return {
+      id: vid, title, artist: parts[0] || 'Unknown', artistId: null,
+      album: parts[1] || '', albumId: null, duration: durToSec(durPart) || 0,
+      thumb, type: isVideo ? 'video' : 'song', cardShape: isVideo ? 'wide' : 'square'
+    };
+  }
+  if (/^MPRE/.test(id)) return { id, title, artist: parts[0] || '', thumb, type: 'album', cardShape: 'square' };
+  if (/^UC/.test(id)) return { id, name: title, title, thumb, type: 'artist', cardShape: 'round' };
+  if (/^(VL|PL)/.test(id)) return { id, title, owner: parts[0] || '', thumb, type: 'playlist', cardShape: 'square' };
+  return null;
+}
+
 function parseShelfItems(contents) {
-  const out = emptyResult();
+  const out = { ...emptyResult(), moodTiles: [], items: [], hasListRows: false };
   for (const node of contents || []) {
-    if (node.type === 'MusicResponsiveListItem') classifyRow(node, out);
-    else if (node.type === 'MusicTwoRowItem') {
+    if (!node) continue;
+    if (node.type === 'MusicResponsiveListItem') {
+      out.hasListRows = true;
+      const beforeS = out.songs.length;
+      const beforeV = out.videos.length;
+      const beforeAl = out.albums.length;
+      const beforeAr = out.artists.length;
+      const beforePl = out.playlists.length;
+      classifyRow(node, out);
+      if (out.songs.length > beforeS) out.items.push(out.songs[out.songs.length - 1]);
+      else if (out.videos.length > beforeV) out.items.push(out.videos[out.videos.length - 1]);
+      else if (out.albums.length > beforeAl) out.items.push({ ...out.albums[out.albums.length - 1], cardShape: 'square' });
+      else if (out.artists.length > beforeAr) out.items.push({ ...out.artists[out.artists.length - 1], cardShape: 'round' });
+      else if (out.playlists.length > beforePl) out.items.push({ ...out.playlists[out.playlists.length - 1], cardShape: 'square' });
+    } else if (node.type === 'MusicMultiRowListItem') {
+      out.hasListRows = true;
+      const it = multiRowItem(node);
+      if (it && it.id) {
+        out[it.type + 's'].push(it);
+        out.items.push(it);
+      }
+    } else if (node.type === 'MusicTwoRowItem') {
       const it = twoRowItem(node);
-      if (it && it.id) out[it.type + 's'].push(it);
+      if (it && it.id) {
+        out[it.type + 's'].push(it);
+        out.items.push(it);
+      }
+    } else if (node.type === 'MusicNavigationButton') {
+      const label = T(node.button_text) || String(node.button_text || '').trim();
+      const ep = (node.endpoint && node.endpoint.payload) ? node.endpoint.payload : null;
+      if (label) {
+        out.moodTiles.push({
+          id: 'mood:' + label.toLowerCase().replace(/[^a-z0-9]+/g, '-'),
+          title: label,
+          endpoint: ep || null
+        });
+      }
     }
   }
   return out;
@@ -659,16 +764,88 @@ async function suggestions(query) {
 
 let homeFeedSession = null;
 
+function shelfSlug(title) {
+  return String(title || 'for-you')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-|-$/g, '') || 'for-you';
+}
+
 function parseHomeSections(sections) {
   const shelves = [];
   for (const sec of (sections || [])) {
-    const title = (sec.header && T(sec.header.title)) || '';
-    const items = parseShelfItems(sec.contents);
-    if (items.songs.length || items.albums.length || items.artists.length || items.playlists.length || items.videos.length) {
-      shelves.push({ title, ...items });
+    if (!sec) continue;
+    if (sec.type === 'Grid' && Array.isArray(sec.items)) {
+      const title = (sec.header && T(sec.header.title)) || 'Moods & genres';
+      const items = parseShelfItems(sec.items);
+      if (items.moodTiles.length) {
+        shelves.push({
+          id: 'shelf:' + shelfSlug(title),
+          title,
+          strapline: '',
+          shelfKind: 'mood_tiles',
+          moreEndpoint: null,
+          numItemsPerColumn: null,
+          ...items
+        });
+      }
+      continue;
     }
+    const hdr = sec.header || {};
+    const title = T(hdr.title) || '';
+    const strapline = T(hdr.strapline) || '';
+    const moreEndpoint = (hdr.more_content && hdr.more_content.endpoint && hdr.more_content.endpoint.payload) || null;
+    const items = parseShelfItems(sec.contents);
+    const hasContent = items.songs.length || items.albums.length || items.artists.length || items.playlists.length || items.videos.length || items.moodTiles.length;
+    if (!hasContent) continue;
+
+    let shelfKind = 'carousel';
+    if (items.moodTiles.length && !items.songs.length && !items.albums.length && !items.playlists.length) {
+      shelfKind = 'mood_tiles';
+    } else if (/quick\s*picks/i.test(title) || ((sec.num_items_per_column || 0) >= 3 && (items.songs.length + items.videos.length) >= 4) || (items.hasListRows && (items.songs.length + items.videos.length) >= 4 && !items.albums.length && !items.playlists.length && !items.artists.length)) {
+      shelfKind = 'quick_picks';
+    }
+
+    shelves.push({
+      id: 'shelf:' + shelfSlug(title || 'for-you'),
+      title: title || 'For you',
+      strapline,
+      shelfKind,
+      moreEndpoint,
+      numItemsPerColumn: sec.num_items_per_column || null,
+      ...items
+    });
   }
   return shelves;
+}
+
+const MOOD_CHIP_ALIASES = {
+  all: [],
+  relax: ['Relax', 'Chill'],
+  chill: ['Relax', 'Chill'],
+  energize: ['Energize', 'Upbeat'],
+  upbeat: ['Energize', 'Upbeat'],
+  feelgood: ['Feel good', 'Feel Good'],
+  focus: ['Focus'],
+  workout: ['Workout'],
+  party: ['Party'],
+  commute: ['Commute'],
+  sad: ['Sad'],
+  romance: ['Romance'],
+  sleep: ['Sleep'],
+  latenight: ['Sad', 'Chill', 'Sleep'],
+  throwbacks: ['Feel good', 'Party']
+};
+
+async function callBrowseEndpoint(payload) {
+  await ensureInit();
+  if (!payload || !payload.browseId) throw new Error('Missing browseId');
+  const { default: NavigationEndpoint } = await import('youtubei.js/dist/src/parser/classes/NavigationEndpoint.js').catch(() => ({ default: null }));
+  if (NavigationEndpoint && ytClient && ytClient.actions) {
+    const ep = new NavigationEndpoint({ browseEndpoint: payload });
+    return ep.call(ytClient.actions, { client: 'YTMUSIC', parse: true });
+  }
+  return ytClient.actions.execute('/browse', { ...payload, client: 'YTMUSIC', parse: true });
 }
 
 async function home() {
@@ -680,6 +857,237 @@ async function home() {
   } catch {
     return [];
   }
+}
+
+async function exploreFeed() {
+  await ensureInit();
+  const out = { shelves: [], moodTiles: [] };
+  try {
+    const [expRes, chartsRes] = await Promise.allSettled([
+      ytm.getExplore(),
+      callBrowseEndpoint({ browseId: 'FEmusic_charts', params: 'sgYPRkVtdXNpY19leHBsb3Jl' })
+    ]);
+    if (expRes.status === 'fulfilled' && expRes.value) {
+      const parsed = parseHomeSections(expRes.value.sections || []);
+      for (const sh of parsed) {
+        if (sh.shelfKind === 'mood_tiles' && sh.moodTiles && sh.moodTiles.length) {
+          out.moodTiles.push(...sh.moodTiles);
+        } else {
+          out.shelves.push(sh);
+        }
+      }
+    }
+    if (chartsRes.status === 'fulfilled' && chartsRes.value) {
+      const tab = chartsRes.value.contents?.item?.()?.tabs?.[0];
+      const secs = tab?.content?.contents || [];
+      const chartShelves = parseHomeSections(secs);
+      for (const sh of chartShelves) {
+        out.shelves.push(sh);
+      }
+    }
+  } catch (e) {
+    console.error('[ytm:exploreFeed] failed:', (e && e.message) || e);
+  }
+  return out;
+}
+
+async function browseEndpoint(payload = {}) {
+  await ensureInit();
+  const browseId = String(payload.browseId || '').trim();
+  if (!browseId) return { title: 'Browse', shelves: [], tracks: [], albums: [], artists: [], playlists: [], videos: [], moodTiles: [] };
+
+  try {
+    if (/^(VL|PL)/.test(browseId)) {
+      const pl = await playlist(browseId);
+      return {
+        title: pl.title,
+        shelves: [{ id: 'shelf:playlist', title: pl.title, shelfKind: 'list', songs: pl.tracks || [], videos: [], albums: [], artists: [], playlists: [] }],
+        tracks: pl.tracks || [],
+        albums: [], artists: [], playlists: [], videos: [], moodTiles: []
+      };
+    }
+    if (/^MPRE/.test(browseId)) {
+      const al = await album(browseId);
+      return {
+        title: al ? al.title : 'Album',
+        shelves: al ? [{ id: 'shelf:album', title: al.title, shelfKind: 'list', songs: al.tracks || [], videos: [], albums: [], artists: [], playlists: [] }] : [],
+        tracks: al ? (al.tracks || []) : [],
+        albums: [], artists: [], playlists: [], videos: [], moodTiles: []
+      };
+    }
+    if (/^UC/.test(browseId)) {
+      const ar = await artist(browseId);
+      return {
+        title: ar ? ar.name : 'Artist',
+        shelves: ar ? [{ id: 'shelf:artist', title: ar.name, shelfKind: 'carousel', songs: ar.songs || [], albums: ar.albums || [], artists: [], playlists: ar.playlists || [], videos: ar.videos || [] }] : [],
+        tracks: ar ? (ar.songs || []) : [],
+        albums: ar ? (ar.albums || []) : [],
+        artists: [],
+        playlists: ar ? (ar.playlists || []) : [],
+        videos: ar ? (ar.videos || []) : [],
+        moodTiles: []
+      };
+    }
+    const resp = await callBrowseEndpoint(payload);
+    const tab = resp?.contents?.item?.()?.tabs?.[0];
+    const secs = tab?.content?.contents || [];
+    const shelves = parseHomeSections(secs);
+    const tracks = [];
+    const albums = [];
+    const artists = [];
+    const playlists = [];
+    const videos = [];
+    const moodTiles = [];
+    for (const sh of shelves) {
+      tracks.push(...(sh.songs || []));
+      videos.push(...(sh.videos || []));
+      albums.push(...(sh.albums || []));
+      artists.push(...(sh.artists || []));
+      playlists.push(...(sh.playlists || []));
+      moodTiles.push(...(sh.moodTiles || []));
+    }
+    return {
+      title: payload.title || (shelves[0] && shelves[0].title) || 'Discover',
+      shelves,
+      tracks: dedupe(tracks),
+      albums: dedupe(albums),
+      artists: dedupe(artists),
+      playlists: dedupe(playlists),
+      videos: dedupe(videos),
+      moodTiles
+    };
+  } catch (e) {
+    // Fallback gracefully to search by title when a YouTube Music browseId returns 404 on guest sessions
+    if (payload.title) {
+      const s = await search(payload.title, null, { initialPages: 1 }).catch(() => emptyResult());
+      return {
+        title: payload.title,
+        shelves: [{
+          id: 'shelf:fallback-' + shelfSlug(payload.title),
+          title: payload.title,
+          shelfKind: 'carousel',
+          songs: s.songs || [],
+          videos: s.videos || [],
+          albums: s.albums || [],
+          artists: s.artists || [],
+          playlists: s.playlists || []
+        }],
+        tracks: [...(s.songs || []), ...(s.videos || [])],
+        albums: s.albums || [],
+        artists: s.artists || [],
+        playlists: s.playlists || [],
+        videos: s.videos || [],
+        moodTiles: []
+      };
+    }
+    throw e;
+  }
+}
+
+async function homeRich({ mood = 'all', moodEndpoint = null, seeds = [], artists = [] } = {}) {
+  await ensureInit();
+  let activeFeed = null;
+  let chips = [];
+  let shelves = [];
+  const cleanMood = String(mood || 'all').trim();
+
+  try {
+    const baseFeed = await ytm.getHomeFeed();
+    const rawChips = (baseFeed.header && baseFeed.header.chips) ? baseFeed.header.chips : [];
+    chips = rawChips.map(c => ({
+      id: shelfSlug(c.text),
+      label: c.text,
+      selected: !!c.is_selected,
+      endpoint: (c.endpoint && c.endpoint.payload) ? c.endpoint.payload : null
+    }));
+
+    if (moodEndpoint && moodEndpoint.browseId) {
+      if (moodEndpoint.browseId === 'FEmusic_home') {
+        const res = await callBrowseEndpoint(moodEndpoint);
+        const { default: HomeFeed } = await import('youtubei.js/dist/src/parser/ytmusic/HomeFeed.js').catch(() => ({ default: null }));
+        if (HomeFeed && ytClient && ytClient.actions) {
+          activeFeed = new HomeFeed(res, ytClient.actions);
+        }
+      } else {
+        const cat = await browseEndpoint({ ...moodEndpoint, title: cleanMood });
+        shelves.push(...(cat.shelves || []));
+      }
+    } else if (cleanMood.toLowerCase() !== 'all') {
+      const candidates = [cleanMood, ...(MOOD_CHIP_ALIASES[cleanMood.toLowerCase()] || [])];
+      const filters = baseFeed.filters || [];
+      const matched = filters.find(f => candidates.some(c => f.toLowerCase() === c.toLowerCase()));
+      if (matched) {
+        activeFeed = await baseFeed.applyFilter(matched);
+      }
+    } else {
+      activeFeed = baseFeed;
+    }
+
+    if (activeFeed) {
+      shelves.push(...parseHomeSections(activeFeed.sections));
+      if (shelves.length < 5 && activeFeed.has_continuation && typeof activeFeed.getContinuation === 'function') {
+        try {
+          const cont = await activeFeed.getContinuation();
+          activeFeed = cont;
+          shelves.push(...parseHomeSections(cont.sections));
+        } catch {}
+      }
+      homeFeedSession = activeFeed;
+    }
+  } catch (e) {
+    console.error('[ytm:homeRich] home feed error:', (e && e.message) || e);
+  }
+
+  let exploreShelves = [];
+  let moodTiles = [];
+  try {
+    const exp = await exploreFeed();
+    exploreShelves = exp.shelves || [];
+    moodTiles = exp.moodTiles || [];
+  } catch {}
+
+  // Ensure a Quick Picks shelf + mood-tailored suggestions when unauthenticated / sparse
+  const hasQuickPicks = shelves.some(s => s.shelfKind === 'quick_picks' || ((s.songs?.length || 0) >= 6));
+  if (!hasQuickPicks || cleanMood.toLowerCase() !== 'all') {
+    const moodQueryKey = MOOD_DISCOVERY_QUERIES[cleanMood.toLowerCase()]
+      ? cleanMood.toLowerCase()
+      : (cleanMood.toLowerCase() === 'relax' ? 'chill' : (cleanMood.toLowerCase() === 'energize' ? 'upbeat' : 'all'));
+    const suggShelves = await homeSuggestions({
+      seeds,
+      artists,
+      mood: moodQueryKey,
+      page: 0,
+      rawMoodLabel: cleanMood
+    }).catch(() => []);
+    for (const sh of suggShelves) {
+      shelves.push({
+        id: 'shelf:' + shelfSlug(sh.title),
+        title: sh.title,
+        strapline: '',
+        shelfKind: sh.songs && sh.songs.length >= 4 && !shelves.some(x => x.shelfKind === 'quick_picks') ? 'quick_picks' : 'carousel',
+        moreEndpoint: null,
+        ...sh
+      });
+    }
+  }
+
+  // Merge Explore carousels (e.g. New music videos 16:9 & Top artists circular) on main view
+  if (cleanMood.toLowerCase() === 'all') {
+    const seenTitleKeys = new Set(shelves.map(s => s.title.toLowerCase()));
+    for (const sh of exploreShelves) {
+      if (!seenTitleKeys.has(sh.title.toLowerCase())) {
+        seenTitleKeys.add(sh.title.toLowerCase());
+        shelves.push(sh);
+      }
+    }
+  }
+
+  return {
+    shelves,
+    chips,
+    moodTiles,
+    hasMore: !!(homeFeedSession && homeFeedSession.has_continuation)
+  };
 }
 
 async function homeMore() {
@@ -713,7 +1121,7 @@ const MOOD_DISCOVERY_QUERIES = {
   throwbacks: ['2000s classic hits', '90s pop rock classics', 'greatest throwback anthems', 'retro 80s synth hits']
 };
 
-async function homeSuggestions({ seeds = [], artists = [], mood = 'all', page = 0 } = {}) {
+async function homeSuggestions({ seeds = [], artists = [], mood = 'all', page = 0, rawMoodLabel = '' } = {}) {
   await ensureInit();
   const shelves = [];
   const seenIds = new Set();
@@ -745,8 +1153,11 @@ async function homeSuggestions({ seeds = [], artists = [], mood = 'all', page = 
         queries.push({ title: `More vibes like ${artistName}`, q: `${artistName} mix` });
       }
     }
+    const customLabel = (rawMoodLabel && !['all', 'upbeat', 'chill', 'focus', 'latenight', 'throwbacks'].includes(rawMoodLabel.toLowerCase()))
+      ? rawMoodLabel
+      : '';
     const moodList = MOOD_DISCOVERY_QUERIES[cleanMood];
-    const mq = moodList[page % moodList.length];
+    const mq = customLabel ? `${customLabel} music hits` : moodList[page % moodList.length];
     if (mq) {
       const labelMap = {
         all: 'Discover Something New',
@@ -756,7 +1167,7 @@ async function homeSuggestions({ seeds = [], artists = [], mood = 'all', page = 
         latenight: 'Late Night Vibes',
         throwbacks: 'Timeless Throwbacks'
       };
-      queries.push({ title: labelMap[cleanMood] || 'Fresh Picks', q: mq });
+      queries.push({ title: customLabel ? `${customLabel} Picks` : (labelMap[cleanMood] || 'Fresh Picks'), q: mq });
     }
 
     const resList = await Promise.all(queries.map(async ({ title, q }) => {
@@ -1402,4 +1813,4 @@ async function artistThumb(name, artistId) {
   return null;
 }
 
-module.exports = { search, searchMore, parseSearchResponse, finalize, suggestions, home, homeMore, homeSuggestions, album, artist, playlist, stream, invalidateStream, isStreamUrlExpiringSoon, lyrics, translate, romanize, radio, trackFromUpNextItem, artistThumb, getYtDlpPath, getYtdlpStrategies, getStreamHeaders };
+module.exports = { search, searchMore, parseSearchResponse, finalize, suggestions, home, homeMore, homeRich, exploreFeed, browseEndpoint, homeSuggestions, album, artist, playlist, stream, invalidateStream, isStreamUrlExpiringSoon, lyrics, translate, romanize, radio, trackFromUpNextItem, artistThumb, getYtDlpPath, getYtdlpStrategies, getStreamHeaders };

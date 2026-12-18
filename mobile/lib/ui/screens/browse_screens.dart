@@ -2,9 +2,11 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../../models/ytm_models.dart';
 import '../../providers/player_provider.dart';
+import '../../providers/theme_provider.dart';
 import '../../services/youtube_service.dart';
 import '../theme.dart';
 import '../widgets/desktop_widgets.dart';
+import '../widgets/thumb_image.dart';
 import '../widgets/track_card.dart';
 
 class AlbumDetailView extends StatefulWidget {
@@ -374,6 +376,223 @@ class _YtPlaylistDetailViewState extends State<YtPlaylistDetailView> {
             contextTitle: p.title,
           ),
         ),
+      ],
+    );
+  }
+}
+
+class BrowseShelfView extends StatefulWidget {
+  final YtmHomeShelf shelf;
+  final void Function(String albumId) onOpenAlbum;
+  final void Function(String artistId, String artistName) onOpenArtist;
+  final void Function(String playlistId) onOpenYtPlaylist;
+
+  const BrowseShelfView({
+    super.key,
+    required this.shelf,
+    required this.onOpenAlbum,
+    required this.onOpenArtist,
+    required this.onOpenYtPlaylist,
+  });
+
+  @override
+  State<BrowseShelfView> createState() => _BrowseShelfViewState();
+}
+
+class _BrowseShelfViewState extends State<BrowseShelfView> {
+  late YtmHomeShelf _shelf;
+  bool _loadingMore = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _shelf = widget.shelf;
+    _loadFullShelfIfNeeded();
+  }
+
+  @override
+  void didUpdateWidget(covariant BrowseShelfView oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.shelf.title != widget.shelf.title ||
+        oldWidget.shelf.moreBrowseId != widget.shelf.moreBrowseId) {
+      _shelf = widget.shelf;
+      _loadFullShelfIfNeeded();
+    }
+  }
+
+  Future<void> _loadFullShelfIfNeeded() async {
+    final bid = _shelf.moreBrowseId;
+    if (bid == null || bid.isEmpty) return;
+    setState(() => _loadingMore = true);
+    try {
+      final fetched = await YoutubeService().browseHomeShelfMore(
+        browseId: bid,
+        params: _shelf.moreParams,
+        title: _shelf.title,
+      );
+      if (mounted && fetched != null && !fetched.isEmpty) {
+        setState(() => _shelf = fetched);
+      }
+    } catch (_) {}
+    if (mounted) setState(() => _loadingMore = false);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = context.watch<ThemeProvider>();
+    final player = context.read<PlayerProvider>();
+    final isLight = theme.isLightMode;
+    final songs = [..._shelf.songs, ..._shelf.videos];
+    final heroThumb = songs.isNotEmpty
+        ? songs.first.thumb
+        : (_shelf.albums.isNotEmpty
+            ? _shelf.albums.first.thumb
+            : (_shelf.playlists.isNotEmpty
+                ? _shelf.playlists.first.thumb
+                : (_shelf.artists.isNotEmpty ? _shelf.artists.first.thumb : '')));
+
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(16, 6, 16, 120),
+      children: [
+        DesktopContextHeader(
+          type: _shelf.strapline.isNotEmpty ? _shelf.strapline : 'DISCOVER',
+          title: _shelf.title,
+          subtitle: songs.isNotEmpty ? '${songs.length} tracks' : 'Collection',
+          thumb: heroThumb,
+          onPlayAll: songs.isEmpty
+              ? null
+              : () => player.playTrack(
+                    songs.first,
+                    queue: songs,
+                    index: 0,
+                    contextTitle: _shelf.title,
+                  ),
+        ),
+        if (_loadingMore)
+          const Padding(
+            padding: EdgeInsets.symmetric(vertical: 16),
+            child: Center(child: CircularProgressIndicator()),
+          ),
+        if (_shelf.albums.isNotEmpty || _shelf.playlists.isNotEmpty || _shelf.artists.isNotEmpty) ...[
+          const SizedBox(height: 12),
+          Wrap(
+            spacing: 12,
+            runSpacing: 14,
+            children: [
+              for (final a in _shelf.albums)
+                SizedBox(
+                  width: 148,
+                  child: InkWell(
+                    borderRadius: BorderRadius.circular(14),
+                    onTap: () => widget.onOpenAlbum(a.id),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        ClipRRect(
+                          borderRadius: BorderRadius.circular(12),
+                          child: ThumbImage(url: a.thumb, size: 148, preferMaxRes: true),
+                        ),
+                        const SizedBox(height: 6),
+                        Text(
+                          a.title,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            color: AppTheme.textPrimary(isLight),
+                            fontSize: 13,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                        if (a.artist.isNotEmpty)
+                          Text(
+                            a.artist,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(color: AppTheme.textMuted(isLight), fontSize: 11.5),
+                          ),
+                      ],
+                    ),
+                  ),
+                ),
+              for (final p in _shelf.playlists)
+                SizedBox(
+                  width: 148,
+                  child: InkWell(
+                    borderRadius: BorderRadius.circular(14),
+                    onTap: () => widget.onOpenYtPlaylist(p.id),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        ClipRRect(
+                          borderRadius: BorderRadius.circular(12),
+                          child: ThumbImage(url: p.thumb, size: 148, preferMaxRes: true),
+                        ),
+                        const SizedBox(height: 6),
+                        Text(
+                          p.title,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            color: AppTheme.textPrimary(isLight),
+                            fontSize: 13,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                        if (p.owner.isNotEmpty)
+                          Text(
+                            p.owner,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(color: AppTheme.textMuted(isLight), fontSize: 11.5),
+                          ),
+                      ],
+                    ),
+                  ),
+                ),
+              for (final ar in _shelf.artists)
+                SizedBox(
+                  width: 132,
+                  child: InkWell(
+                    borderRadius: BorderRadius.circular(14),
+                    onTap: () => widget.onOpenArtist(ar.id, ar.name),
+                    child: Column(
+                      children: [
+                        ClipOval(
+                          child: ThumbImage(url: ar.thumb, size: 118, preferMaxRes: true),
+                        ),
+                        const SizedBox(height: 6),
+                        Text(
+                          ar.name,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          textAlign: TextAlign.center,
+                          style: TextStyle(
+                            color: AppTheme.textPrimary(isLight),
+                            fontSize: 13,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        ],
+        if (songs.isNotEmpty) ...[
+          const SizedBox(height: 10),
+          TrackCardGrid(
+            tracks: songs,
+            onOpenAlbum: widget.onOpenAlbum,
+            onOpenArtist: widget.onOpenArtist,
+            onTapTrack: (i, track) => player.playTrack(
+              track,
+              queue: songs,
+              index: i,
+              contextTitle: _shelf.title,
+            ),
+          ),
+        ],
       ],
     );
   }

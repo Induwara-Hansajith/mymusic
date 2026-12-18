@@ -368,8 +368,16 @@ class YoutubeService {
       ];
 
   Future<List<YtmHomeShelf>> getYtmHomeShelves() => _innertube.getHomeShelves();
-  Future<YtmHomePage> getYtmHomePage({String? continuation}) =>
-      _innertube.getHomePage(continuation: continuation);
+  Future<YtmHomePage> getYtmHomePage({String? continuation, String? browseParams}) =>
+      _innertube.getHomePage(continuation: continuation, browseParams: browseParams);
+  Future<YtmHomePage> getRichHomePage({String? moodParams}) =>
+      _innertube.getRichHome(moodParams: moodParams);
+  Future<YtmHomeShelf?> browseHomeShelfMore({
+    required String browseId,
+    String? params,
+    required String title,
+  }) =>
+      _innertube.browseMore(browseId: browseId, params: params, title: title);
 
   static const Map<String, List<String>> _moodQueries = {
     'all': ['top hits 2026 music', 'trending viral hits', 'indie pop gems', 'electronic dance hits', 'late night r&b'],

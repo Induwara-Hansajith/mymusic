@@ -403,6 +403,14 @@ const S = {
   fsSeeking: false,
   isWindowFullscreen: false,
   homeQuoteOffset: 0,
+  homeBundle: null,
+  homeActiveMoodEndpoint: null,
+  homeActiveMoodLabel: 'All',
+  homeSpeedDialPage: 0,
+  speedDialItems: [],
+  shuffledMoodTiles: [],
+  homeShelfRegistry: [],
+  homeMoreMap: {},
   _lastFsLy: -1,
   dynamicStudioOpen: false,
   dynamicLrcDrawerOpen: false,
@@ -1499,6 +1507,7 @@ const saveLastQueue = debounce(() => {
 // ---------- router ----------
 const VIEWS = {
   home: () => renderHome(),
+  browse: () => renderBrowseView(),
   new: (tok) => renderNewView(tok),
   lyrics: () => renderLyricsTabView(),
   automix: () => renderAutoMixTabView(),
@@ -1556,6 +1565,7 @@ function navFwd() {
 
 const VIEW_LABELS = {
   home: 'Home',
+  browse: 'Discover',
   new: 'New',
   lyrics: 'Lyrics',
   automix: 'Mstudio',
@@ -1699,13 +1709,71 @@ function ctxHeader({ type, title, meta, thumb, round = false, listKey, extraActi
 
 // ---------- views ----------
 const HOME_MOODS = [
-  { id: 'all', label: '✨ For You' },
-  { id: 'upbeat', label: '⚡ Upbeat' },
-  { id: 'chill', label: '🌙 Chill' },
-  { id: 'focus', label: '🎧 Focus' },
-  { id: 'latenight', label: '🌌 Late Night' },
-  { id: 'throwbacks', label: '📀 Throwbacks' }
+  { id: 'all', label: 'All' },
+  { id: 'relax', label: 'Relax' },
+  { id: 'energize', label: 'Energize' },
+  { id: 'feelgood', label: 'Feel Good' },
+  { id: 'focus', label: 'Focus' },
+  { id: 'workout', label: 'Workout' },
+  { id: 'party', label: 'Party' },
+  { id: 'commute', label: 'Commute' },
+  { id: 'sad', label: 'Sad' },
+  { id: 'romance', label: 'Romance' },
+  { id: 'sleep', label: 'Sleep' }
 ];
+
+const FALLBACK_MOOD_TILES = [
+  'Chill', 'Energize', 'Focus', 'Workout', 'Party', 'Feel good',
+  'Pop', 'Hip-Hop', 'Indie', 'Rock', 'R&B & Soul', 'Electronic',
+  'Acoustic', 'Late Night', 'Sleep', 'Throwbacks'
+].map(title => ({ id: 'mood:' + title.toLowerCase().replace(/[^a-z0-9]+/g, '-'), title, endpoint: null }));
+
+const MOOD_TILE_COLORS = [
+  '#a855f7', '#38bdf8', '#10b981', '#f59e0b', '#ec4899',
+  '#6366f1', '#14b8a6', '#f97316', '#ef4444', '#8b5cf6'
+];
+
+const HOME_CACHE_KEY = 'mymusic_home_cache_v2';
+
+function readHomeCache() {
+  try {
+    const raw = localStorage.getItem(HOME_CACHE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (parsed && typeof parsed === 'object' && Array.isArray(parsed.shelves)) {
+      return parsed;
+    }
+  } catch {}
+  return null;
+}
+
+function writeHomeCache(bundle) {
+  try {
+    if (!bundle || !Array.isArray(bundle.shelves) || !bundle.shelves.length) return;
+    localStorage.setItem(HOME_CACHE_KEY, JSON.stringify({
+      chips: bundle.chips || [],
+      shelves: bundle.shelves.slice(0, 14),
+      moodTiles: (bundle.moodTiles || []).slice(0, 48),
+      savedAt: Date.now()
+    }));
+  } catch {}
+}
+
+function shuffleArrayCopy(arr) {
+  const copy = Array.isArray(arr) ? arr.slice() : [];
+  for (let i = copy.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [copy[i], copy[j]] = [copy[j], copy[i]];
+  }
+  return copy;
+}
+
+function moodTileColor(title) {
+  const s = String(title || 'mood');
+  let hash = 0;
+  for (let i = 0; i < s.length; i++) hash = ((hash * 31) + s.charCodeAt(i)) >>> 0;
+  return MOOD_TILE_COLORS[hash % MOOD_TILE_COLORS.length];
+}
 
 function resetHomeInfiniteState(mood) {
   if (S.homeInfinite && S.homeInfinite.observer) {
@@ -1746,52 +1814,173 @@ function getTasteSeeds() {
   return { seeds, artists: topArtists };
 }
 
-function renderQuickPicksBlock(songs, listKey, title = 'Suggested Songs For You') {
+function renderHomeSkeletonBlock(kind) {
+  if (kind === 'speed_dial') {
+    return `<div class="home-skel-sd">${Array.from({ length: 10 }, () => '<div class="skel-sd-tile"></div>').join('')}</div>`;
+  }
+  if (kind === 'quick_picks') {
+    return `<div class="home-skel-qp">${[0, 1, 2].map(() => `<div class="home-skel-qp-col">${[0, 1, 2, 3].map(() => '<div class="skel-qp-row"></div>').join('')}</div>`).join('')}</div>`;
+  }
+  if (kind === 'carousel') {
+    return `<div class="home-skel-carousel">${[0, 1, 2, 3, 4].map(() => '<div class="skel-card"></div>').join('')}</div>`;
+  }
+  return `<div class="home-skeleton">${[0, 1, 2].map(() => '<div class="skel-row"></div>').join('')}</div>`;
+}
+
+function renderQuickPicksBlock(songs, listKey, title = 'Quick picks') {
   if (!songs || !songs.length) return '';
-  S.lists[listKey] = songs;
+  const capped = songs.slice(0, 24);
+  S.lists[listKey] = capped;
+  const cols = [];
+  for (let i = 0; i < capped.length; i += 4) {
+    cols.push({ start: i, items: capped.slice(i, i + 4) });
+  }
+  const activeId = curTrack()?.id || '';
   return `
-    <div class="sechead">
-      <h2>${esc(title)}</h2>
-      <button class="seeall" data-action="home-play-all" data-list="${esc(listKey)}">Play all</button>
-    </div>
-    <div class="quick-picks-grid">
-      ${songs.map((t, i) => `
-        <div class="qp-tile tcard" data-list="${esc(listKey)}" data-idx="${i}">
-          <div class="qp-thumb-wrap" data-action="row-play">
-            <img src="${esc(upgradeThumbUrl(t.thumb, false))}" alt="" loading="lazy">
-            <div class="qp-play-overlay">${icon('play')}</div>
-          </div>
-          <div class="qp-meta" data-action="row-play">
-            <div class="qp-title">${esc(t.title)}</div>
-            <div class="qp-sub">${esc(t.artist)}${t.duration ? ' • ' + fmtDur(t.duration) : ''}</div>
-          </div>
-          <button class="iconbtn qp-menu" data-action="row-menu" title="More">${icon('dots')}</button>
+    <section class="home-shelf-section" data-shelf-id="quick_picks">
+      <div class="sechead">
+        <h2>${esc(title)}</h2>
+        <div class="sechead-actions">
+          <button type="button" class="seeall" data-action="home-play-all" data-list="${esc(listKey)}">Play all</button>
         </div>
-      `).join('')}
-    </div>`;
+      </div>
+      <div class="qp-cols-scroller">
+        ${cols.map(col => `
+          <div class="qp-col">
+            ${col.items.map((t, offset) => {
+              const i = col.start + offset;
+              const liked = isFav(t);
+              const offline = isTrackOffline(t);
+              const playing = activeId && activeId === t.id;
+              const imgUrl = upgradeThumbUrl(t.thumb || (t.id && /^[A-Za-z0-9_-]{11}$/.test(t.id) ? `https://i.ytimg.com/vi/${t.id}/maxresdefault.jpg` : ''), false);
+              return `
+                <div class="qp-col-row tcard ${playing ? 'playing' : ''}" data-list="${esc(listKey)}" data-idx="${i}" data-tid="${esc(t.id)}">
+                  <div class="qp-thumb-wrap" data-action="row-play">
+                    ${imgUrl ? `<img src="${esc(imgUrl)}" alt="" loading="lazy" decoding="async">` : `<div class="qp-thumb-fallback">${icon('music')}</div>`}
+                    <div class="qp-play-overlay">${icon(playing ? 'pause' : 'play')}</div>
+                  </div>
+                  <div class="qp-meta" data-action="row-play">
+                    <div class="qp-title">${esc(t.title)}</div>
+                    <div class="qp-sub">${esc(t.artist || 'Unknown')}${t.duration ? ' · ' + fmtDur(t.duration) : ''}</div>
+                  </div>
+                  ${offline ? '<span class="qp-offline-pill" title="Available offline in Music/My Music">OFFLINE</span>' : ''}
+                  <button type="button" class="iconbtn rheart ${liked ? 'liked' : ''}" data-action="row-fav" title="Like">${icon('heart', liked ? 'filled' : '')}</button>
+                  <button type="button" class="iconbtn qp-menu" data-action="row-menu" title="More">${icon('dots')}</button>
+                </div>`;
+            }).join('')}
+          </div>`).join('')}
+      </div>
+    </section>`;
+}
+
+function renderDiscoveryCardHtml(item, listKey, trackIdx = 0) {
+  if (!item || !item.id) return '';
+  const shape = item.cardShape || (item.type === 'artist' ? 'round' : (item.type === 'video' ? 'wide' : 'square'));
+  const imgUrl = upgradeThumbUrl(item.thumb || '', shape === 'wide');
+  const title = item.title || item.name || 'Untitled';
+  const sub = item.subtitle || item.artist || item.owner || item.subscribers || (item.type === 'artist' ? 'Artist' : '');
+  const offline = (item.type === 'song' || item.type === 'video') && isTrackOffline(item);
+  const playing = !!(curTrack()?.id && curTrack().id === item.id);
+
+  if (item.type === 'song' || item.type === 'video') {
+    return `
+      <div class="hc-card tcard is-${shape} ${playing ? 'playing' : ''}" data-action="row-play" data-list="${esc(listKey)}" data-idx="${trackIdx}" data-tid="${esc(item.id)}" role="button" tabindex="0">
+        <div class="hc-thumb-wrap">
+          ${imgUrl ? `<img src="${esc(imgUrl)}" alt="" loading="lazy" decoding="async">` : `<div class="hc-thumb-empty">${icon('music')}</div>`}
+          <span class="hc-play-badge">${icon(playing ? 'pause' : 'play')}</span>
+          ${offline ? '<span class="hc-offline-badge">OFFLINE</span>' : ''}
+          ${item.duration ? `<span class="hc-dur-badge">${fmtDur(item.duration)}</span>` : ''}
+        </div>
+        <div class="hc-title">${esc(title)}</div>
+        <div class="hc-sub">${esc(sub || (item.type === 'video' ? 'Music video' : 'Song'))}</div>
+      </div>`;
+  }
+
+  const action = item.offlineGroup
+    ? (item.type === 'artist' ? 'offline-artist' : 'offline-album')
+    : (item.type === 'artist' ? 'artist' : (item.type === 'playlist' ? 'ytplaylist' : 'album'));
+  return `
+    <button type="button" class="hc-card is-${shape}" data-action="${action}" data-id="${esc(item.id)}" data-label="${esc(title)}">
+      <div class="hc-thumb-wrap">
+        ${imgUrl
+          ? `<img src="${esc(imgUrl)}" alt="" loading="lazy" decoding="async">`
+          : `<div class="hc-thumb-empty">${item.type === 'artist' ? esc(title.slice(0, 1).toUpperCase()) : icon('music')}</div>`}
+      </div>
+      <div class="hc-title">${esc(title)}</div>
+      <div class="hc-sub">${esc(sub)}</div>
+    </button>`;
 }
 
 function renderShelfHtml(sh, shelfIdx, seenIds, seenTitles) {
   if (!sh) return '';
   const rawTitle = (sh.title || 'For you').trim();
   const titleKey = rawTitle.toLowerCase();
-  const rawSongs = (sh.songs || []).filter(t => t && t.id && (!seenIds || !seenIds.has(t.id)));
-  const cards = [...(sh.albums || []), ...(sh.playlists || []), ...(sh.artists || [])].slice(0, 12);
-  if (!rawSongs.length && !cards.length) return '';
-  if (seenTitles && seenTitles.has(titleKey) && !cards.length && rawSongs.length < 3) return '';
+  const hiddenSet = new Set(S.store?.settings?.homeHiddenIds || []);
+
+  const rawTracks = [...(sh.songs || []), ...(sh.videos || [])].filter(t => t && t.id && !hiddenSet.has(t.id) && (!seenIds || !seenIds.has(t.id)));
+  const cards = [
+    ...(sh.videos || []),
+    ...(sh.albums || []),
+    ...(sh.playlists || []),
+    ...(sh.artists || [])
+  ].filter(c => c && c.id && !hiddenSet.has(c.id));
+
+  if (!rawTracks.length && !cards.length) return '';
+  if (seenTitles && seenTitles.has(titleKey) && !cards.length && rawTracks.length < 3) return '';
   if (seenTitles) seenTitles.add(titleKey);
-  if (seenIds) rawSongs.forEach(t => seenIds.add(t.id));
 
   const key = 'home-feed-' + shelfIdx;
-  let html = `<div class="sechead"><h2>${esc(rawTitle)}</h2>${rawSongs.length ? `<button class="seeall" data-action="home-play-all" data-list="${esc(key)}">Play all</button>` : ''}</div>`;
+  const playableTracks = rawTracks.length ? rawTracks : [];
+  if (playableTracks.length) {
+    S.lists[key] = playableTracks.slice(0, 24);
+  }
+  if (seenIds && !cards.length) {
+    playableTracks.forEach(t => seenIds.add(t.id));
+  }
+
+  const shelfId = sh.id || ('shelf:' + titleKey.replace(/[^a-z0-9]+/g, '-'));
+  const moreKey = 'more-' + shelfIdx;
+  S.homeMoreMap[moreKey] = {
+    title: rawTitle,
+    endpoint: sh.moreEndpoint || null,
+    shelf: sh
+  };
+  const showMoreChevron = !!(sh.moreEndpoint || cards.length > 6 || playableTracks.length > 8);
+
+  // If shelf is predominantly non-video songs with no collection cards, render horizontal cards or Quick Picks
+  let bodyHtml = '';
   if (cards.length) {
-    html += `<div class="grid">${cards.map(it => card(it, it.type === 'artist' ? 'artist' : it.type === 'playlist' ? 'ytplaylist' : 'album', it.type === 'artist')).join('')}</div>`;
+    const dedupCards = [];
+    const seenCardIds = new Set();
+    for (const c of cards) {
+      if (!seenCardIds.has(c.id)) {
+        seenCardIds.add(c.id);
+        dedupCards.push(c);
+      }
+    }
+    // Map video/track cards to their index in S.lists[key]
+    bodyHtml = `<div class="hc-scroller">${dedupCards.slice(0, 18).map(c => {
+      const tIdx = playableTracks.findIndex(x => x.id === c.id);
+      return renderDiscoveryCardHtml(c, key, tIdx >= 0 ? tIdx : 0);
+    }).join('')}</div>`;
+  } else if (playableTracks.length) {
+    bodyHtml = `<div class="hc-scroller">${playableTracks.slice(0, 16).map((t, i) => renderDiscoveryCardHtml({ ...t, cardShape: t.type === 'video' ? 'wide' : 'square' }, key, i)).join('')}</div>`;
   }
-  if (rawSongs.length) {
-    S.lists[key] = rawSongs.slice(0, 12);
-    html += rowsBlock(S.lists[key], key);
-  }
-  return html;
+
+  return `
+    <section class="home-shelf-section" data-shelf-id="${esc(shelfId)}">
+      <div class="sechead">
+        <div>
+          <h2>${esc(rawTitle)}</h2>
+          ${sh.strapline ? `<div class="sechead-sub">${esc(sh.strapline)}</div>` : ''}
+        </div>
+        <div class="sechead-actions">
+          ${playableTracks.length ? `<button type="button" class="seeall" data-action="home-play-all" data-list="${esc(key)}">Play all</button>` : ''}
+          ${showMoreChevron ? `<button type="button" class="shelf-more-btn" data-action="home-shelf-more" data-more-key="${esc(moreKey)}" title="More from ${esc(rawTitle)}" aria-label="More">${icon('chevronRight')}</button>` : ''}
+        </div>
+      </div>
+      ${bodyHtml}
+    </section>`;
 }
 
 const HOME_QUOTES = [
@@ -1847,9 +2036,640 @@ function renderHome() {
   renderLegacyHome();
 }
 
+function getHomeShelfPrefs() {
+  const raw = settings()?.homeShelfPrefs;
+  return {
+    order: Array.isArray(raw?.order) ? raw.order : [],
+    hidden: Array.isArray(raw?.hidden) ? raw.hidden : []
+  };
+}
+
+function getOrderedHomeSectionsList(dynamicShelves = []) {
+  const baseOrder = ['speed_dial', 'quick_picks', ...dynamicShelves.map(s => s.shelfId), 'mood_tiles', 'yml'];
+  const prefs = getHomeShelfPrefs();
+  const hiddenSet = new Set(prefs.hidden);
+  const rankMap = new Map();
+  prefs.order.forEach((id, i) => rankMap.set(id, i));
+  const sorted = baseOrder.filter((id, idx) => baseOrder.indexOf(id) === idx).sort((a, b) => {
+    const ra = rankMap.has(a) ? rankMap.get(a) : 1000 + baseOrder.indexOf(a);
+    const rb = rankMap.has(b) ? rankMap.get(b) : 1000 + baseOrder.indexOf(b);
+    return ra - rb;
+  });
+  return { order: sorted, hiddenSet };
+}
+
+function getMoodChipRegistry() {
+  const bundleChips = Array.isArray(S.homeBundle?.chips) ? S.homeBundle.chips : [];
+  const merged = [{ id: 'all', label: 'All', endpoint: null }];
+  const seenLabels = new Set(['all']);
+  for (const c of bundleChips) {
+    const label = String(c?.label || '').trim();
+    if (!label) continue;
+    const key = label.toLowerCase();
+    if (seenLabels.has(key)) continue;
+    seenLabels.add(key);
+    merged.push({ id: key.replace(/[^a-z0-9]+/g, ''), label, endpoint: c.endpoint || null });
+  }
+  for (const m of HOME_MOODS) {
+    if (!seenLabels.has(m.label.toLowerCase())) {
+      seenLabels.add(m.label.toLowerCase());
+      merged.push({ id: m.id, label: m.label, endpoint: null });
+    }
+  }
+  return merged;
+}
+
+function buildHomeMoodChipsHtml() {
+  const curLabel = String(S.homeActiveMoodLabel || 'All').toLowerCase();
+  const chips = getMoodChipRegistry();
+  return `
+    <div class="home-mood-bar-wrap">
+      <div class="home-mood-bar" role="tablist" aria-label="Mood &amp; category filters">
+        ${chips.map(m => {
+          const isActive = curLabel === m.label.toLowerCase() || (S.homeInfinite?.mood || 'all') === m.id;
+          return `<button type="button" class="home-mood-chip ${isActive ? 'active' : ''}" data-action="home-mood" data-mood="${esc(m.id)}" data-mood-label="${esc(m.label)}">${esc(m.label)}</button>`;
+        }).join('')}
+      </div>
+      <button type="button" class="ghostbtn home-customize-btn" data-action="open-home-customize" title="Reorder or hide Home shelves">${icon('grid')}<span>Home your way</span></button>
+    </div>`;
+}
+
+function buildOfflineHomeData() {
+  const hiddenSet = new Set(settings()?.homeHiddenIds || []);
+  const offlineItems = (S.offlineSummary?.items || []).filter(t => t && t.id && !hiddenSet.has(t.id));
+  const statsMap = (S.store?.playStats?.tracks) || {};
+
+  // Offline Quick Picks: prioritize recently added/played offline items
+  const qpSorted = offlineItems.slice().sort((a, b) => {
+    const pb = statsMap[b.id]?.plays || 0;
+    const pa = statsMap[a.id]?.plays || 0;
+    if (pb !== pa) return pb - pa;
+    return String(a.title || '').localeCompare(String(b.title || ''));
+  });
+
+  // Albums & Artists grouped cleanly from Music/My Music metadata
+  const albumMap = new Map();
+  const artistMap = new Map();
+  for (const t of offlineItems) {
+    const albName = String(t.album || 'Music/My Music').trim();
+    const albKey = albName.toLowerCase();
+    if (!albumMap.has(albKey)) {
+      albumMap.set(albKey, {
+        id: 'offalb:' + encodeURIComponent(albName),
+        type: 'album',
+        cardShape: 'square',
+        offlineGroup: true,
+        title: albName,
+        subtitle: t.artist || 'Offline Album',
+        thumb: t.thumb || '',
+        tracks: []
+      });
+    }
+    const albEntry = albumMap.get(albKey);
+    albEntry.tracks.push(t);
+    if (!albEntry.thumb && t.thumb) albEntry.thumb = t.thumb;
+
+    const artName = String(t.artist || 'Local File').trim();
+    const artKey = artName.toLowerCase();
+    if (!artistMap.has(artKey)) {
+      artistMap.set(artKey, {
+        id: 'offart:' + encodeURIComponent(artName),
+        type: 'artist',
+        cardShape: 'round',
+        offlineGroup: true,
+        title: artName,
+        name: artName,
+        subtitle: 'Offline Artist',
+        thumb: t.thumb || '',
+        tracks: []
+      });
+    }
+    const artEntry = artistMap.get(artKey);
+    artEntry.tracks.push(t);
+    if (!artEntry.thumb && t.thumb) artEntry.thumb = t.thumb;
+  }
+
+  for (const a of albumMap.values()) {
+    a.subtitle = `${a.tracks.length} ${a.tracks.length === 1 ? 'track' : 'tracks'} · Offline`;
+  }
+  for (const a of artistMap.values()) {
+    a.subtitle = `${a.tracks.length} ${a.tracks.length === 1 ? 'track' : 'tracks'} · Music/My Music`;
+  }
+
+  const shelves = [];
+  if (albumMap.size) {
+    shelves.push({
+      id: 'offline-albums',
+      title: 'Offline Albums & Folders',
+      strapline: 'Music/My Music',
+      shelfKind: 'carousel',
+      albums: [...albumMap.values()],
+      songs: offlineItems.slice(0, 12),
+      playlists: [],
+      artists: [],
+      videos: []
+    });
+  }
+  if (artistMap.size) {
+    shelves.push({
+      id: 'offline-artists',
+      title: 'Offline Artists',
+      strapline: 'Local collection',
+      shelfKind: 'carousel',
+      artists: [...artistMap.values()],
+      albums: [],
+      playlists: [],
+      songs: [],
+      videos: []
+    });
+  }
+  return {
+    quickPicks: qpSorted.slice(0, 24),
+    shelves,
+    allTracks: offlineItems
+  };
+}
+
+function buildSpeedDialItems(bundle = S.homeBundle) {
+  const hiddenSet = new Set(settings()?.homeHiddenIds || []);
+  const offlineMode = S.contentFilter === 'offline';
+  const offlineSet = new Set((S.offlineSummary?.items || []).map(x => x.id));
+  const out = [];
+  const seen = new Set();
+
+  const pushItem = (raw, extraKind) => {
+    if (!raw || !raw.id || hiddenSet.has(raw.id) || seen.has(raw.id)) return;
+    if (offlineMode && !offlineSet.has(raw.id)) return;
+    seen.add(raw.id);
+    out.push({
+      id: raw.id,
+      kind: extraKind || raw.kind || raw.type || 'song',
+      type: extraKind || raw.type || raw.kind || 'song',
+      title: raw.title || raw.name || 'Untitled',
+      subtitle: raw.subtitle || raw.artist || raw.owner || '',
+      artist: raw.artist || '',
+      artistId: raw.artistId || null,
+      album: raw.album || '',
+      albumId: raw.albumId || null,
+      duration: raw.duration || 0,
+      thumb: raw.thumb || '',
+      cardShape: 'square',
+      isPinned: isSpeedDialPinned(raw.id),
+      isOffline: offlineSet.has(raw.id) || !!raw.isOffline
+    });
+  };
+
+  // 1. User pins always appear first
+  for (const p of (settings()?.speedDialPins || [])) pushItem(p);
+
+  // 2. Most-played tracks from playStats
+  const statsTracks = Object.entries((S.store?.playStats?.tracks) || {})
+    .sort((a, b) => (b[1].plays || 0) - (a[1].plays || 0))
+    .map(([id, t]) => ({ id, ...t, type: 'song' }));
+  for (const t of statsTracks) pushItem(t, 'song');
+
+  // 3. Favorites & Recent
+  for (const t of (S.store?.favorites || [])) pushItem(t, 'song');
+  for (const t of (S.store?.recent || [])) pushItem(t, 'song');
+
+  if (offlineMode) {
+    for (const t of (S.offlineSummary?.items || [])) pushItem(t, 'song');
+  } else {
+    // 4. Online shelves & curated guest fallback so guest mode is never empty
+    for (const sh of (bundle?.shelves || [])) {
+      for (const it of [...(sh.songs || []), ...(sh.albums || []), ...(sh.playlists || [])]) {
+        pushItem(it, it.type || 'song');
+        if (out.length >= 20) break;
+      }
+      if (out.length >= 20) break;
+    }
+    if (out.length < 10) {
+      for (const t of [...(S.homeOnlinePool || []), ...(typeof CURATED_STARTER_TRACKS !== 'undefined' ? CURATED_STARTER_TRACKS : [])]) {
+        pushItem(t, 'song');
+        if (out.length >= 20) break;
+      }
+    }
+  }
+
+  S.speedDialItems = out.slice(0, 24);
+  return S.speedDialItems;
+}
+
+function renderSpeedDialSection() {
+  const items = S.speedDialItems || [];
+  if (!items.length) return '';
+  const perPage = (typeof window !== 'undefined' && window.innerWidth <= 1180) ? 8 : 10;
+  const totalPages = Math.max(1, Math.ceil(items.length / perPage));
+  if (S.homeSpeedDialPage >= totalPages) S.homeSpeedDialPage = totalPages - 1;
+  if (S.homeSpeedDialPage < 0) S.homeSpeedDialPage = 0;
+  const start = S.homeSpeedDialPage * perPage;
+  const slice = items.slice(start, start + perPage);
+  const activeId = curTrack()?.id || '';
+  const subtitle = (S.user && S.user.email) ? 'Your pins, plays & listen again' : 'Quick picks from your local listens';
+
+  return `
+    <section class="home-shelf-section" data-shelf-id="speed_dial">
+      <div class="sechead">
+        <div>
+          <h2>Speed dial</h2>
+          <div class="sechead-sub">${esc(subtitle)}</div>
+        </div>
+        <div class="sechead-actions">
+          ${totalPages > 1 ? `
+            <span class="sd-page-ind">${S.homeSpeedDialPage + 1} / ${totalPages}</span>
+            <button type="button" class="shelf-more-btn" data-action="sd-page-prev" ${S.homeSpeedDialPage === 0 ? 'disabled' : ''} title="Previous page">${icon('chevronLeft')}</button>
+            <button type="button" class="shelf-more-btn" data-action="sd-page-next" ${S.homeSpeedDialPage >= totalPages - 1 ? 'disabled' : ''} title="Next page">${icon('chevronRight')}</button>
+          ` : ''}
+        </div>
+      </div>
+      <div class="speed-dial-grid">
+        ${slice.map((item, offset) => {
+          const idx = start + offset;
+          const imgUrl = upgradeThumbUrl(item.thumb || '', false);
+          const playing = activeId && activeId === item.id;
+          return `
+            <div class="sd-tile ${playing ? 'playing' : ''}" data-action="sd-play" data-sd-idx="${idx}" data-tid="${esc(item.id)}" tabindex="0" role="button" title="${esc(item.title)}">
+              <div class="sd-art-wrap">
+                ${imgUrl ? `<img src="${esc(imgUrl)}" alt="" loading="lazy" decoding="async">` : `<div class="sd-art-empty">${icon('music')}</div>`}
+                <div class="sd-art-scrim"></div>
+                <span class="sd-play-badge">${icon(playing ? 'pause' : 'play')}</span>
+                ${item.isPinned ? `<span class="sd-pin-badge" title="Pinned">${icon('sparkles')}</span>` : ''}
+                ${item.isOffline ? '<span class="sd-offline-badge">OFFLINE</span>' : ''}
+                <button type="button" class="sd-dots-btn" data-action="sd-menu" data-sd-idx="${idx}" title="Options" aria-label="Options">${icon('dots')}</button>
+              </div>
+              <div class="sd-title">${esc(item.title)}</div>
+              ${item.subtitle ? `<div class="sd-sub">${esc(item.subtitle)}</div>` : ''}
+            </div>`;
+        }).join('')}
+      </div>
+    </section>`;
+}
+
+function ensureShuffledMoodTiles(forceReshuffle = false) {
+  const source = (Array.isArray(S.homeBundle?.moodTiles) && S.homeBundle.moodTiles.length)
+    ? S.homeBundle.moodTiles
+    : FALLBACK_MOOD_TILES;
+  if (!Array.isArray(S.shuffledMoodTiles) || !S.shuffledMoodTiles.length || forceReshuffle) {
+    S.shuffledMoodTiles = shuffleArrayCopy(source).slice(0, 20);
+  }
+  return S.shuffledMoodTiles;
+}
+
+function renderMoodTilesSection() {
+  if (S.contentFilter === 'offline') return '';
+  const tiles = ensureShuffledMoodTiles(false);
+  if (!tiles.length) return '';
+  const curLabel = String(S.homeActiveMoodLabel || 'All').toLowerCase();
+  return `
+    <section class="home-shelf-section" data-shelf-id="mood_tiles">
+      <div class="sechead">
+        <div>
+          <h2>Moods &amp; genres</h2>
+          <div class="sechead-sub">Shuffled picks — tap to filter Home or queue a mix</div>
+        </div>
+      </div>
+      <div class="mood-tiles-row">
+        ${tiles.map((tile, i) => {
+          const clr = moodTileColor(tile.title);
+          const isActive = curLabel === String(tile.title || '').toLowerCase();
+          return `
+            <div class="mood-tile ${isActive ? 'active' : ''}" style="--mood-clr:${clr}">
+              <button type="button" class="mood-tile-main" data-action="mood-tile-select" data-tile-idx="${i}">
+                <span class="mood-tile-bar"></span>
+                <span class="mood-tile-name">${esc(tile.title)}</span>
+              </button>
+              <button type="button" class="mood-tile-play" data-action="mood-tile-play" data-tile-idx="${i}" title="Play ${esc(tile.title)} mix">${icon('play')}</button>
+            </div>`;
+        }).join('')}
+      </div>
+    </section>`;
+}
+
+function renderHomeShelvesSkeleton() {
+  const sdEl = $('#homeSpeedDial');
+  const qpEl = $('#homeQuickPicks');
+  const feedEl = $('#homeFeed');
+  const mtEl = $('#homeMoodTiles');
+  if (sdEl) sdEl.innerHTML = `<div class="sechead"><h2>Speed dial</h2></div>${renderHomeSkeletonBlock('speed_dial')}`;
+  if (qpEl) qpEl.innerHTML = `<div class="sechead"><h2>Quick picks</h2></div>${renderHomeSkeletonBlock('quick_picks')}`;
+  if (feedEl) feedEl.innerHTML = `<div class="sechead"><h2>Trending &amp; recommendations</h2></div>${renderHomeSkeletonBlock('carousel')}`;
+  if (mtEl) mtEl.innerHTML = '';
+}
+
+function renderHomeShelvesIntoDom() {
+  const container = $('#homeShelvesContainer');
+  if (!container || S.view !== 'home') return;
+
+  const isOffline = S.contentFilter === 'offline';
+  const hiddenIds = new Set(settings()?.homeHiddenIds || []);
+  const offlineData = isOffline ? buildOfflineHomeData() : null;
+  const bundle = isOffline ? { shelves: offlineData.shelves, moodTiles: [] } : (S.homeBundle || { shelves: [], moodTiles: [] });
+
+  buildSpeedDialItems(bundle);
+  const allShelves = Array.isArray(bundle.shelves) ? bundle.shelves : [];
+
+  // Identify primary Quick Picks shelf + discovery carousels
+  let quickPicksSongs = [];
+  let quickPicksTitle = 'Quick picks';
+  const carousels = [];
+
+  if (isOffline) {
+    quickPicksSongs = offlineData.quickPicks;
+    quickPicksTitle = 'Offline Quick picks';
+    for (const sh of allShelves) carousels.push(sh);
+  } else {
+    const qpShelf = allShelves.find(sh => sh.shelfKind === 'quick_picks' && (sh.songs?.length || 0) >= 4);
+    if (qpShelf) {
+      quickPicksSongs = qpShelf.songs.filter(t => t && t.id && !hiddenIds.has(t.id));
+      quickPicksTitle = qpShelf.title || 'Quick picks';
+    } else if (Array.isArray(S.homeOnlinePool) && S.homeOnlinePool.length) {
+      quickPicksSongs = S.homeOnlinePool.filter(t => t && t.id && !hiddenIds.has(t.id));
+    } else {
+      quickPicksSongs = getFilteredHomeTracks().filter(t => t && t.id && !hiddenIds.has(t.id));
+    }
+    for (const sh of allShelves) {
+      if (sh === qpShelf) continue;
+      carousels.push(sh);
+    }
+  }
+
+  const normalizedCarousels = carousels.map((sh, i) => ({
+    ...sh,
+    shelfId: sh.id || ('shelf:' + String(sh.title || ('feed_' + i)).toLowerCase().replace(/[^a-z0-9]+/g, '-'))
+  }));
+
+  // Track registry for Home your way customization modal
+  const registry = [
+    { id: 'speed_dial', label: 'Speed dial & Listen again' },
+    { id: 'quick_picks', label: quickPicksTitle },
+    ...normalizedCarousels.map(sh => ({ id: sh.shelfId, label: sh.title || 'Discovery carousel' })),
+    ...(!isOffline ? [{ id: 'mood_tiles', label: 'Moods & genres' }] : []),
+    { id: 'yml', label: 'You may also like (vertical list)' }
+  ];
+  S.homeShelfRegistry = registry;
+
+  const { order, hiddenSet } = getOrderedHomeSectionsList(normalizedCarousels);
+
+  // Build bottom vertical discovery list tracks (filtered against hiddenIds)
+  let ymlTracks = isOffline ? offlineData.allTracks : getFilteredHomeTracks().filter(t => t && t.id && !hiddenIds.has(t.id));
+  if (!isOffline && S.homeActiveMoodLabel && S.homeActiveMoodLabel.toLowerCase() !== 'all') {
+    const moodSongs = [];
+    const seenM = new Set();
+    for (const sh of allShelves) {
+      for (const s of [...(sh.songs || []), ...(sh.videos || [])]) {
+        if (s && s.id && !hiddenIds.has(s.id) && !seenM.has(s.id)) {
+          seenM.add(s.id);
+          moodSongs.push(s);
+        }
+      }
+    }
+    if (moodSongs.length) ymlTracks = moodSongs;
+  }
+  const renderedYml = ymlTracks.slice(0, isOffline ? 80 : 12);
+  S.lists['home-yml'] = renderedYml;
+  if (S.homeInfinite) S.homeInfinite.bufferedYml = isOffline ? [] : ymlTracks.slice(12);
+
+  const seenIds = S.homeInfinite?.seenIds || new Set();
+  const seenTitles = S.homeInfinite?.seenTitles || new Set();
+
+  let sdEl = $('#homeSpeedDial');
+  let qpEl = $('#homeQuickPicks');
+  let feedEl = $('#homeFeed');
+  let mtEl = $('#homeMoodTiles');
+  let ymlEl = container.querySelector('.yml-section');
+
+  const sdHtml = hiddenSet.has('speed_dial') ? '' : renderSpeedDialSection();
+  const qpHtml = (hiddenSet.has('quick_picks') || !quickPicksSongs.length) ? '' : renderQuickPicksBlock(quickPicksSongs, 'home-quick-picks', quickPicksTitle);
+  const mtHtml = (hiddenSet.has('mood_tiles') || isOffline) ? '' : renderMoodTilesSection();
+
+  let feedHtml = '';
+  let shelfCounter = S.homeInfinite ? S.homeInfinite.shelfIdx : 0;
+  for (const sh of normalizedCarousels) {
+    if (hiddenSet.has(sh.shelfId)) continue;
+    feedHtml += renderShelfHtml(sh, shelfCounter++, seenIds, seenTitles);
+  }
+  if (S.homeInfinite) S.homeInfinite.shelfIdx = shelfCounter;
+
+  const ymlTitle = isOffline ? 'All offline tracks' : 'You may also like';
+  const ymlHtml = hiddenSet.has('yml') ? '' : `
+    <div class="yml-header">
+      <div class="yml-title-wrap">
+        <h2 class="yml-title">${esc(ymlTitle)}</h2>
+        ${isOffline ? '<span class="yml-offline-tag">MUSIC/MY MUSIC</span>' : ''}
+      </div>
+      <span class="yml-lossless-tag">LOSSLESS</span>
+    </div>
+    <div class="yml-list">
+      ${renderedYml.map((t, i) => renderYouMayAlsoLikeRow(t, 'home-yml', i)).join('')}
+    </div>`;
+
+  // Reorder container children cleanly matching prefs without recreating DOM unnecessarily
+  if (!sdEl) { sdEl = document.createElement('div'); sdEl.id = 'homeSpeedDial'; container.appendChild(sdEl); }
+  if (!qpEl) { qpEl = document.createElement('div'); qpEl.id = 'homeQuickPicks'; container.appendChild(qpEl); }
+  if (!feedEl) { feedEl = document.createElement('div'); feedEl.id = 'homeFeed'; container.appendChild(feedEl); }
+  if (!mtEl) { mtEl = document.createElement('div'); mtEl.id = 'homeMoodTiles'; container.appendChild(mtEl); }
+  if (!ymlEl) { ymlEl = document.createElement('section'); ymlEl.className = 'yml-section'; container.appendChild(ymlEl); }
+
+  sdEl.innerHTML = sdHtml;
+  qpEl.innerHTML = qpHtml;
+  feedEl.innerHTML = feedHtml;
+  mtEl.innerHTML = mtHtml;
+  ymlEl.innerHTML = ymlHtml;
+
+  // Apply flex ordering on slots so user customization is preserved across renders
+  const slotMap = {
+    speed_dial: sdEl,
+    quick_picks: qpEl,
+    discovery: feedEl,
+    mood_tiles: mtEl,
+    yml: ymlEl
+  };
+  const discRank = order.findIndex(id => normalizedCarousels.some(c => c.shelfId === id));
+  const ranks = {
+    speed_dial: order.indexOf('speed_dial'),
+    quick_picks: order.indexOf('quick_picks'),
+    discovery: discRank >= 0 ? discRank : 2,
+    mood_tiles: order.indexOf('mood_tiles'),
+    yml: order.indexOf('yml')
+  };
+  Object.entries(slotMap).forEach(([k, node]) => {
+    if (node) node.style.order = String(ranks[k] >= 0 ? ranks[k] : 99);
+  });
+}
+
+async function openHomeCustomizeModal() {
+  const registry = S.homeShelfRegistry && S.homeShelfRegistry.length ? S.homeShelfRegistry : [
+    { id: 'speed_dial', label: 'Speed dial & Listen again' },
+    { id: 'quick_picks', label: 'Quick picks' },
+    { id: 'mood_tiles', label: 'Moods & genres' },
+    { id: 'yml', label: 'You may also like (vertical list)' }
+  ];
+  const { order, hiddenSet } = getOrderedHomeSectionsList(registry.map(r => ({ shelfId: r.id })));
+  const itemMap = new Map(registry.map(r => [r.id, r]));
+  let workingOrder = order.filter(id => itemMap.has(id));
+  for (const r of registry) {
+    if (!workingOrder.includes(r.id)) workingOrder.push(r.id);
+  }
+  const workingHidden = new Set(hiddenSet);
+
+  const renderRows = () => workingOrder.map((id, idx) => {
+    const info = itemMap.get(id) || { id, label: id };
+    const isHidden = workingHidden.has(id);
+    return `
+      <div class="home-custom-row ${isHidden ? 'is-hidden' : ''}" data-shelf-id="${esc(id)}">
+        <span class="home-custom-label">${esc(info.label)}</span>
+        <div class="home-custom-ctrls">
+          <button type="button" class="iconbtn" data-hc-move="-1" data-hc-idx="${idx}" ${idx === 0 ? 'disabled' : ''} title="Move up">${icon('chevronLeft')}</button>
+          <button type="button" class="iconbtn" data-hc-move="1" data-hc-idx="${idx}" ${idx === workingOrder.length - 1 ? 'disabled' : ''} title="Move down">${icon('chevronRight')}</button>
+          <button type="button" class="ghostbtn home-custom-vis" data-hc-toggle="${esc(id)}">${isHidden ? 'Show' : 'Hide'}</button>
+        </div>
+      </div>`;
+  }).join('');
+
+  const mBox = $('#modalBox');
+  const modalPromise = modal({
+    title: 'Home your way',
+    message: 'Reorder or hide Home music shelves. Changes save locally across restarts.',
+    confirmText: 'Save Layout'
+  });
+
+  if (mBox) {
+    const host = document.createElement('div');
+    host.className = 'home-customize-list';
+    host.innerHTML = renderRows();
+    const actionsRow = mBox.querySelector('.m-actions');
+    if (actionsRow) mBox.insertBefore(host, actionsRow);
+    const resetBtn = document.createElement('button');
+    resetBtn.type = 'button';
+    resetBtn.className = 'ghostbtn';
+    resetBtn.textContent = 'Reset';
+    if (actionsRow) actionsRow.insertBefore(resetBtn, actionsRow.firstChild);
+
+    const bindHost = () => {
+      host.querySelectorAll('[data-hc-move]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          const i = parseInt(btn.dataset.hcIdx, 10);
+          const dir = parseInt(btn.dataset.hcMove, 10);
+          const j = i + dir;
+          if (j >= 0 && j < workingOrder.length) {
+            [workingOrder[i], workingOrder[j]] = [workingOrder[j], workingOrder[i]];
+            host.innerHTML = renderRows();
+            bindHost();
+          }
+        });
+      });
+      host.querySelectorAll('[data-hc-toggle]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          const id = btn.dataset.hcToggle;
+          if (workingHidden.has(id)) workingHidden.delete(id);
+          else workingHidden.add(id);
+          host.innerHTML = renderRows();
+          bindHost();
+        });
+      });
+    };
+    resetBtn.addEventListener('click', () => {
+      workingOrder = registry.map(r => r.id);
+      workingHidden.clear();
+      host.innerHTML = renderRows();
+      bindHost();
+    });
+    bindHost();
+  }
+
+  const confirmed = await modalPromise;
+  if (confirmed == null) return;
+  const patch = {
+    homeShelfPrefs: {
+      order: workingOrder,
+      hidden: [...workingHidden]
+    }
+  };
+  settings().homeShelfPrefs = patch.homeShelfPrefs;
+  await mutate({ type: 'settings.set', patch });
+  toast('Home layout saved');
+  if (S.view === 'home') renderHomeShelvesIntoDom();
+}
+
+async function playSpeedDialItem(idx) {
+  const item = (S.speedDialItems || [])[idx];
+  if (!item) return;
+  const tracks = await resolveTracksForCollectionItem(item);
+  if (!tracks.length) {
+    toast('Searching for playable audio…');
+    doSearch(item.title || item.name);
+    return;
+  }
+  const kind = item.kind || item.type || 'song';
+  if (kind === 'song' || kind === 'video') {
+    const queueSeed = [tracks[0], ...((S.speedDialItems || []).filter(x => (x.kind || x.type || 'song') === 'song' && x.id !== item.id))];
+    await playContext(queueSeed, 0);
+  } else {
+    await playContext(tracks, 0);
+  }
+}
+
+async function renderBrowseView() {
+  const p = S.params || {};
+  if (p.kind === 'offline-album' || p.kind === 'offline-artist') {
+    const items = S.offlineSummary?.items || [];
+    const target = String(p.title || '').toLowerCase();
+    const list = items.filter(t => p.kind === 'offline-album'
+      ? (t.album || 'Music/My Music').toLowerCase() === target
+      : (t.artist || 'Local File').toLowerCase() === target);
+    const key = 'browse-offline';
+    S.lists[key] = list;
+    const html = `
+      ${contextHead({
+        type: p.kind === 'offline-album' ? 'OFFLINE ALBUM' : 'OFFLINE ARTIST',
+        title: p.title || 'Offline Collection',
+        meta: `${list.length} tracks · Music/My Music`,
+        thumb: list[0]?.thumb || '',
+        listKey: key,
+        round: p.kind === 'offline-artist'
+      })}
+      ${rowsBlock(list, key)}`;
+    set(html);
+    return;
+  }
+
+  const info = p.moreKey ? S.homeMoreMap[p.moreKey] : null;
+  const title = p.title || info?.title || 'Discover';
+  const cachedSongs = info?.shelf?.songs || [];
+  const cachedCards = [
+    ...(info?.shelf?.videos || []),
+    ...(info?.shelf?.albums || []),
+    ...(info?.shelf?.playlists || []),
+    ...(info?.shelf?.artists || [])
+  ];
+  const key = 'browse-list';
+  S.lists[key] = cachedSongs;
+
+  set(`
+    <div class="sechead"><div><h1 class="page-title">${esc(title)}</h1></div><div class="sechead-actions">${cachedSongs.length ? `<button type="button" class="primarybtn" data-action="home-play-all" data-list="${key}">${icon('play')} Play all</button>` : ''}</div></div>
+    <div id="browseBody">
+      ${cachedCards.length ? `<div class="grid">${cachedCards.map(c => renderDiscoveryCardHtml(c, key, 0)).join('')}</div>` : ''}
+      ${cachedSongs.length ? rowsBlock(cachedSongs, key) : renderHomeSkeletonBlock('carousel')}
+    </div>`);
+
+  if (info?.endpoint) {
+    try {
+      const sh = await call('ytm:browse-endpoint', { endpoint: info.endpoint, title });
+      const body = $('#browseBody');
+      if (!body || S.view !== 'browse') return;
+      const songs = sh?.songs || [];
+      const cards = [...(sh?.videos || []), ...(sh?.albums || []), ...(sh?.playlists || []), ...(sh?.artists || [])];
+      if (songs.length) S.lists[key] = songs;
+      let nextHtml = '';
+      if (cards.length) nextHtml += `<div class="grid">${cards.map((c, idx) => renderDiscoveryCardHtml(c, key, idx)).join('')}</div>`;
+      if (songs.length) nextHtml += rowsBlock(songs, key);
+      if (nextHtml) body.innerHTML = nextHtml;
+    } catch {}
+  }
+}
+
 function renderLegacyHome() {
   resetHomeInfiniteState();
-  const curMood = S.homeInfinite.mood;
   const rec = S.store.recent.slice(0, 8);
   const fav = S.store.favorites.slice(0, 8);
   S.lists['home-recent'] = rec;
@@ -1857,9 +2677,6 @@ function renderLegacyHome() {
 
   const stats = (S.store && S.store.playStats) || {};
   const topArtists = Object.entries(stats.artists || {})
-    .sort((a, b) => (b[1].plays || 0) - (a[1].plays || 0))
-    .slice(0, 6);
-  const topTracks = Object.entries(stats.tracks || {})
     .sort((a, b) => (b[1].plays || 0) - (a[1].plays || 0))
     .slice(0, 6);
 
@@ -1880,51 +2697,24 @@ function renderLegacyHome() {
     <div class="home-hero-sub">${subHtml}</div>
   </div>`;
 
-  html += `<div class="home-mood-bar">
-    ${HOME_MOODS.map(m => `<button class="home-mood-chip ${curMood === m.id ? 'active' : ''}" data-action="home-mood" data-mood="${m.id}">${m.label}</button>`).join('')}
-  </div>`;
-
-  html += `<div id="homeQuickPicks"><div class="home-skeleton">${[0,1].map(()=>'<div class="skel-row"></div>').join('')}</div></div>`;
-
-  if (curMood === 'all') {
-    if (rec.length) {
-      S.lists['home-recent'] = S.store.recent;
-      html += `<div class="sechead"><h2>Recently played</h2><button class="seeall" data-nav="recent">Show all</button></div>` + rowsBlock(rec, 'home-recent');
-    }
-    if (fav.length) {
-      S.lists['home-liked'] = S.store.favorites;
-      html += `<div class="sechead"><h2>Liked songs</h2><button class="seeall" data-nav="liked">Show all</button></div>` + rowsBlock(fav, 'home-liked');
-    }
-    if (topTracks.length) {
-      S.lists['home-top'] = topTracks.map(([id, t]) => ({ id, title: t.title, artist: t.artist, thumb: t.thumb, duration: t.duration }));
-      html += `<div class="sechead"><h2>Your top tracks</h2><button class="seeall" data-nav="stats">See stats</button></div>` + rowsBlock(S.lists['home-top'], 'home-top');
-    }
-    if (topArtists.length) {
-      html += `<div class="sechead"><h2>Your top artists</h2></div>`;
-      html += `<div class="grid">${topArtists.map(([name, a]) => {
-        const thumb = a.thumb || (S.artistThumbs && S.artistThumbs[name]);
-        const thumbHtml = thumb
-          ? `<img class="artist-img" src="${esc(upgradeThumbUrl(thumb, true))}" alt="${esc(name)}">`
-          : `<div class="artist-avatar">${esc(name.slice(0,1).toUpperCase())}</div>`;
-        return `<button class="card round artist-chip" data-action="${a.id ? 'artist' : 'home-artist-search'}" data-id="${esc(a.id || '')}" data-query="${esc(name)}">
-          <div class="card-thumb" data-artist-thumb-home="${esc(name)}">${thumbHtml}</div>
-          <div class="card-title">${esc(name)}</div>
-          <div class="card-sub">${a.plays} plays</div>
-        </button>`;
-      }).join('')}</div>`;
-    }
-  }
-  html += `<div id="homePersonal"></div>`;
-  html += `<div id="homeFeed"><div class="home-skeleton">${[0,1,2,3].map(()=>'<div class="skel-row"></div>').join('')}</div></div>`;
-  html += `<div id="homeInfiniteSentinel" class="home-infinite-sentinel">
-    <div id="homeInfiniteLoader" class="home-infinite-loader hidden">
-      <div class="home-spinner"></div><span>Loading more songs &amp; mixes…</span>
+  html += buildHomeMoodChipsHtml();
+  html += `
+    <div id="homeShelvesContainer" class="home-shelves-stack">
+      <div id="homeSpeedDial"></div>
+      <div id="homeQuickPicks"></div>
+      <div id="homeFeed"></div>
+      <div id="homeMoodTiles"></div>
+      <section class="yml-section"></section>
     </div>
-  </div>`;
+    <div id="homeInfiniteSentinel" class="home-infinite-sentinel">
+      <div id="homeInfiniteLoader" class="home-infinite-loader hidden">
+        <div class="home-spinner"></div><span>Loading more songs &amp; mixes…</span>
+      </div>
+    </div>`;
+
   set(html);
   loadTopArtistThumbs(topArtists);
-  loadPersonalizedFeed();
-  loadHomeFeed();
+  loadRichHomeFeed({ showSkeleton: !S.homeBundle && S.contentFilter !== 'offline' });
   setupHomeInfiniteScroll();
 }
 
@@ -1992,110 +2782,83 @@ async function loadTopArtistThumbs(artistsList) {
   }
 }
 
-async function loadPersonalizedFeed() {
-  const tok = ++S.homePersonalTok;
-  const mood = (S.homeInfinite && S.homeInfinite.mood) || 'all';
-  const { seeds, artists } = getTasteSeeds();
-  const qpEl = $('#homeQuickPicks');
-  const pEl = $('#homePersonal');
+async function loadRichHomeFeed(opts = {}) {
+  const tok = ++S.homeTok;
+  if (S.contentFilter === 'offline') {
+    renderHomeShelvesIntoDom();
+    return;
+  }
+
+  const moodLabel = S.homeActiveMoodLabel || 'All';
+  const moodEndpoint = S.homeActiveMoodEndpoint || null;
+  const cached = (!opts.force && moodLabel.toLowerCase() === 'all') ? (S.homeBundle || readHomeCache()) : null;
+  if (cached && cached.shelves?.length) {
+    S.homeBundle = cached;
+    renderHomeShelvesIntoDom();
+  } else if (opts.showSkeleton !== false) {
+    renderHomeShelvesSkeleton();
+  }
 
   try {
-    const shelves = await call('ytm:home-suggestions', { seeds, artists, mood, page: 0 });
-    if (tok !== S.homePersonalTok || S.view !== 'home') return;
-
-    const allSuggested = [];
-    const seen = (S.homeInfinite && S.homeInfinite.seenIds) || new Set();
-    for (const sh of (shelves || [])) {
-      for (const song of (sh.songs || [])) {
-        if (song && song.id && !seen.has(song.id)) {
-          seen.add(song.id);
-          allSuggested.push(song);
-        }
+    const { seeds, artists } = getTasteSeeds();
+    const res = await call('ytm:home-rich', {
+      mood: moodLabel,
+      moodEndpoint,
+      seeds,
+      artists
+    });
+    if (tok !== S.homeTok || S.view !== 'home' || S.contentFilter === 'offline') return;
+    if (res && Array.isArray(res.shelves)) {
+      S.homeBundle = res;
+      if (moodLabel.toLowerCase() === 'all') {
+        writeHomeCache(res);
+        // Update chips bar if live YT Music returned extra mood pills
+        const barWrap = $('.home-mood-bar-wrap');
+        if (barWrap) barWrap.outerHTML = buildHomeMoodChipsHtml();
+      }
+      if (opts.reshuffleMoods) ensureShuffledMoodTiles(true);
+      const pool = [];
+      for (const sh of res.shelves) {
+        for (const s of (sh.songs || [])) pool.push(s);
+      }
+      if (pool.length) S.homeOnlinePool = pool;
+      renderHomeShelvesIntoDom();
+      if (!curTrack() && !S._manualCarouselPicked && !isLegacyMode()) {
+        const nextTracks = getFilteredHomeTracks();
+        S.homeCarouselList = nextTracks.slice(0, 8);
+        updateHomeHeroAndCarouselDom();
       }
     }
-
-    if (qpEl) {
-      const moodLabel = (HOME_MOODS.find(m => m.id === mood)?.label || 'For You').replace(/^[^a-zA-Z0-9]+/, '').trim();
-      const qpTitle = mood === 'all' ? 'Quick Picks & Song Suggestions' : `${moodLabel} Song Suggestions`;
-      qpEl.innerHTML = allSuggested.length
-        ? renderQuickPicksBlock(allSuggested.slice(0, 9), 'home-quick-picks', qpTitle)
-        : '';
+  } catch (err) {
+    if (tok !== S.homeTok || S.view !== 'home' || S.contentFilter === 'offline') return;
+    if (!cached) {
+      const feedEl = $('#homeFeed');
+      if (feedEl) {
+        feedEl.innerHTML = `<div class="home-fallback-card" style="padding:18px;border:1px solid rgba(255,255,255,0.08);border-radius:14px;background:rgba(255,255,255,0.03);display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap">
+          <div>
+            <div style="font-weight:700;font-size:15px;margin-bottom:4px">Discovery feed unavailable right now</div>
+            <div style="opacity:0.72;font-size:13px">${esc(err?.message || 'Check your connection or search for songs above.')}</div>
+          </div>
+          <div style="display:flex;gap:8px">
+            <button class="secbtn" data-action="retry-home-feed">Retry Feed</button>
+            <button class="primarybtn" data-nav="search">Search Music</button>
+          </div>
+        </div>`;
+      }
     }
-
-    if (pEl) {
-      let html = '';
-      const qpSet = new Set(allSuggested.slice(0, 9).map(x => x.id));
-      (shelves || []).forEach((sh) => {
-        const remaining = (sh.songs || []).filter(song => !qpSet.has(song.id));
-        if (!remaining.length) return;
-        const idx = S.homeInfinite ? S.homeInfinite.shelfIdx++ : Math.floor(Math.random() * 10000);
-        const key = 'home-personal-' + idx;
-        S.lists[key] = remaining.slice(0, 12);
-        html += `<div class="sechead"><h2>${esc(sh.title)}</h2><button class="seeall" data-action="home-play-all" data-list="${esc(key)}">Play all</button></div>` + rowsBlock(S.lists[key], key);
-      });
-      pEl.innerHTML = html;
-    }
-  } catch {
-    if (qpEl && tok === S.homePersonalTok) qpEl.innerHTML = '';
-    if (pEl && tok === S.homePersonalTok) pEl.innerHTML = '';
   }
+}
+
+async function loadPersonalizedFeed() {
+  return loadRichHomeFeed({ showSkeleton: false });
 }
 
 async function loadHomeFeed() {
-  const tok = ++S.homeTok;
-  const mood = (S.homeInfinite && S.homeInfinite.mood) || 'all';
-  const renderHomeFeedFallback = (msg) => {
-    const el = $('#homeFeed');
-    if (!el || tok !== S.homeTok || S.view !== 'home') return;
-    el.innerHTML = `<div class="home-fallback-card" style="padding:18px;border:1px solid rgba(255,255,255,0.08);border-radius:14px;background:rgba(255,255,255,0.03);display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap">
-      <div>
-        <div style="font-weight:700;font-size:15px;margin-bottom:4px">Discovery feed unavailable right now</div>
-        <div style="opacity:0.72;font-size:13px">${esc(msg || 'Check your connection or search for songs above.')}</div>
-      </div>
-      <div style="display:flex;gap:8px">
-        <button class="secbtn" data-action="retry-home-feed">Retry Feed</button>
-        <button class="primarybtn" data-nav="search">Search Music</button>
-      </div>
-    </div>`;
-  };
-  try {
-    if (mood !== 'all') {
-      const { seeds, artists } = getTasteSeeds();
-      const moodShelves = await call('ytm:home-suggestions', { seeds, artists, mood, page: 1 });
-      if (tok !== S.homeTok || S.view !== 'home') return;
-      const el = $('#homeFeed');
-      if (!el) return;
-      let html = '';
-      (moodShelves || []).forEach(sh => {
-        const idx = S.homeInfinite ? S.homeInfinite.shelfIdx++ : 0;
-        html += renderShelfHtml(sh, idx, S.homeInfinite?.seenIds, S.homeInfinite?.seenTitles);
-      });
-      el.innerHTML = html || '';
-      return;
-    }
-
-    const shelves = await call('ytm:home');
-    if (tok !== S.homeTok || S.view !== 'home') return;
-    const el = $('#homeFeed');
-    if (!el) return;
-    let html = '';
-    (shelves || []).forEach((sh) => {
-      const idx = S.homeInfinite ? S.homeInfinite.shelfIdx++ : 0;
-      html += renderShelfHtml(sh, idx, S.homeInfinite?.seenIds, S.homeInfinite?.seenTitles);
-    });
-    if (!html) {
-      renderHomeFeedFallback('Search above or retry loading personalized shelves.');
-      return;
-    }
-    el.innerHTML = html;
-  } catch (err) {
-    if (tok !== S.homeTok || S.view !== 'home') return;
-    renderHomeFeedFallback(err && err.message ? err.message : 'Unable to reach YouTube Music.');
-  }
+  return loadRichHomeFeed({ showSkeleton: !S.homeBundle });
 }
 
 async function loadMoreHomeFeed() {
-  if (S.view !== 'home' || !S.homeInfinite || S.homeInfinite.loadingMore) return;
+  if (S.view !== 'home' || !S.homeInfinite || S.homeInfinite.loadingMore || S.contentFilter === 'offline') return;
   const state = S.homeInfinite;
   const tok = S.homeTok;
   state.loadingMore = true;
@@ -2103,37 +2866,63 @@ async function loadMoreHomeFeed() {
   if (loader) loader.classList.remove('hidden');
 
   try {
-    let appendedHtml = '';
+    const newTracks = [];
     const mood = state.mood || 'all';
-    const useYtmCont = mood === 'all' && !state.ytmExhausted && (state.page % 2 === 0);
+    const existingList = Array.isArray(S.lists['home-yml']) ? S.lists['home-yml'] : [];
+    const seenIds = new Set(existingList.map(t => t && t.id).filter(Boolean));
+    const hiddenSet = new Set(settings()?.homeHiddenIds || []);
 
+    if (Array.isArray(state.bufferedYml) && state.bufferedYml.length) {
+      const drained = state.bufferedYml.splice(0, 12);
+      for (const t of drained) {
+        if (t && t.id && !seenIds.has(t.id) && !hiddenSet.has(t.id)) {
+          seenIds.add(t.id);
+          newTracks.push(t);
+        }
+      }
+    }
+
+    const useYtmCont = mood === 'all' && !state.ytmExhausted && (state.page % 2 === 0);
     if (useYtmCont) {
       const more = await call('ytm:home-more').catch(() => ({ shelves: [], hasMore: false }));
       if (tok !== S.homeTok || S.view !== 'home') return;
       if (!more || !more.hasMore) state.ytmExhausted = true;
       for (const sh of (more?.shelves || [])) {
-        appendedHtml += renderShelfHtml(sh, state.shelfIdx++, state.seenIds, state.seenTitles);
+        for (const t of [...(sh.songs || []), ...(sh.videos || [])]) {
+          if (t && t.id && !seenIds.has(t.id) && !hiddenSet.has(t.id)) {
+            seenIds.add(t.id);
+            newTracks.push(t);
+          }
+        }
       }
     }
 
-    if (!appendedHtml) {
+    if (newTracks.length < 6) {
       const { seeds, artists } = getTasteSeeds();
       const suggShelves = await call('ytm:home-suggestions', {
         seeds,
         artists,
-        mood,
+        mood: ['all', 'upbeat', 'chill', 'focus', 'latenight', 'throwbacks'].includes(mood) ? mood : 'all',
+        rawMoodLabel: mood === 'all' ? '' : (S.homeActiveMoodLabel || mood),
         page: state.page + 1
       }).catch(() => []);
       if (tok !== S.homeTok || S.view !== 'home') return;
       for (const sh of (suggShelves || [])) {
-        appendedHtml += renderShelfHtml(sh, state.shelfIdx++, state.seenIds, state.seenTitles);
+        for (const t of [...(sh.songs || []), ...(sh.videos || [])]) {
+          if (t && t.id && !seenIds.has(t.id) && !hiddenSet.has(t.id)) {
+            seenIds.add(t.id);
+            newTracks.push(t);
+          }
+        }
       }
     }
 
     state.page++;
-    const feedEl = $('#homeFeed');
-    if (feedEl && appendedHtml) {
-      feedEl.insertAdjacentHTML('beforeend', appendedHtml);
+    const ymlEl = $('.yml-list');
+    if (ymlEl && newTracks.length) {
+      const startIdx = existingList.length;
+      S.lists['home-yml'] = [...existingList, ...newTracks];
+      ymlEl.insertAdjacentHTML('beforeend', newTracks.map((t, offset) => renderYouMayAlsoLikeRow(t, 'home-yml', startIdx + offset)).join(''));
     }
   } finally {
     state.loadingMore = false;
@@ -3835,7 +4624,8 @@ function setNowPlaying(t, opts = false) {
   preloadQueueThumbs();
 
   // highlight the card/row in any visible list
-  $$('#content .tcard, #content .trow').forEach(row => row.classList.toggle('playing', row.dataset.tid === t.id));
+  $$('#content .tcard, #content .trow, #content .sd-tile, #content .qp-col-row, #content .hc-card, #content .yml-row')
+    .forEach(row => row.classList.toggle('playing', !!t.id && row.dataset.tid === t.id));
   if (preloadedLyrics) {
     if (S.fsOpen && S.fsTab === 'lyrics') renderFsLyrics(t);
     if (S.lyricsOpen) renderLyricsContent(t);
@@ -3868,6 +4658,13 @@ function updateFavBtn() {
 async function toggleFav(track) {
   await mutate({ type: 'fav.toggle', track });
   updateFavBtn();
+  if (track && track.id) {
+    const liked = isFav(track);
+    $$(`#content [data-tid="${CSS.escape(track.id)}"] .rheart`).forEach(btn => {
+      btn.classList.toggle('liked', liked);
+      btn.innerHTML = icon('heart', liked ? 'filled' : '');
+    });
+  }
   // refresh visible hearts
   $$('#content .tcard, #content .trow').forEach(row => {
     const t = (S.lists[row.dataset.list] || [])[+row.dataset.idx];
@@ -7452,17 +8249,86 @@ function setLyricsStyle(style) {
   toast('Lyrics Style: ' + activeLabel);
 }
 
+function isSpeedDialPinned(id) {
+  return !!(id && (settings()?.speedDialPins || []).some(p => p && p.id === id));
+}
+
+async function toggleSpeedDialPin(item) {
+  if (!item || !item.id) return;
+  const pins = Array.isArray(settings()?.speedDialPins) ? settings().speedDialPins.slice() : [];
+  const idx = pins.findIndex(p => p && p.id === item.id);
+  let nextPins;
+  if (idx >= 0) {
+    nextPins = pins.filter(p => p && p.id !== item.id);
+    toast('Unpinned from Speed dial');
+  } else {
+    const clean = {
+      id: item.id,
+      kind: item.kind || item.type || 'song',
+      title: item.title || item.name || 'Untitled',
+      subtitle: item.subtitle || item.artist || item.owner || '',
+      artist: item.artist || '',
+      artistId: item.artistId || null,
+      album: item.album || '',
+      albumId: item.albumId || null,
+      duration: item.duration || 0,
+      thumb: item.thumb || '',
+      cardShape: item.cardShape || 'square',
+      pinnedAt: Date.now()
+    };
+    nextPins = [clean, ...pins.filter(p => p && p.id !== clean.id)].slice(0, 30);
+    toast('Pinned to Speed dial');
+  }
+  settings().speedDialPins = nextPins;
+  await mutate({ type: 'settings.set', patch: { speedDialPins: nextPins } });
+  if (S.view === 'home') renderHomeShelvesIntoDom();
+}
+
+async function hideFromHome(id) {
+  if (!id) return;
+  const cur = Array.isArray(settings()?.homeHiddenIds) ? settings().homeHiddenIds : [];
+  const next = [...new Set([...cur, id])].slice(0, 200);
+  settings().homeHiddenIds = next;
+  const pins = Array.isArray(settings()?.speedDialPins) ? settings().speedDialPins.filter(p => p && p.id !== id) : [];
+  settings().speedDialPins = pins;
+  await mutate({ type: 'settings.set', patch: { homeHiddenIds: next, speedDialPins: pins } });
+  toast('Hidden from Home');
+  if (S.view === 'home') renderHomeShelvesIntoDom();
+}
+
+function openSpeedDialMenu(x, y, item) {
+  if (!item || !item.id) return;
+  S.menuTrack = item;
+  S.menuExtra = { speedDialItem: item };
+  const pinned = isSpeedDialPinned(item.id);
+  const isTrack = (item.kind || item.type || 'song') === 'song' || (item.kind || item.type) === 'video';
+  const fav = isTrack ? isFav(item) : false;
+  menuEl.innerHTML = `
+    <button data-m="sd-play">${icon('play')} Play</button>
+    <button data-m="sd-pin">${icon('sparkles')} ${pinned ? 'Unpin from Speed dial' : 'Pin to Speed dial'}</button>
+    <button data-m="sd-play-next">${icon('next')} Play Next</button>
+    <button data-m="sd-hide">${icon('close')} Hide from Home</button>
+    ${isTrack ? `<div class="m-sep"></div><button data-m="fav">${icon('heart', fav ? 'filled' : '')} ${fav ? 'Remove from Liked' : 'Add to Liked'}</button>` : ''}`;
+  menuEl.classList.remove('hidden');
+  const r = menuEl.getBoundingClientRect();
+  menuEl.style.left = Math.min(x, window.innerWidth - r.width - 8) + 'px';
+  menuEl.style.top = Math.min(y, window.innerHeight - r.height - 8) + 'px';
+}
+
 // ---------- context menu ----------
 const menuEl = $('#ctxmenu');
 function openMenu(x, y, track, extra = {}) {
   S.menuTrack = track;
   S.menuExtra = extra;
   const fav = isFav(track);
+  const pinned = isSpeedDialPinned(track.id);
   const pls = S.store.playlists;
   menuEl.innerHTML = `
     <button data-m="play">${icon('play')} Play</button>
     <button data-m="play-next">${icon('next')} Play next</button>
+    <button data-m="sd-pin">${icon('sparkles')} ${pinned ? 'Unpin from Speed dial' : 'Pin to Speed dial'}</button>
     <button data-m="fav">${icon('heart', fav ? 'filled' : '')} ${fav ? 'Remove from Liked' : 'Add to Liked'}</button>
+    ${S.view === 'home' ? `<button data-m="sd-hide">${icon('close')} Hide from Home</button>` : ''}
     <div class="m-sep"></div>
     ${pls.map(p => `<button data-m="pl:${esc(p.id)}">${icon('plus')} ${esc(p.name)}</button>`).join('')}
     <button data-m="pl:new">${icon('plus')} New playlist…</button>
@@ -7478,11 +8344,80 @@ function openMenu(x, y, track, extra = {}) {
 }
 function closeMenu() { menuEl.classList.add('hidden'); S.menuTrack = null; }
 
+async function resolveTracksForCollectionItem(item) {
+  if (!item || !item.id) return [];
+  const kind = item.kind || item.type || 'song';
+  if (kind === 'song' || kind === 'video') return [item];
+  if (S.contentFilter === 'offline') {
+    const offlineItems = S.offlineSummary?.items || [];
+    if (kind === 'album') {
+      const target = (item.title || '').toLowerCase();
+      return offlineItems.filter(t => (t.album || 'Music/My Music').toLowerCase() === target);
+    }
+    if (kind === 'artist') {
+      const target = (item.title || item.name || '').toLowerCase();
+      return offlineItems.filter(t => (t.artist || 'Local File').toLowerCase() === target);
+    }
+  }
+  try {
+    if (kind === 'album') {
+      const al = await call('ytm:album', { id: item.id });
+      return (al && al.tracks) || [];
+    }
+    if (kind === 'playlist') {
+      if (item.id.startsWith('pl_')) {
+        const localPl = (S.store?.playlists || []).find(p => p.id === item.id);
+        return (localPl && localPl.tracks) || [];
+      }
+      const pl = await call('ytm:playlist', { id: item.id });
+      return (pl && pl.tracks) || [];
+    }
+    if (kind === 'artist') {
+      const ar = await call('ytm:artist', { id: item.id });
+      return (ar && ar.songs) || [];
+    }
+  } catch {}
+  return [];
+}
+
 async function menuAction(m) {
   const t = S.menuTrack;
+  const extra = S.menuExtra || {};
   closeMenu();
   if (!t || !m) return;
-  if (m === 'play') {
+  if (m === 'sd-play') {
+    const item = extra.speedDialItem || t;
+    const idx = S.speedDialItems.findIndex(x => x.id === item.id);
+    if (idx >= 0) await playSpeedDialItem(idx);
+    else {
+      const tracks = await resolveTracksForCollectionItem(item);
+      if (tracks.length) playContext(tracks, 0);
+    }
+  } else if (m === 'sd-pin') {
+    await toggleSpeedDialPin(extra.speedDialItem || t);
+  } else if (m === 'sd-hide') {
+    await hideFromHome((extra.speedDialItem || t).id);
+  } else if (m === 'sd-play-next') {
+    const item = extra.speedDialItem || t;
+    const tracks = await resolveTracksForCollectionItem(item);
+    if (!tracks.length) { toast('No playable tracks found'); return; }
+    const qi = S.order[S.oi] != null ? S.order[S.oi] : -1;
+    const inserted = tracks.map(tr => ({ ...tr, _playNext: true }));
+    S.queue.splice(qi + 1, 0, ...inserted);
+    S.order = S.order.map(x => (x > qi ? x + inserted.length : x));
+    const newIndices = inserted.map((_, k) => qi + 1 + k);
+    S.order.splice(S.oi + 1, 0, ...newIndices);
+    if (!automixS.mixing && !automixS.starting) {
+      automixS.preloadedPos = -1;
+      automixS.preloadedId = null;
+      automixS.preloadedUrls = null;
+    }
+    renderQueuePanel();
+    if (S.fsOpen && S.fsTab === 'queue') renderFsQueue();
+    saveLastQueue();
+    scheduleQueuePreCache();
+    toast('Playing next: ' + (item.title || item.name));
+  } else if (m === 'play') {
     S.errStreak = 0;
     radioFailStreak = 0;
     radioFailCooldownUntil = 0;
@@ -7920,9 +8855,17 @@ function bindShellEvents() {
   document.addEventListener('click', onClick);
   $('#sidebarBackdrop')?.addEventListener('click', () => toggleMobileMenu(false));
 
-  // right-click on cards/rows opens the same menu
+  // right-click on cards/rows opens context menu
   document.addEventListener('contextmenu', (e) => {
-    const row = e.target.closest('.tcard, .trow');
+    const sdTile = e.target.closest('.sd-tile');
+    if (sdTile) {
+      e.preventDefault();
+      const idx = parseInt(sdTile.dataset.sdIdx, 10);
+      const item = (S.speedDialItems || [])[idx];
+      if (item) openSpeedDialMenu(e.clientX, e.clientY, item);
+      return;
+    }
+    const row = e.target.closest('.tcard, .trow, .yml-row');
     if (!row) return;
     e.preventDefault();
     const t = (S.lists[row.dataset.list] || [])[+row.dataset.idx];
@@ -8207,16 +9150,110 @@ function onClick(e) {
     }
     case 'home-mood': {
       const mood = el.dataset.mood || 'all';
-      if (S.homeInfinite) S.homeInfinite.mood = mood;
-      if (S.newInfinite) S.newInfinite.mood = mood;
-      if (S.view === 'new') render();
-      else renderHome();
+      const label = el.dataset.moodLabel || el.textContent.trim() || 'All';
+      if (S.view === 'new') {
+        if (S.newInfinite) S.newInfinite.mood = mood;
+        render();
+        break;
+      }
+      const chips = getMoodChipRegistry();
+      const match = chips.find(m => m.id === mood || m.label.toLowerCase() === label.toLowerCase());
+      if (S.homeInfinite) {
+        S.homeInfinite.mood = match ? match.id : mood;
+        S.homeInfinite.page = 0;
+        S.homeInfinite.ytmExhausted = false;
+        S.homeInfinite.seenIds = new Set();
+        S.homeInfinite.seenTitles = new Set();
+      }
+      S.homeActiveMoodLabel = match ? match.label : label;
+      S.homeActiveMoodEndpoint = match ? match.endpoint : null;
+      $$('.home-mood-chip').forEach(btn => {
+        const bLabel = String(btn.dataset.moodLabel || btn.textContent || '').trim().toLowerCase();
+        btn.classList.toggle('active', bLabel === String(S.homeActiveMoodLabel || 'All').toLowerCase());
+      });
+      loadRichHomeFeed({ showSkeleton: true, force: true });
       break;
     }
     case 'home-refresh':
       S.homeQuoteOffset = (S.homeQuoteOffset || 0) + 1;
-      if (S.view === 'new') render();
-      else renderHome();
+      if (S.view === 'new') {
+        render();
+      } else {
+        ensureShuffledMoodTiles(true);
+        loadRichHomeFeed({ showSkeleton: !S.homeBundle, force: true, reshuffleMoods: true });
+      }
+      break;
+    case 'sd-play': {
+      const idx = parseInt(el.dataset.sdIdx, 10);
+      if (!Number.isNaN(idx)) playSpeedDialItem(idx);
+      break;
+    }
+    case 'sd-menu': {
+      const idx = parseInt(el.dataset.sdIdx, 10);
+      const item = (S.speedDialItems || [])[idx];
+      if (item) {
+        const r = el.getBoundingClientRect();
+        openSpeedDialMenu(r.left, r.bottom + 4, item);
+      }
+      break;
+    }
+    case 'sd-page-prev':
+      if (S.homeSpeedDialPage > 0) {
+        S.homeSpeedDialPage -= 1;
+        const sdEl = $('#homeSpeedDial');
+        if (sdEl) sdEl.innerHTML = renderSpeedDialSection();
+      }
+      break;
+    case 'sd-page-next':
+      S.homeSpeedDialPage = (S.homeSpeedDialPage || 0) + 1;
+      const sdElNext = $('#homeSpeedDial');
+      if (sdElNext) sdElNext.innerHTML = renderSpeedDialSection();
+      break;
+    case 'home-shelf-more': {
+      const moreKey = el.dataset.moreKey;
+      const info = S.homeMoreMap[moreKey];
+      go('browse', { moreKey, title: info?.title || 'Discover' });
+      break;
+    }
+    case 'mood-tile-select': {
+      const idx = parseInt(el.dataset.tileIdx, 10);
+      const tile = (S.shuffledMoodTiles || [])[idx];
+      if (!tile) break;
+      S.homeActiveMoodLabel = tile.title;
+      S.homeActiveMoodEndpoint = tile.endpoint || null;
+      if (S.homeInfinite) {
+        S.homeInfinite.mood = String(tile.title || 'all').toLowerCase().replace(/[^a-z0-9]+/g, '');
+        S.homeInfinite.page = 0;
+        S.homeInfinite.ytmExhausted = false;
+        S.homeInfinite.seenIds = new Set();
+        S.homeInfinite.seenTitles = new Set();
+      }
+      const barWrap = $('.home-mood-bar-wrap');
+      if (barWrap) barWrap.outerHTML = buildHomeMoodChipsHtml();
+      loadRichHomeFeed({ showSkeleton: true, force: true });
+      $('#homeSpeedDial')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      break;
+    }
+    case 'mood-tile-play': {
+      const idx = parseInt(el.dataset.tileIdx, 10);
+      const tile = (S.shuffledMoodTiles || [])[idx];
+      if (!tile) break;
+      toast(`Loading ${tile.title} queue…`);
+      call('ytm:search', { query: `${tile.title} music`, filter: 'songs' }).then(res => {
+        const list = (res && res.songs) || [];
+        if (list.length) playContext(list, 0);
+        else toast('No tracks found for ' + tile.title);
+      }).catch(() => toast('Could not load mood queue'));
+      break;
+    }
+    case 'open-home-customize':
+      openHomeCustomizeModal();
+      break;
+    case 'offline-album':
+      go('browse', { kind: 'offline-album', title: el.dataset.label || '' });
+      break;
+    case 'offline-artist':
+      go('browse', { kind: 'offline-artist', title: el.dataset.label || '' });
       break;
     case 'home-play-all': {
       const list = S.lists[el.dataset.list];
@@ -8235,7 +9272,7 @@ function onClick(e) {
        if (elFeed) {
          elFeed.innerHTML = `<div class="home-skeleton">${[0, 1, 2, 3].map(() => '<div class="skel-row"></div>').join('')}</div>`;
        }
-       loadHomeFeed();
+       loadRichHomeFeed({ showSkeleton: true, force: true });
        break;
      }
     case 'row-play': {
@@ -8290,19 +9327,19 @@ function onClick(e) {
     case 'carousel-next': stepHomeCarousel(1); break;
     case 'carousel-dot': setHomeCarouselIndex(parseInt(el.dataset.idx, 10) || 0); break;
     case 'hero-play': {
-      const t = S.homeCarouselList[S.homeCarouselIdx] || curTrack();
+      const t = S.homeCarouselList[S.homeCarouselIdx];
       if (!t) break;
       if (curTrack()?.id === t.id) togglePlay();
       else playContext(S.homeCarouselList.length ? S.homeCarouselList : [t], Math.max(0, S.homeCarouselIdx));
       break;
     }
     case 'hero-fav': {
-      const t = S.homeCarouselList[S.homeCarouselIdx] || curTrack();
+      const t = S.homeCarouselList[S.homeCarouselIdx];
       if (t) toggleFav(t);
       break;
     }
     case 'hero-download': {
-      const t = S.homeCarouselList[S.homeCarouselIdx] || curTrack();
+      const t = S.homeCarouselList[S.homeCarouselIdx];
       if (t) downloadTrackAction(t);
       break;
     }
@@ -10845,7 +11882,7 @@ function renderSettings(tok, opts = {}) {
               <span style="background:rgba(139, 92, 246, 0.2);color:#c4b5fd;font-weight:700;font-size:11px;padding:2px 8px;border-radius:999px;border:1px solid rgba(139, 92, 246, 0.4)">v1.5.0-beta.1 BETA</span>
               <h3 style="margin:0;font-size:15px;font-weight:700">What's New in MyMusic</h3>
             </div>
-            <p class="settings-desc" style="margin:0">Full Liquid Glass UI/UX shell with PieStream Home and peeking carousel, click-through Floating Game HUD, Music / Offline library toggle, outline-free Sinhala/Tamil/Hindi lyrics with offline Romanizer, dynamic contrast ink theming, and single-fire 50% AutoMix handoff.</p>
+            <p class="settings-desc" style="margin:0">Full Liquid Glass UI/UX shell with structured YouTube Music &amp; BitChord Home shelves (Speed Dial, Quick Picks, Carousels, Moods), clean daily Hero Banner without Now Playing conflict, click-through Floating Game HUD, Music / Offline toggle, outline-free Sinhala/Tamil/Hindi lyrics with offline Romanizer, dynamic contrast ink theming, and single-fire 50% AutoMix handoff.</p>
           </div>
           <button id="relaunchIntroBtn" class="primarybtn" style="background:linear-gradient(135deg,#7c3aed,#06b6d4);color:#fff;font-weight:600;padding:8px 18px;border-radius:999px;border:none;cursor:pointer;display:inline-flex;align-items:center;gap:6px">
             <svg class="ic" viewBox="0 0 24 24" fill="currentColor" style="width:16px;height:16px"><polygon points="5 3 19 12 5 21 5 3"/></svg> Watch Premiere Intro
@@ -11415,8 +12452,6 @@ function getFilteredHomeTracks() {
     pool.push({ ...t, isOffline: isTrackOffline(t), tagline: tag || t.tagline || activityTag });
   };
 
-  const active = curTrack();
-  if (active) pushUnique(active, 'NOW PLAYING · AUTOMIX');
   for (const [, st] of topTracksEntries.slice(0, 6)) {
     pushUnique({ id: st.id, title: st.title, artist: st.artist, thumb: st.thumb, duration: st.duration, artistId: st.artistId }, activityTag);
   }
@@ -11425,20 +12460,18 @@ function getFilteredHomeTracks() {
   for (const t of (S.homeOnlinePool || [])) pushUnique(t, activityTag);
   for (const t of DESKTOP_CURATED_SEED_TRACKS) pushUnique(t, activityTag);
 
-  if (!active && pool.length > 2) {
+  if (pool.length > 2) {
     const rot = getDailyRotationIndex(Math.min(pool.length, 6), dayKey);
     return [...pool.slice(rot), ...pool.slice(0, rot)];
   }
   return pool;
 }
 
-function syncHomeWithActiveTrack(track) {
-  if (!track || isLegacyMode() || S.view !== 'home') return;
-  const idx = S.homeCarouselList.findIndex(x => x.id === track.id);
-  if (idx >= 0) {
-    S.homeCarouselIdx = idx;
-    updateHomeHeroAndCarouselDom();
-  }
+function syncHomeWithActiveTrack() {
+  if (isLegacyMode() || S.view !== 'home') return;
+  // Never switch the Hero banner away from daily picks when another song plays;
+  // only refresh the Play/Pause button state if the current hero item is active.
+  updateHomeHeroAndCarouselDom();
 }
 
 function pauseHomeCarouselAutoScroll(ms = 12000) {
@@ -11476,7 +12509,7 @@ function stepHomeCarousel(delta) {
   S.homeCarouselIdx = (S.homeCarouselIdx + delta + list.length) % list.length;
   const t = list[S.homeCarouselIdx];
   updateHomeHeroAndCarouselDom();
-  if (t) applyAccent(t.thumb);
+  if (t && !curTrack()) applyAccent(t.thumb);
 }
 
 function setHomeCarouselIndex(idx) {
@@ -11487,7 +12520,7 @@ function setHomeCarouselIndex(idx) {
   S.homeCarouselIdx = Math.max(0, Math.min(list.length - 1, idx));
   const t = list[S.homeCarouselIdx];
   updateHomeHeroAndCarouselDom();
-  if (t) applyAccent(t.thumb);
+  if (t && !curTrack()) applyAccent(t.thumb);
 }
 
 function updateHomeHeroAndCarouselDom() {
@@ -11495,8 +12528,6 @@ function updateHomeHeroAndCarouselDom() {
   if (!list.length) return;
   const idx = Math.max(0, Math.min(list.length - 1, S.homeCarouselIdx));
   const cur = list[idx];
-  const prevIdx = (idx - 1 + list.length) % list.length;
-  const nextIdx = (idx + 1) % list.length;
 
   const hero = $('#homeHeroBanner');
   if (hero && cur) {
@@ -11525,30 +12556,10 @@ function updateHomeHeroAndCarouselDom() {
     }
   }
 
-  const stage = $('#homePeekingStage');
-  if (stage) {
-    const renderCardHtml = (t, role, action) => {
-      const img = t.thumb ? upgradeThumbUrl(t.thumb, true) : '';
-      return `<button type="button" class="peek-card ${role}" data-action="${action}">
-        ${img ? `<img src="${esc(img)}" alt="${esc(t.title)}" decoding="async">` : `<div style="width:100%;height:100%;display:grid;place-items:center;background:var(--bg3)">${icon('music')}</div>`}
-        <div class="peek-card-caption">
-          <div class="peek-card-title">${esc(t.title)}</div>
-          <div class="peek-card-artist">${esc(t.artist || '')}</div>
-        </div>
-      </button>`;
-    };
-    stage.innerHTML = `
-      <button type="button" class="peek-chevron left" data-action="carousel-prev" title="Previous">${icon('chevronLeft')}</button>
-      ${list.length > 1 ? renderCardHtml(list[prevIdx], 'is-prev', 'carousel-prev') : ''}
-      ${renderCardHtml(cur, 'is-center', 'hero-play')}
-      ${list.length > 1 ? renderCardHtml(list[nextIdx], 'is-next', 'carousel-next') : ''}
-      <button type="button" class="peek-chevron right" data-action="carousel-next" title="Next">${icon('chevronRight')}</button>`;
-  }
-
   const dots = $('#homeCarouselDots');
   if (dots) {
     dots.innerHTML = list.map((_, i) =>
-      `<button type="button" class="peek-dot ${i === idx ? 'active' : ''}" data-action="carousel-dot" data-idx="${i}" aria-label="Track ${i + 1}"></button>`
+      `<button type="button" class="peek-dot ${i === idx ? 'active' : ''}" data-action="carousel-dot" data-idx="${i}" aria-label="Featured pick ${i + 1}"></button>`
     ).join('');
   }
 }
@@ -11584,7 +12595,6 @@ function renderLiquidHome() {
   S.homeCarouselList = carouselTracks;
   if (S.homeCarouselIdx >= carouselTracks.length) S.homeCarouselIdx = 0;
   const activeHero = carouselTracks[S.homeCarouselIdx] || null;
-  S.lists['home-yml'] = tracks;
 
   let html = '';
   if (!tracks.length && S.contentFilter === 'offline') {
@@ -11611,7 +12621,6 @@ function renderLiquidHome() {
   const isPlayingHero = !!(activeHero && curTrack()?.id === activeHero.id && S.playing);
   const heroLiked = activeHero ? isFav(activeHero) : false;
   const heroDl = activeHero ? isTrackOffline(activeHero) : false;
-  const curMood = (S.homeInfinite && S.homeInfinite.mood) || 'all';
 
   html += `
     <section id="homeHeroBanner" class="piestream-hero">
@@ -11630,34 +12639,29 @@ function renderLiquidHome() {
           </button>
           <button type="button" class="hero-sec-btn ${heroLiked ? 'liked' : ''}" data-action="hero-fav" title="Like">${icon('heart', heroLiked ? 'filled' : '')}</button>
           <button type="button" class="hero-sec-btn ${heroDl ? 'downloaded' : ''}" data-action="hero-download" title="${heroDl ? 'Saved Offline' : 'Download Offline'}">${icon(heroDl ? 'check' : 'download')}</button>
+          ${carouselTracks.length > 1 ? `
+            <div class="piestream-hero-nav">
+              <button type="button" class="hero-sec-btn hero-nav-btn" data-action="carousel-prev" title="Previous pick" aria-label="Previous pick">${icon('chevronLeft')}</button>
+              <div id="homeCarouselDots" class="peek-dots hero-inline-dots"></div>
+              <button type="button" class="hero-sec-btn hero-nav-btn" data-action="carousel-next" title="Next pick" aria-label="Next pick">${icon('chevronRight')}</button>
+            </div>
+          ` : ''}
         </div>
       </div>
     </section>
 
-    <section id="homePeekingCarousel" class="peeking-carousel-section" tabindex="0" aria-label="Track Switcher Carousel">
-      <div id="homePeekingStage" class="peeking-stage"></div>
-      <div id="homeCarouselDots" class="peek-dots"></div>
-    </section>
+    ${S.contentFilter !== 'offline' ? buildHomeMoodChipsHtml() : `<div class="home-mood-bar-wrap"><div class="home-mood-bar"><span class="home-mood-chip active">All Offline · Music/My Music</span></div><button type="button" class="ghostbtn home-customize-btn" data-action="open-home-customize" title="Reorder or hide Home shelves">${icon('grid')}<span>Home your way</span></button></div>`}
 
-    <div class="home-mood-bar">
-      ${HOME_MOODS.map(m => `<button class="home-mood-chip ${curMood === m.id ? 'active' : ''}" data-action="home-mood" data-mood="${m.id}">${m.label}</button>`).join('')}
-    </div>
-
-    <section class="yml-section">
-      <div class="yml-header">
-        <h2 class="yml-title">You may also like</h2>
-        <span class="yml-lossless-tag">LOSSLESS</span>
-      </div>
-      <div class="yml-list">
-        ${tracks.slice(0, 12).map((t, i) => renderYouMayAlsoLikeRow(t, 'home-yml', i)).join('')}
-      </div>
-    </section>`;
+    <div id="homeShelvesContainer" class="home-shelves-stack">
+      <div id="homeSpeedDial"></div>
+      <div id="homeQuickPicks"></div>
+      <div id="homeFeed"></div>
+      <div id="homeMoodTiles"></div>
+      <section class="yml-section"></section>
+    </div>`;
 
   if (S.contentFilter !== 'offline') {
     html += `
-      <div id="homeQuickPicks"><div class="home-skeleton">${[0, 1].map(() => '<div class="skel-row"></div>').join('')}</div></div>
-      <div id="homePersonal"></div>
-      <div id="homeFeed"><div class="home-skeleton">${[0, 1, 2].map(() => '<div class="skel-row"></div>').join('')}</div></div>
       <div id="homeInfiniteSentinel" class="home-infinite-sentinel">
         <div id="homeInfiniteLoader" class="home-infinite-loader hidden">
           <div class="home-spinner"></div><span>Loading more songs &amp; mixes…</span>
@@ -11671,31 +12675,31 @@ function renderLiquidHome() {
   if (activeHero && !curTrack()) applyAccent(activeHero.thumb);
   startHomeCarouselAutoScroll();
 
-  if (S.contentFilter !== 'offline') {
-    loadLiquidHomeOnlineSuggestions();
-    loadPersonalizedFeed();
-    loadHomeFeed();
+  if (S.contentFilter === 'offline') {
+    renderHomeShelvesIntoDom();
+  } else {
+    if (!S.homeBundle) {
+      const cached = readHomeCache();
+      if (cached && cached.shelves?.length) S.homeBundle = cached;
+    }
+    renderHomeShelvesIntoDom();
+    loadRichHomeFeed({ showSkeleton: !S.homeBundle });
     setupHomeInfiniteScroll();
   }
 }
 
 function bindHomeCarouselSwipe() {
   const hero = $('#homeHeroBanner');
-  if (hero && !hero._hoverBound) {
-    hero._hoverBound = true;
-    hero.addEventListener('mouseenter', () => pauseHomeCarouselAutoScroll(15000));
-  }
-  const stage = $('#homePeekingStage');
-  if (!stage || stage._swipeBound) return;
-  stage._swipeBound = true;
+  if (!hero || hero._swipeBound) return;
+  hero._swipeBound = true;
   let startX = null;
-  stage.addEventListener('mouseenter', () => pauseHomeCarouselAutoScroll(15000));
-  stage.addEventListener('pointerdown', (e) => {
+  hero.addEventListener('mouseenter', () => pauseHomeCarouselAutoScroll(15000));
+  hero.addEventListener('pointerdown', (e) => {
     pauseHomeCarouselAutoScroll(15000);
-    if (e.target.closest('button.peek-chevron')) return;
+    if (e.target.closest('button')) return;
     startX = e.clientX;
   });
-  stage.addEventListener('pointerup', (e) => {
+  hero.addEventListener('pointerup', (e) => {
     if (startX === null) return;
     const dx = e.clientX - startX;
     startX = null;

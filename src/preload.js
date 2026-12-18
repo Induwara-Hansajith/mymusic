@@ -1,7 +1,7 @@
 const { contextBridge, ipcRenderer } = require('electron');
 
 const CHANNELS = new Set([
-  'ytm:search', 'ytm:search-more', 'ytm:suggestions', 'ytm:home', 'ytm:home-more', 'ytm:home-suggestions', 'ytm:album', 'ytm:artist', 'ytm:artist-thumb',
+  'ytm:search', 'ytm:search-more', 'ytm:suggestions', 'ytm:home', 'ytm:home-more', 'ytm:home-rich', 'ytm:explore', 'ytm:browse-endpoint', 'ytm:home-suggestions', 'ytm:album', 'ytm:artist', 'ytm:artist-thumb',
   'ytm:playlist', 'ytm:stream', 'ytm:invalidate-stream', 'ytm:lyrics', 'ytm:translate', 'ytm:romanize', 'ytm:radio',
   'ytm:precache', 'ytm:precache-stats', 'ytm:precache-clear', 'ytm:network-stats',
   'library:get', 'library:mutate',

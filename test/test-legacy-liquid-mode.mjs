@@ -125,7 +125,7 @@ async function run() {
     assert.notEqual(defaultUi.sbRadius, '0px', 'Floating Liquid Glass sidebar should be rounded');
     assert.equal(defaultUi.fsLyricsBefore, 'none', 'Fullscreen lyrics stage must keep dark outer bezel removed');
     assert.ok(defaultUi.heroTitle.length > 0, 'PieStream Hero Banner must show active track title');
-    assert.equal(defaultUi.hasCarousel, true, 'Liquid Glass Home must render Peeking Carousel');
+    assert.equal(defaultUi.hasCarousel, false, 'Little peeking scroll strip below Hero banner must stay removed');
     assert.equal(defaultUi.hasYml, true, 'Liquid Glass Home must render You may also like section');
 
     // 2. Settings view -> check UI Experience card & pick Studio v5 preset
@@ -295,8 +295,8 @@ async function run() {
       title: document.querySelector('.piestream-hero-title')?.textContent?.trim() || '',
       hasCarousel: !!document.getElementById('homePeekingCarousel')
     }))()`);
-    assert.ok(signedHero.title.length > 0, 'PieStream Hero must show track title');
-    assert.equal(signedHero.hasCarousel, true, 'Peeking Carousel must remain visible');
+    assert.ok(signedHero.title.length > 0, 'PieStream Hero must show featured title');
+    assert.equal(signedHero.hasCarousel, false, 'Little peeking scroll strip below Hero banner must stay removed');
 
     console.log('ALL LIQUID GLASS & LEGACY MODE E2E CHECKS PASSED!');
   } finally {
