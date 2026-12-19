@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:math' as math;
+import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
@@ -8,45 +9,11 @@ import '../../models/ytm_models.dart';
 import '../../providers/library_provider.dart';
 import '../../providers/player_provider.dart';
 import '../../providers/theme_provider.dart';
-import '../../services/app_update_service.dart';
-import '../../services/auth_sync_service.dart';
 import '../../services/download_service.dart';
 import '../../services/storage_service.dart';
 import '../../services/youtube_service.dart';
 import '../theme.dart';
 import '../widgets/thumb_image.dart';
-
-class _FeaturedMixCard {
-  final String id;
-  final String badge;
-  final String category;
-  final String title;
-  final String description;
-  final String creator;
-  final int trackCount;
-  final String thumb;
-  final String creatorThumb;
-  final String kind; // 'playlist', 'album', 'mix', 'track'
-  final String? browseId;
-  final List<Track> tracks;
-
-  const _FeaturedMixCard({
-    required this.id,
-    required this.badge,
-    required this.category,
-    required this.title,
-    required this.description,
-    required this.creator,
-    required this.trackCount,
-    required this.thumb,
-    required this.creatorThumb,
-    required this.kind,
-    this.browseId,
-    this.tracks = const [],
-  });
-
-  String get playbackContext => 'Featured: $id';
-}
 
 class HomeScreen extends StatefulWidget {
   final void Function(String view) onNavigate;
@@ -71,12 +38,11 @@ class HomeScreen extends StatefulWidget {
 class _HomeScreenState extends State<HomeScreen> {
   final StorageService _storage = StorageService();
   final YoutubeService _yt = YoutubeService();
-  final AuthSyncService _auth = AuthSyncService();
-  final AppUpdateService _updater = AppUpdateService();
   final ScrollController _scrollCtrl = ScrollController();
 
   late PageController _carouselCtrl;
   int _carouselIndex = 0;
+  String? _lastSyncedTrackId;
 
   List<YtmHomeChip> _ytmChips = [];
   List<YtmHomeShelf> _ytmShelves = [];
@@ -184,8 +150,9 @@ class _HomeScreenState extends State<HomeScreen> {
       }
       if (!_carouselCtrl.hasClients) return;
       final library = context.read<LibraryProvider>();
-      final cards = _buildFeaturedCards(library, _buildTracksList(library));
-      final count = cards.length;
+      final player = context.read<PlayerProvider>();
+      final tracks = _buildTracksList(player, library);
+      final count = math.min(tracks.length, 8);
       if (count <= 1) return;
       final nextIdx = (_carouselIndex + 1) % count;
       unawaited(
@@ -198,17 +165,11 @@ class _HomeScreenState extends State<HomeScreen> {
     });
   }
 
-  void _onAuthChanged() {
-    if (mounted) setState(() {});
-  }
-
   @override
   void initState() {
     super.initState();
     _dailyDateKey = _todayKey();
-    _carouselCtrl = PageController(viewportFraction: 0.74, initialPage: 0);
-    _auth.addListener(_onAuthChanged);
-    _updater.addListener(_onAuthChanged);
+    _carouselCtrl = PageController(viewportFraction: 0.44, initialPage: 0);
     _scrollCtrl.addListener(_onHomeScroll);
     final cachedRich = _storage.getCachedRichHome();
     if (cachedRich != null && cachedRich.shelves.isNotEmpty) {
@@ -235,8 +196,6 @@ class _HomeScreenState extends State<HomeScreen> {
   @override
   void dispose() {
     _autoScrollTimer?.cancel();
-    _auth.removeListener(_onAuthChanged);
-    _updater.removeListener(_onAuthChanged);
     _scrollCtrl.removeListener(_onHomeScroll);
     _carouselCtrl.dispose();
     _scrollCtrl.dispose();
@@ -427,7 +386,7 @@ class _HomeScreenState extends State<HomeScreen> {
     return bestName;
   }
 
-  List<Track> _buildTracksList(LibraryProvider library) {
+  List<Track> _buildTracksList(PlayerProvider player, LibraryProvider library) {
     if (library.isOfflineFilter) {
       return library.downloaded;
     }
@@ -440,6 +399,8 @@ class _HomeScreenState extends State<HomeScreen> {
       seen.add(t.id);
       out.add(t);
     }
+
+    if (player.currentTrack != null) addTrack(player.currentTrack!);
 
     final rawStatsTracks = library.playStats['tracks'];
     if (rawStatsTracks is Map && rawStatsTracks.isNotEmpty) {
@@ -473,7 +434,7 @@ class _HomeScreenState extends State<HomeScreen> {
     for (final t in YoutubeService.getCuratedTopHits()) {
       addTrack(t);
     }
-    if (out.length > 2) {
+    if (player.currentTrack == null && out.length > 2) {
       final rotCount = math.min(out.length, 6);
       final rot = _dailyRotationIndex(rotCount, dayKey);
       if (rot > 0) {
@@ -483,215 +444,38 @@ class _HomeScreenState extends State<HomeScreen> {
     return out;
   }
 
-  List<_FeaturedMixCard> _buildFeaturedCards(
-    LibraryProvider library,
-    List<Track> allTracks,
-  ) {
-    final dayKey = _todayKey();
-    final hidden = library.homeHiddenIds;
-    final cards = <_FeaturedMixCard>[];
-    final seenIds = <String>{};
-
-    void pushCard(_FeaturedMixCard c) {
-      if (c.id.isEmpty || hidden.contains(c.id) || !seenIds.add(c.id)) return;
-      cards.add(c);
-    }
-
-    if (library.isOfflineFilter) {
-      final dl = library.downloaded.where((t) => !hidden.contains(t.id)).toList();
-      if (dl.isEmpty) return const [];
-      final offlineShelves = _buildOfflineShelves(library);
-      for (final sh in offlineShelves) {
-        for (final alb in sh.albums.take(5)) {
-          if (alb.tracks.isEmpty) continue;
-          pushCard(_FeaturedMixCard(
-            id: alb.id,
-            badge: 'Offline Album',
-            category: 'OFFLINE HI-FI · MUSIC/MY MUSIC',
-            title: alb.title,
-            description: 'Locally cached album from Music/My Music ready for instant offline playback.',
-            creator: alb.tracks.first.artist.isNotEmpty ? alb.tracks.first.artist : 'Local Library',
-            trackCount: alb.tracks.length,
-            thumb: alb.thumb,
-            creatorThumb: alb.thumb,
-            kind: 'album',
-            tracks: alb.tracks,
-          ));
+  void _syncCarouselToPlayer(PlayerProvider player, List<Track> carouselTracks) {
+    final cur = player.currentTrack;
+    if (cur == null || cur.id == _lastSyncedTrackId) return;
+    _lastSyncedTrackId = cur.id;
+    final idx = carouselTracks.indexWhere((t) => t.id == cur.id);
+    if (idx >= 0 && idx != _carouselIndex) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        setState(() => _carouselIndex = idx);
+        if (_carouselCtrl.hasClients) {
+          _carouselCtrl.animateToPage(
+            idx,
+            duration: const Duration(milliseconds: 420),
+            curve: Curves.easeOutCubic,
+          );
         }
-      }
-      pushCard(_FeaturedMixCard(
-        id: 'offline-mix-all',
-        badge: 'Saved Offline',
-        category: 'OFFLINE PLAYLIST',
-        title: 'Offline Hi-Fi Mix',
-        description: 'All locally stored tracks in your Music/My Music folder, ready without internet.',
-        creator: 'My Music',
-        trackCount: dl.length,
-        thumb: dl.firstWhere((t) => t.thumb.isNotEmpty, orElse: () => dl.first).thumb,
-        creatorThumb: dl.firstWhere((t) => t.thumb.isNotEmpty, orElse: () => dl.first).thumb,
-        kind: 'mix',
-        tracks: dl,
-      ));
-      return cards.take(8).toList();
+      });
     }
-
-    final topArtist = _topActivityArtist(library);
-    final playlistsPool = <YtmPlaylistRef>[];
-    final albumsPool = <YtmAlbum>[];
-    for (final sh in _ytmShelves) {
-      for (final p in sh.playlists) {
-        if (p.id.isNotEmpty && p.title.isNotEmpty) playlistsPool.add(p);
-      }
-      for (final a in sh.albums) {
-        if (a.id.isNotEmpty && a.title.isNotEmpty) albumsPool.add(a);
-      }
-    }
-
-    final badges = ['Mood of the week', 'Daily Rotation', 'Editor\'s Pick', 'Late Night Mix', 'For You'];
-    var badgeIdx = 0;
-
-    // 1. Personalized daily mix card (never conflicts with Now Playing)
-    if (allTracks.isNotEmpty) {
-      final mixTracks = allTracks.take(12).toList();
-      final lead = mixTracks.first;
-      pushCard(_FeaturedMixCard(
-        id: 'daily-mix-$dayKey',
-        badge: badges[badgeIdx++ % badges.length],
-        category: 'FEATURED PLAYLIST',
-        title: topArtist != null && topArtist.isNotEmpty
-            ? 'Late Night Frequencies'
-            : 'Daily Soundscape Mix',
-        description: topArtist != null && topArtist.isNotEmpty
-            ? 'Curated daily around $topArtist and your recent listening mood.'
-            : 'Take a moment to unwind and immerse yourself in curated melodies tailored to your evening.',
-        creator: topArtist != null && topArtist.isNotEmpty ? topArtist : 'Nova',
-        trackCount: mixTracks.length,
-        thumb: lead.thumb,
-        creatorThumb: lead.thumb,
-        kind: 'mix',
-        tracks: mixTracks,
-      ));
-    }
-
-    // 2. Real YouTube Music featured playlists from home shelves
-    for (final p in playlistsPool.take(4)) {
-      pushCard(_FeaturedMixCard(
-        id: p.id,
-        badge: badges[badgeIdx++ % badges.length],
-        category: 'FEATURED PLAYLIST',
-        title: p.title,
-        description: p.owner.isNotEmpty
-            ? 'Curated by ${p.owner} for seamless AutoMix listening.'
-            : 'Hand-picked playlist stream tuned for seamless AutoMix listening.',
-        creator: p.owner.isNotEmpty ? p.owner : 'My Music',
-        trackCount: p.tracks.isNotEmpty ? p.tracks.length : 15,
-        thumb: p.thumb,
-        creatorThumb: p.thumb,
-        kind: 'playlist',
-        browseId: p.id,
-        tracks: p.tracks,
-      ));
-    }
-
-    // 3. Featured albums from home shelves
-    for (final a in albumsPool.take(3)) {
-      pushCard(_FeaturedMixCard(
-        id: a.id,
-        badge: badges[badgeIdx++ % badges.length],
-        category: 'FEATURED ALBUM',
-        title: a.title,
-        description: 'Full-length album spotlight with lossless audio and synced lyrics.',
-        creator: a.artist.isNotEmpty ? a.artist : 'Featured Artist',
-        trackCount: a.tracks.isNotEmpty ? a.tracks.length : 12,
-        thumb: a.thumb,
-        creatorThumb: a.thumb,
-        kind: 'album',
-        browseId: a.id,
-        tracks: a.tracks,
-      ));
-    }
-
-    // 4. Fallback curated thematic mixes so 3-card peeking carousel always has rich neighbors
-    if (cards.length < 4 && allTracks.isNotEmpty) {
-      final chunkSize = math.max(4, math.min(12, allTracks.length));
-      final fallbackMeta = [
-        ('After Hours', 'FEATURED PLAYLIST', 'After Hours Drift', 'Deep atmospheric beats and midnight electronics built for uninterrupted focus.', 'Klang'),
-        ('Trending', 'DAILY MIX', 'Velvet Horizons', 'Fresh discoveries blended with your most replayed tracks this week.', 'Aura'),
-        ('Chill', 'CURATED PICK', 'Starlight Echoes', 'Warm vocals and shimmering synths for late-night drives.', 'Solis'),
-        ('Focus', 'FEATURED MIX', 'Midnight Skyline', 'Instrumental textures and steady grooves that stay out of your way.', 'Echo'),
-      ];
-      for (var i = 0; i < fallbackMeta.length && cards.length < 6; i++) {
-        final offset = (i * 2) % allTracks.length;
-        final rotated = [...allTracks.sublist(offset), ...allTracks.sublist(0, offset)];
-        final slice = rotated.take(chunkSize).toList();
-        final m = fallbackMeta[i];
-        pushCard(_FeaturedMixCard(
-          id: 'curated-mix-$i',
-          badge: m.$1,
-          category: m.$2,
-          title: m.$3,
-          description: m.$4,
-          creator: m.$5,
-          trackCount: slice.length,
-          thumb: slice.first.thumb,
-          creatorThumb: slice.first.thumb,
-          kind: 'mix',
-          tracks: slice,
-        ));
-      }
-    }
-
-    if (cards.length > 2) {
-      final rot = _dailyRotationIndex(math.min(cards.length, 4), dayKey);
-      if (rot > 0 && playlistsPool.isNotEmpty) {
-        return [...cards.sublist(rot, math.min(cards.length, 4)), ...cards.sublist(0, rot), ...cards.sublist(math.min(cards.length, 4))];
-      }
-    }
-    return cards.take(8).toList();
-  }
-
-  bool _isCardPlaying(_FeaturedMixCard card, PlayerProvider player) {
-    if (!player.isPlaying || player.currentTrack == null) return false;
-    return player.contextTitle == card.playbackContext;
-  }
-
-  Future<void> _playOrToggleFeaturedCard(
-    _FeaturedMixCard card,
-    PlayerProvider player,
-  ) async {
-    final library = context.read<LibraryProvider>();
-    if (player.contextTitle == card.playbackContext && player.currentTrack != null) {
-      await player.togglePlay();
-      return;
-    }
-    var queue = card.tracks;
-    if (queue.isEmpty && card.browseId != null && card.browseId!.isNotEmpty) {
-      if (card.kind == 'album') {
-        final al = await _yt.getAlbum(card.browseId!);
-        if (al != null && al.tracks.isNotEmpty) queue = al.tracks;
-      } else {
-        final pl = await _yt.getYtPlaylist(card.browseId!);
-        if (pl != null && pl.tracks.isNotEmpty) queue = pl.tracks;
-      }
-    }
-    if (queue.isEmpty) {
-      queue = _buildTracksList(library);
-    }
-    if (queue.isEmpty) return;
-    await player.playTrack(
-      queue.first,
-      queue: queue,
-      index: 0,
-      contextTitle: card.playbackContext,
-    );
   }
 
   void _onSelectCarouselIndex(
     int idx,
-    List<_FeaturedMixCard> cards,
+    List<Track> carouselTracks,
+    ThemeProvider theme,
+    PlayerProvider player,
   ) {
-    if (idx < 0 || idx >= cards.length) return;
-    setState(() => _carouselIndex = idx);
+    if (idx < 0 || idx >= carouselTracks.length) return;
+    final picked = carouselTracks[idx];
+    setState(() {
+      _carouselIndex = idx;
+      _lastSyncedTrackId = picked.id;
+    });
     if (_carouselCtrl.hasClients && _carouselCtrl.page?.round() != idx) {
       unawaited(
         _carouselCtrl.animateToPage(
@@ -700,6 +484,9 @@ class _HomeScreenState extends State<HomeScreen> {
           curve: Curves.easeOutCubic,
         ),
       );
+    }
+    if (!player.isPlaying) {
+      unawaited(theme.applyAccentFromThumb(picked.thumb));
     }
   }
 
@@ -710,24 +497,6 @@ class _HomeScreenState extends State<HomeScreen> {
     return '$m:$s';
   }
 
-  String _timeGreeting() {
-    final hour = DateTime.now().hour;
-    if (hour < 12) return 'Good Morning,';
-    if (hour < 17) return 'Good Afternoon,';
-    return 'Good Evening,';
-  }
-
-  String _resolvedProfileName() {
-    if (_auth.isSignedIn &&
-        _auth.displayName.isNotEmpty &&
-        _auth.displayName != 'Guest') {
-      return _auth.displayName;
-    }
-    final custom = _storage.getSettingsMap()['profileName']?.toString().trim();
-    if (custom != null && custom.isNotEmpty) return custom;
-    return 'Induwara Hansajith';
-  }
-
   @override
   Widget build(BuildContext context) {
     final theme = context.watch<ThemeProvider>();
@@ -735,155 +504,281 @@ class _HomeScreenState extends State<HomeScreen> {
     final library = context.watch<LibraryProvider>();
     final downloadSvc = DownloadService();
 
-    final tracks = _buildTracksList(library);
-    final featuredCards = _buildFeaturedCards(library, tracks);
-    if (_carouselIndex >= featuredCards.length) {
+    final tracks = _buildTracksList(player, library);
+    final carouselTracks = tracks.take(8).toList();
+    if (_carouselIndex >= carouselTracks.length) {
       _carouselIndex = 0;
     }
+    _syncCarouselToPlayer(player, carouselTracks);
 
-    final recentSource = library.isOfflineFilter
-        ? library.recents.where((t) => library.isDownloaded(t.id)).toList()
-        : library.recents;
-    final recentStrip = <Track>[];
-    final seenRecent = <String>{};
-    for (final t in [...recentSource, ...library.favorites, ...tracks]) {
-      if (t.id.isEmpty || !seenRecent.add(t.id)) continue;
-      if (library.isOfflineFilter && !library.isDownloaded(t.id)) continue;
-      recentStrip.add(t);
-      if (recentStrip.length >= 14) break;
-    }
+    final activeTrack = carouselTracks.isNotEmpty
+        ? carouselTracks[_carouselIndex]
+        : player.currentTrack;
 
     final accent = theme.accent;
     final contrastInk = AppTheme.contrastInkFor(accent);
     final isLight = theme.isLightMode;
-    final screenSize = MediaQuery.sizeOf(context);
     final topPad = MediaQuery.paddingOf(context).top;
     final bottomPad = MediaQuery.paddingOf(context).bottom;
-    final availH = math.max(480.0, screenSize.height - topPad - bottomPad);
-    final recentTileSize = ((screenSize.width - 44) / 2.25).clamp(132.0, 160.0);
-    final carouselH = (availH - (174.0 + recentTileSize) - 24.0).clamp(245.0, 410.0);
     final shownTracks = tracks.take(_visibleTrackLimit).toList();
 
-    return Container(
-      color: isLight ? AppTheme.lightBg : const Color(0xFF0A0B0F),
-      child: RefreshIndicator(
-        color: accent,
-        onRefresh: () => _loadOnlineSuggestions(reshuffleMoods: true),
-        child: SingleChildScrollView(
-          controller: _scrollCtrl,
-          physics: const BouncingScrollPhysics(parent: AlwaysScrollableScrollPhysics()),
-          padding: EdgeInsets.zero,
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              SizedBox(height: topPad + 8),
+    return RefreshIndicator(
+      color: accent,
+      onRefresh: () => _loadOnlineSuggestions(reshuffleMoods: true),
+      child: SingleChildScrollView(
+        controller: _scrollCtrl,
+        physics: const BouncingScrollPhysics(parent: AlwaysScrollableScrollPhysics()),
+        padding: EdgeInsets.zero,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            // 1. Edge-to-Edge Top Hero Banner bleeding behind status bar
+            _buildHeroBanner(
+              context: context,
+              theme: theme,
+              player: player,
+              library: library,
+              track: activeTrack,
+              carouselTracks: carouselTracks,
+              accent: accent,
+              contrastInk: contrastInk,
+              topPad: topPad,
+            ),
 
-              // 1. Greeting & Profile Header (Time-aware greeting + Display Name | Bell + Avatar)
-              _buildGreetingHeader(
-                context: context,
-                library: library,
-                theme: theme,
-                accent: accent,
-                isLight: isLight,
-              ),
-
-              // 2. Search Pill Bar (White circular search icon badge + dark capsule)
-              _buildSearchPillBar(isLight: isLight),
-
-              // 3. Featured Peeking 3-Card Carousel (Centerpiece, zero Now Playing conflict)
-              _buildFeaturedCarousel(
-                featuredCards: featuredCards,
-                player: player,
-                library: library,
-                accent: accent,
-                isLight: isLight,
-                carouselHeight: carouselH,
-              ),
-
-              // 4. Section Header & Carousel Pagination Row ("Recently Played" | dots | "See all ↗")
-              _buildRecentlyPlayedHeader(
-                featuredCount: featuredCards.length,
-                isLight: isLight,
-              ),
-
-              // 5. Recently Played Horizontal Thumbnail Strip (overlapped at bottom by floating capsule)
-              _buildRecentlyPlayedStrip(
-                tracks: recentStrip,
-                player: player,
-                library: library,
-                isLight: isLight,
-                tileSize: recentTileSize,
-              ),
-
-              const SizedBox(height: 28),
-
-              // 6. Below-the-Fold Quick Access Bar + Mood Chips + Structured Home Shelves
-              _buildQuickAccessStrip(
-                library: library,
-                accent: accent,
-                contrastInk: contrastInk,
-                isLight: isLight,
-              ),
-
-              const SizedBox(height: 12),
-
-              if (!library.isOfflineFilter)
-                _buildMoodChipsBar(accent: accent, isLight: isLight, contrastInk: contrastInk, library: library)
-              else
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 0, 14, 10),
-                  child: Row(
-                    children: [
-                      Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-                        decoration: BoxDecoration(
-                          color: accent.withValues(alpha: 0.16),
-                          borderRadius: BorderRadius.circular(999),
-                          border: Border.all(color: accent.withValues(alpha: 0.45)),
-                        ),
-                        child: Text(
-                          'All Offline · Music/My Music',
-                          style: TextStyle(color: AppTheme.textPrimary(isLight), fontSize: 12, fontWeight: FontWeight.w700),
-                        ),
-                      ),
-                      const Spacer(),
-                      TextButton.icon(
-                        onPressed: () => _openHomeCustomizeSheet(context, library, accent, isLight),
-                        icon: Icon(Icons.tune_rounded, size: 17, color: AppTheme.textPrimary(isLight)),
-                        label: Text('Home your way', style: TextStyle(color: AppTheme.textPrimary(isLight), fontSize: 12, fontWeight: FontWeight.w700)),
-                      ),
-                    ],
-                  ),
-                ),
-
-              ..._buildOrderedHomeSections(
-                context: context,
-                player: player,
-                library: library,
-                downloadSvc: downloadSvc,
-                accent: accent,
-                contrastInk: contrastInk,
-                isLight: isLight,
-                allTracks: tracks,
-                shownTracks: shownTracks,
-              ),
-
-              if (_loadingMore)
-                Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 14),
-                  child: Center(
-                    child: SizedBox(
-                      width: 22,
-                      height: 22,
-                      child: CircularProgressIndicator(strokeWidth: 2, color: accent),
+            // 2. Peeking Track Carousel (firm guaranteed visible height ~118px)
+            const SizedBox(height: 14),
+            if (carouselTracks.isNotEmpty) ...[
+              RepaintBoundary(
+                child: SizedBox(
+                  height: 118,
+                  child: NotificationListener<ScrollNotification>(
+                    onNotification: (n) {
+                      if (n is ScrollStartNotification) {
+                        _userInteracting = true;
+                        _pauseAutoScroll();
+                      } else if (n is ScrollEndNotification) {
+                        _userInteracting = false;
+                      }
+                      return false;
+                    },
+                    child: PageView.builder(
+                      controller: _carouselCtrl,
+                      itemCount: carouselTracks.length,
+                      clipBehavior: Clip.none,
+                      onPageChanged: (i) =>
+                          _onSelectCarouselIndex(i, carouselTracks, theme, player),
+                      itemBuilder: (ctx, i) {
+                        final t = carouselTracks[i];
+                        final isCenter = i == _carouselIndex;
+                        final cardBody = Container(
+                          margin: const EdgeInsets.symmetric(horizontal: 5),
+                          decoration: BoxDecoration(
+                            borderRadius: BorderRadius.circular(18),
+                            border: Border.all(
+                              color: isCenter
+                                  ? accent.withValues(alpha: 0.85)
+                                  : AppTheme.borderSubtle(isLight),
+                              width: isCenter ? 2.0 : 1.0,
+                            ),
+                            boxShadow: isCenter
+                                ? [
+                                    BoxShadow(
+                                      color: accent.withValues(alpha: 0.30),
+                                      blurRadius: 14,
+                                      offset: const Offset(0, 5),
+                                    ),
+                                  ]
+                                : null,
+                          ),
+                          child: ClipRRect(
+                            borderRadius: BorderRadius.circular(16),
+                            child: Stack(
+                              fit: StackFit.expand,
+                              children: [
+                                ThumbImage(
+                                  url: t.thumb,
+                                  size: 160,
+                                  preferMaxRes: true,
+                                  cropLetterbox: true,
+                                ),
+                                Positioned(
+                                  left: 0,
+                                  right: 0,
+                                  bottom: 0,
+                                  child: Container(
+                                    padding: const EdgeInsets.fromLTRB(8, 16, 8, 6),
+                                    decoration: const BoxDecoration(
+                                      gradient: LinearGradient(
+                                        begin: Alignment.topCenter,
+                                        end: Alignment.bottomCenter,
+                                        colors: [Colors.transparent, Colors.black87],
+                                      ),
+                                    ),
+                                    child: Text(
+                                      t.title,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: const TextStyle(
+                                        color: Colors.white,
+                                        fontSize: 11,
+                                        fontWeight: FontWeight.w700,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        );
+                        return GestureDetector(
+                          key: ValueKey('peek-card-${t.id}'),
+                          onTap: () {
+                            _pauseAutoScroll();
+                            if (isCenter) {
+                              unawaited(
+                                player.playTrack(
+                                  t,
+                                  queue: carouselTracks,
+                                  index: i,
+                                  contextTitle: 'Featured Carousel',
+                                ),
+                              );
+                            } else {
+                              _onSelectCarouselIndex(i, carouselTracks, theme, player);
+                            }
+                          },
+                          child: AnimatedBuilder(
+                            animation: _carouselCtrl,
+                            child: cardBody,
+                            builder: (_, child) {
+                              double page = _carouselIndex.toDouble();
+                              if (_carouselCtrl.hasClients &&
+                                  _carouselCtrl.position.haveDimensions) {
+                                page = _carouselCtrl.page ?? page;
+                              }
+                              final dist = (page - i).abs().clamp(0.0, 1.0);
+                              final scale = ui.lerpDouble(1.0, 0.86, dist)!;
+                              final opacity = ui.lerpDouble(1.0, 0.62, dist)!;
+                              return Transform.scale(
+                                scale: scale,
+                                child: Opacity(opacity: opacity, child: child),
+                              );
+                            },
+                          ),
+                        );
+                      },
                     ),
                   ),
                 ),
+              ),
 
-              // Bottom clearance above Floating Playback Control Capsule
-              SizedBox(height: 110 + bottomPad),
-            ],
-          ),
+              // Centered pagination dots with active colored pill
+              const SizedBox(height: 10),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: List.generate(carouselTracks.length, (i) {
+                  final active = i == _carouselIndex;
+                  return GestureDetector(
+                    onTap: () =>
+                        _onSelectCarouselIndex(i, carouselTracks, theme, player),
+                    child: AnimatedContainer(
+                      duration: const Duration(milliseconds: 280),
+                      curve: Curves.easeOutCubic,
+                      margin: const EdgeInsets.symmetric(horizontal: 3),
+                      width: active ? 22 : 6,
+                      height: 6,
+                      decoration: BoxDecoration(
+                        color: active
+                            ? accent
+                            : AppTheme.textMuted(isLight).withValues(alpha: 0.35),
+                        borderRadius: BorderRadius.circular(999),
+                      ),
+                    ),
+                  );
+                }),
+              ),
+            ] else
+              // Guaranteed 118px placeholder if Offline has 0 tracks so carousel never collapses unexpectedly
+              Container(
+                height: 118,
+                margin: const EdgeInsets.symmetric(horizontal: 16),
+                alignment: Alignment.center,
+                decoration: BoxDecoration(
+                  color: AppTheme.cardBg(isLight),
+                  borderRadius: BorderRadius.circular(18),
+                  border: Border.all(color: AppTheme.borderSubtle(isLight)),
+                ),
+                child: Text(
+                  'No offline tracks saved in Music/My Music yet.',
+                  style: TextStyle(
+                    color: AppTheme.textMuted(isLight),
+                    fontSize: 13,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+
+            // STRICT EXCLUSION: NO middle horizontal playback control bar here!
+            // Clean ~16px vertical gap straight into Structured Home Shelves & "You may also like".
+            const SizedBox(height: 16),
+
+            // 3. Mood Chips + Structured Home Shelves (Speed dial, Quick picks, Carousels, Moods, You may also like)
+            if (!library.isOfflineFilter)
+              _buildMoodChipsBar(accent: accent, isLight: isLight, contrastInk: contrastInk, library: library)
+            else
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 0, 14, 10),
+                child: Row(
+                  children: [
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                      decoration: BoxDecoration(
+                        color: accent.withValues(alpha: 0.16),
+                        borderRadius: BorderRadius.circular(999),
+                        border: Border.all(color: accent.withValues(alpha: 0.45)),
+                      ),
+                      child: Text(
+                        'All Offline · Music/My Music',
+                        style: TextStyle(color: AppTheme.textPrimary(isLight), fontSize: 12, fontWeight: FontWeight.w700),
+                      ),
+                    ),
+                    const Spacer(),
+                    TextButton.icon(
+                      onPressed: () => _openHomeCustomizeSheet(context, library, accent, isLight),
+                      icon: Icon(Icons.tune_rounded, size: 17, color: AppTheme.textPrimary(isLight)),
+                      label: Text('Home your way', style: TextStyle(color: AppTheme.textPrimary(isLight), fontSize: 12, fontWeight: FontWeight.w700)),
+                    ),
+                  ],
+                ),
+              ),
+
+            ..._buildOrderedHomeSections(
+              context: context,
+              player: player,
+              library: library,
+              downloadSvc: downloadSvc,
+              accent: accent,
+              contrastInk: contrastInk,
+              isLight: isLight,
+              allTracks: tracks,
+              shownTracks: shownTracks,
+            ),
+
+            if (_loadingMore)
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 14),
+                child: Center(
+                  child: SizedBox(
+                    width: 22,
+                    height: 22,
+                    child: CircularProgressIndicator(strokeWidth: 2, color: accent),
+                  ),
+                ),
+              ),
+
+            // Generous bottom scroll clearance above floating MiniPlayer + Nav Bar
+            SizedBox(height: 196 + bottomPad),
+          ],
         ),
       ),
     );
@@ -2469,1037 +2364,340 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
-  Widget _buildGreetingHeader({
+  Widget _buildHeroBanner({
     required BuildContext context,
-    required LibraryProvider library,
     required ThemeProvider theme,
-    required Color accent,
-    required bool isLight,
-  }) {
-    final name = _resolvedProfileName();
-    final avatarUrl = _auth.avatarUrl;
-    final hasUpdate = _updater.availableRelease != null;
-
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 16),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.center,
-        children: [
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Text(
-                  _timeGreeting(),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    color: AppTheme.textPrimary(isLight),
-                    fontSize: 23,
-                    fontWeight: FontWeight.w700,
-                    letterSpacing: -0.35,
-                    height: 1.15,
-                  ),
-                ),
-                const SizedBox(height: 2),
-                Text(
-                  name,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    color: AppTheme.textMuted(isLight),
-                    fontSize: 13,
-                    fontWeight: FontWeight.w500,
-                  ),
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(width: 10),
-          Tooltip(
-            message: 'Activity, Library & Offline Mode',
-            child: InkWell(
-              key: const Key('home_bell_button'),
-              borderRadius: BorderRadius.circular(999),
-              onTap: () {
-                HapticFeedback.selectionClick();
-                _openActivityHubSheet(context, library, theme, accent, isLight);
-              },
-              child: Container(
-                width: 42,
-                height: 42,
-                decoration: BoxDecoration(
-                  color: isLight
-                      ? const Color(0x0D0F172A)
-                      : Colors.white.withValues(alpha: 0.08),
-                  shape: BoxShape.circle,
-                  border: Border.all(
-                    color: isLight
-                        ? AppTheme.borderSubtle(true)
-                        : Colors.white.withValues(alpha: 0.10),
-                  ),
-                ),
-                child: Stack(
-                  alignment: Alignment.center,
-                  children: [
-                    Icon(
-                      Icons.notifications_none_rounded,
-                      color: AppTheme.textPrimary(isLight),
-                      size: 21,
-                    ),
-                    if (hasUpdate || library.isOfflineFilter)
-                      Positioned(
-                        top: 10,
-                        right: 11,
-                        child: Container(
-                          width: 7,
-                          height: 7,
-                          decoration: BoxDecoration(
-                            color: library.isOfflineFilter ? const Color(0xFF10B981) : accent,
-                            shape: BoxShape.circle,
-                          ),
-                        ),
-                      ),
-                  ],
-                ),
-              ),
-            ),
-          ),
-          const SizedBox(width: 9),
-          Tooltip(
-            message: 'Account & Settings',
-            child: InkWell(
-              key: const Key('home_settings_button'),
-              borderRadius: BorderRadius.circular(999),
-              onTap: () {
-                HapticFeedback.selectionClick();
-                widget.onNavigate('settings');
-              },
-              child: Container(
-                width: 42,
-                height: 42,
-                decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  color: isLight
-                      ? const Color(0xFF1E293B)
-                      : const Color(0xFF1E222E),
-                  border: Border.all(
-                    color: isLight
-                        ? AppTheme.borderSubtle(true)
-                        : Colors.white.withValues(alpha: 0.16),
-                    width: 1.2,
-                  ),
-                ),
-                child: ClipOval(
-                  child: avatarUrl.isNotEmpty
-                      ? ThumbImage(
-                          url: avatarUrl,
-                          size: 42,
-                          width: 42,
-                          height: 42,
-                        )
-                      : Container(
-                          decoration: BoxDecoration(
-                            gradient: LinearGradient(
-                              begin: Alignment.topLeft,
-                              end: Alignment.bottomRight,
-                              colors: [
-                                accent.withValues(alpha: 0.85),
-                                const Color(0xFF1D2436),
-                              ],
-                            ),
-                          ),
-                          alignment: Alignment.center,
-                          child: Text(
-                            name.isNotEmpty ? name[0].toUpperCase() : 'M',
-                            style: const TextStyle(
-                              color: Colors.white,
-                              fontSize: 16,
-                              fontWeight: FontWeight.w800,
-                            ),
-                          ),
-                        ),
-                ),
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildSearchPillBar({required bool isLight}) {
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 12, 16, 14),
-      child: Material(
-        color: Colors.transparent,
-        child: InkWell(
-          key: const Key('home_search_pill'),
-          borderRadius: BorderRadius.circular(999),
-          onTap: () {
-            HapticFeedback.selectionClick();
-            widget.onNavigate('search');
-          },
-          child: Container(
-            height: 50,
-            padding: const EdgeInsets.fromLTRB(6, 6, 16, 6),
-            decoration: BoxDecoration(
-              color: isLight ? Colors.white : const Color(0xFF18191F),
-              borderRadius: BorderRadius.circular(999),
-              border: Border.all(
-                color: isLight
-                    ? AppTheme.borderSubtle(true)
-                    : Colors.white.withValues(alpha: 0.08),
-              ),
-            ),
-            child: Row(
-              children: [
-                Container(
-                  width: 38,
-                  height: 38,
-                  decoration: BoxDecoration(
-                    color: isLight ? const Color(0xFF0F172A) : Colors.white,
-                    shape: BoxShape.circle,
-                  ),
-                  child: Icon(
-                    Icons.search_rounded,
-                    color: isLight ? Colors.white : const Color(0xFF0A0B0F),
-                    size: 20,
-                  ),
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Text(
-                    'Search songs, artists & albums',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      color: isLight
-                          ? AppTheme.lightMuted
-                          : Colors.white.withValues(alpha: 0.56),
-                      fontSize: 13.5,
-                      fontWeight: FontWeight.w500,
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-
-  Widget _buildFeaturedCarousel({
-    required List<_FeaturedMixCard> featuredCards,
     required PlayerProvider player,
     required LibraryProvider library,
+    required Track? track,
+    required List<Track> carouselTracks,
     required Color accent,
-    required bool isLight,
-    required double carouselHeight,
+    required Color contrastInk,
+    required double topPad,
   }) {
-    if (featuredCards.isEmpty) {
-      return Container(
-        height: carouselHeight,
-        margin: const EdgeInsets.symmetric(horizontal: 24),
-        padding: const EdgeInsets.all(24),
-        decoration: BoxDecoration(
-          color: isLight ? Colors.white : const Color(0xFF14161D),
-          borderRadius: BorderRadius.circular(24),
-          border: Border.all(color: AppTheme.borderSubtle(isLight)),
-        ),
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            Icon(Icons.offline_bolt_rounded, size: 36, color: accent),
-            const SizedBox(height: 12),
-            Text(
-              'No offline tracks saved yet',
-              style: TextStyle(
-                color: AppTheme.textPrimary(isLight),
-                fontSize: 17,
-                fontWeight: FontWeight.w800,
-              ),
-            ),
-            const SizedBox(height: 6),
-            Text(
-              'Download songs or save tracks into Music/My Music to play them offline.',
-              textAlign: TextAlign.center,
-              style: TextStyle(color: AppTheme.textMuted(isLight), fontSize: 12.5),
-            ),
-            const SizedBox(height: 14),
-            ElevatedButton(
-              style: ElevatedButton.styleFrom(
-                backgroundColor: isLight ? const Color(0xFF0F172A) : Colors.white,
-                foregroundColor: isLight ? Colors.white : const Color(0xFF0A0B0F),
-                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(999)),
-              ),
-              onPressed: () => library.setContentFilter('music'),
-              child: const Text('Browse Music', style: TextStyle(fontWeight: FontWeight.w800)),
-            ),
-          ],
-        ),
-      );
-    }
+    final isPlayingHero =
+        track != null && player.currentTrack?.id == track.id && player.isPlaying;
+    final topArtist = _topActivityArtist(library);
+    final tagline = library.isOfflineFilter
+        ? 'OFFLINE HI-FI · MUSIC/MY MUSIC'
+        : (topArtist != null && topArtist.isNotEmpty
+            ? 'DAILY MIX · INSPIRED BY ${topArtist.toUpperCase()}'
+            : 'LATE NIGHT VIBES · AUTOMIX');
+    final heroHeight = math.max(368.0, MediaQuery.sizeOf(context).height * 0.44) + topPad;
 
     return RepaintBoundary(
       child: SizedBox(
-        height: carouselHeight,
-        child: NotificationListener<ScrollNotification>(
-          onNotification: (n) {
-            if (n is ScrollStartNotification) {
-              _userInteracting = true;
-              _pauseAutoScroll();
-            } else if (n is ScrollEndNotification) {
-              _userInteracting = false;
-            }
-            return false;
-          },
-          child: PageView.builder(
-            controller: _carouselCtrl,
-            itemCount: featuredCards.length,
-            clipBehavior: Clip.none,
-            onPageChanged: (i) => _onSelectCarouselIndex(i, featuredCards),
-            itemBuilder: (ctx, i) {
-              final card = featuredCards[i];
-              final isCenter = i == _carouselIndex;
-              final isPlayingCard = _isCardPlaying(card, player);
-
-              final cardWidget = Container(
-                margin: const EdgeInsets.symmetric(horizontal: 6),
+        width: double.infinity,
+        height: heroHeight,
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            if (track != null && track.thumb.isNotEmpty)
+              ThumbImage(
+                url: track.thumb,
+                size: 512,
+                preferMaxRes: true,
+                cropLetterbox: false,
+              )
+            else
+              Container(
                 decoration: BoxDecoration(
-                  borderRadius: BorderRadius.circular(24),
-                  color: const Color(0xFF141720),
-                  border: Border.all(
-                    color: Colors.white.withValues(alpha: isCenter ? 0.14 : 0.06),
-                  ),
-                  boxShadow: isCenter
-                      ? [
-                          BoxShadow(
-                            color: Colors.black.withValues(alpha: 0.48),
-                            blurRadius: 24,
-                            offset: const Offset(0, 10),
-                          ),
-                        ]
-                      : null,
-                ),
-                child: ClipRRect(
-                  borderRadius: BorderRadius.circular(23),
-                  child: Stack(
-                    fit: StackFit.expand,
-                    children: [
-                      if (card.thumb.isNotEmpty)
-                        ThumbImage(
-                          url: card.thumb,
-                          size: 512,
-                          preferMaxRes: true,
-                          cropLetterbox: false,
-                        )
-                      else
-                        Container(
-                          decoration: BoxDecoration(
-                            gradient: LinearGradient(
-                              begin: Alignment.topLeft,
-                              end: Alignment.bottomRight,
-                              colors: [
-                                accent.withValues(alpha: 0.55),
-                                const Color(0xFF10131C),
-                              ],
-                            ),
-                          ),
-                        ),
-
-                      // Smooth dark gradient scrim from top-subtle to deep lower legibility
-                      const DecoratedBox(
-                        decoration: BoxDecoration(
-                          gradient: LinearGradient(
-                            begin: Alignment.topCenter,
-                            end: Alignment.bottomCenter,
-                            colors: [
-                              Color(0x28000000),
-                              Color(0x2E07090E),
-                              Color(0xBF0A0B0F),
-                              Color(0xF5090A0E),
-                            ],
-                            stops: [0.0, 0.36, 0.68, 1.0],
-                          ),
-                        ),
-                      ),
-
-                      // Top-left frosted badge
-                      Positioned(
-                        top: 14,
-                        left: 14,
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 5),
-                          decoration: BoxDecoration(
-                            color: Colors.black.withValues(alpha: 0.42),
-                            borderRadius: BorderRadius.circular(999),
-                            border: Border.all(color: Colors.white.withValues(alpha: 0.16)),
-                          ),
-                          child: Text(
-                            card.badge,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(
-                              color: Colors.white,
-                              fontSize: 11,
-                              fontWeight: FontWeight.w600,
-                            ),
-                          ),
-                        ),
-                      ),
-
-                      // Lower text stack + creator/track-count + crisp white Play pill
-                      Positioned(
-                        left: 16,
-                        right: 16,
-                        bottom: 16,
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Text(
-                              card.category,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(
-                                color: Colors.white.withValues(alpha: 0.72),
-                                fontSize: 10,
-                                fontWeight: FontWeight.w700,
-                                letterSpacing: 1.0,
-                              ),
-                            ),
-                            const SizedBox(height: 3),
-                            Text(
-                              card.title,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(
-                                color: Colors.white,
-                                fontSize: 19,
-                                fontWeight: FontWeight.w800,
-                                letterSpacing: -0.3,
-                              ),
-                            ),
-                            const SizedBox(height: 4),
-                            Text(
-                              card.description,
-                              maxLines: 2,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(
-                                color: Colors.white.withValues(alpha: 0.70),
-                                fontSize: 11,
-                                height: 1.3,
-                              ),
-                            ),
-                            const SizedBox(height: 12),
-                            Row(
-                              children: [
-                                Expanded(
-                                  child: Row(
-                                    children: [
-                                      ClipOval(
-                                        child: SizedBox(
-                                          width: 24,
-                                          height: 24,
-                                          child: card.creatorThumb.isNotEmpty
-                                              ? ThumbImage(
-                                                  url: card.creatorThumb,
-                                                  size: 48,
-                                                  width: 24,
-                                                  height: 24,
-                                                )
-                                              : Container(
-                                                  color: accent.withValues(alpha: 0.35),
-                                                  child: const Icon(Icons.music_note_rounded, color: Colors.white, size: 13),
-                                                ),
-                                        ),
-                                      ),
-                                      const SizedBox(width: 8),
-                                      Flexible(
-                                        child: Text(
-                                          '${card.creator} • ${card.trackCount} Tracks',
-                                          maxLines: 1,
-                                          overflow: TextOverflow.ellipsis,
-                                          style: TextStyle(
-                                            color: Colors.white.withValues(alpha: 0.90),
-                                            fontSize: 11.5,
-                                            fontWeight: FontWeight.w600,
-                                          ),
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                                const SizedBox(width: 10),
-                                Material(
-                                  color: Colors.white,
-                                  borderRadius: BorderRadius.circular(999),
-                                  child: InkWell(
-                                    key: isCenter ? const Key('featured_play_button') : null,
-                                    borderRadius: BorderRadius.circular(999),
-                                    onTap: () {
-                                      _pauseAutoScroll();
-                                      HapticFeedback.selectionClick();
-                                      unawaited(_playOrToggleFeaturedCard(card, player));
-                                    },
-                                    child: Padding(
-                                      padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 8),
-                                      child: Text(
-                                        isPlayingCard ? 'Pause' : 'Play',
-                                        style: const TextStyle(
-                                          color: Color(0xFF0A0B0F),
-                                          fontSize: 12.5,
-                                          fontWeight: FontWeight.w800,
-                                        ),
-                                      ),
-                                    ),
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ],
-                        ),
-                      ),
-                    ],
+                  gradient: LinearGradient(
+                    colors: [accent.withValues(alpha: 0.45), AppTheme.bg],
+                    begin: Alignment.topCenter,
+                    end: Alignment.bottomCenter,
                   ),
                 ),
-              );
+              ),
 
-              return GestureDetector(
-                key: ValueKey('featured-card-${card.id}'),
-                onTap: () {
-                  _pauseAutoScroll();
-                  if (isCenter) {
-                    if (card.kind == 'playlist' && card.browseId != null && card.browseId!.isNotEmpty) {
-                      widget.onOpenYtPlaylist(card.browseId!);
-                    } else if (card.kind == 'album' && card.browseId != null && card.browseId!.isNotEmpty) {
-                      widget.onOpenAlbum(card.browseId!);
-                    } else {
-                      unawaited(_playOrToggleFeaturedCard(card, player));
-                    }
-                  } else {
-                    _onSelectCarouselIndex(i, featuredCards);
-                  }
-                },
-                child: AnimatedBuilder(
-                  animation: _carouselCtrl,
-                  child: cardWidget,
-                  builder: (_, child) {
-                    double page = _carouselIndex.toDouble();
-                    if (_carouselCtrl.hasClients &&
-                        _carouselCtrl.position.haveDimensions) {
-                      page = _carouselCtrl.page ?? page;
-                    }
-                    final dist = (page - i).abs().clamp(0.0, 1.0);
-                    final scale = 1.0 - 0.11 * dist;
-                    final opacity = 1.0 - 0.44 * dist;
-                    return Transform.scale(
-                      scale: scale,
-                      child: Opacity(opacity: opacity, child: child),
-                    );
-                  },
+            // Smooth bottom darkened scrim + song color glow
+            AnimatedContainer(
+              duration: AppTheme.themeTransitionDuration,
+              curve: Curves.easeOutCubic,
+              decoration: BoxDecoration(
+                gradient: LinearGradient(
+                  begin: Alignment.topCenter,
+                  end: Alignment.bottomCenter,
+                  colors: [
+                    Colors.black.withValues(alpha: 0.34),
+                    Colors.black.withValues(alpha: 0.16),
+                    accent.withValues(alpha: 0.22),
+                    const Color(0xFF07090E).withValues(alpha: 0.94),
+                  ],
+                  stops: const [0.0, 0.38, 0.68, 1.0],
                 ),
-              );
-            },
-          ),
-        ),
-      ),
-    );
-  }
-
-  Widget _buildRecentlyPlayedHeader({
-    required int featuredCount,
-    required bool isLight,
-  }) {
-    final dotColorActive = isLight ? const Color(0xFF0F172A) : Colors.white;
-    final dotColorInactive = isLight
-        ? Colors.black.withValues(alpha: 0.22)
-        : Colors.white.withValues(alpha: 0.28);
-
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 14, 16, 10),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.center,
-        children: [
-          Flexible(
-            flex: 3,
-            fit: FlexFit.tight,
-            child: Text(
-              'Recently Played',
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                color: AppTheme.textPrimary(isLight),
-                fontSize: 15,
-                fontWeight: FontWeight.w600,
-                letterSpacing: -0.2,
               ),
             ),
-          ),
-          if (featuredCount > 1)
-            Flexible(
-              flex: 3,
-              fit: FlexFit.tight,
-              child: Center(
-                child: SingleChildScrollView(
-                  scrollDirection: Axis.horizontal,
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: List.generate(featuredCount, (i) {
-                      final active = i == _carouselIndex;
-                      return GestureDetector(
-                        onTap: () {
-                          _pauseAutoScroll();
-                          if (_carouselCtrl.hasClients) {
-                            unawaited(
-                              _carouselCtrl.animateToPage(
-                                i,
-                                duration: const Duration(milliseconds: 360),
-                                curve: Curves.easeOutCubic,
-                              ),
-                            );
-                          }
-                        },
-                        child: AnimatedContainer(
-                          duration: const Duration(milliseconds: 220),
-                          curve: Curves.easeOutCubic,
-                          margin: const EdgeInsets.symmetric(horizontal: 2.5),
-                          width: active ? 20 : 5.5,
-                          height: 5.5,
-                          decoration: BoxDecoration(
-                            color: active ? dotColorActive : dotColorInactive,
-                            borderRadius: BorderRadius.circular(999),
-                          ),
-                        ),
-                      );
-                    }),
-                  ),
-                ),
-              ),
-            )
-          else
-            const Spacer(flex: 3),
-          Flexible(
-            flex: 2,
-            fit: FlexFit.tight,
-            child: Align(
-              alignment: Alignment.centerRight,
-              child: InkWell(
-                key: const Key('recently_played_see_all'),
-                borderRadius: BorderRadius.circular(999),
-                onTap: () => widget.onNavigate('recent'),
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
-                  child: FittedBox(
-                    fit: BoxFit.scaleDown,
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
+
+            // Top Overlaid Header: My Music wordmark + Music/Offline pills | Dynamic Island | Dark/Light button
+            Positioned(
+              top: topPad + 10,
+              left: 14,
+              right: 14,
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.center,
+                children: [
+                  Expanded(
+                    child: Wrap(
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      spacing: 6,
+                      runSpacing: 6,
                       children: [
-                        Text(
-                          'See all',
+                        const Text(
+                          'My Music',
                           style: TextStyle(
-                            color: AppTheme.textMuted(isLight),
-                            fontSize: 12,
-                            fontWeight: FontWeight.w600,
+                            color: Colors.white,
+                            fontSize: 17,
+                            fontWeight: FontWeight.w900,
+                            letterSpacing: -0.3,
                           ),
                         ),
-                        const SizedBox(width: 3),
-                        Icon(
-                          Icons.north_east_rounded,
-                          size: 13,
-                          color: AppTheme.textMuted(isLight),
+                        Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            _topFilterPill(
+                              label: 'Music',
+                              active: !library.isOfflineFilter,
+                              accent: accent,
+                              contrastInk: contrastInk,
+                              onTap: () => library.setContentFilter('music'),
+                            ),
+                            const SizedBox(width: 4),
+                            _topFilterPill(
+                              label: 'Offline',
+                              active: library.isOfflineFilter,
+                              accent: accent,
+                              contrastInk: contrastInk,
+                              onTap: () => library.setContentFilter('offline'),
+                            ),
+                          ],
                         ),
                       ],
                     ),
                   ),
-                ),
+                  const SizedBox(width: 6),
+                  if (player.isPlaying && player.currentTrack != null) ...[
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                      decoration: BoxDecoration(
+                        color: Colors.black.withValues(alpha: 0.68),
+                        borderRadius: BorderRadius.circular(999),
+                        border: Border.all(color: Colors.white.withValues(alpha: 0.20)),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          ClipOval(
+                            child: ThumbImage(
+                              url: player.currentTrack!.thumb,
+                              size: 18,
+                              width: 18,
+                              height: 18,
+                            ),
+                          ),
+                          const SizedBox(width: 5),
+                          _DynamicIslandBars(color: accent),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(width: 6),
+                  ],
+                  InkWell(
+                    borderRadius: BorderRadius.circular(999),
+                    onTap: () {
+                      HapticFeedback.selectionClick();
+                      unawaited(theme.toggleThemeMode());
+                    },
+                    child: Container(
+                      width: 34,
+                      height: 34,
+                      decoration: BoxDecoration(
+                        color: Colors.black.withValues(alpha: 0.42),
+                        shape: BoxShape.circle,
+                        border: Border.all(color: Colors.white.withValues(alpha: 0.26)),
+                      ),
+                      child: Icon(
+                        theme.isLightMode
+                            ? Icons.light_mode_rounded
+                            : Icons.dark_mode_rounded,
+                        color: Colors.white,
+                        size: 17,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 6),
+                  Tooltip(
+                    message: 'Account & Preferences',
+                    child: InkWell(
+                      key: const Key('home_settings_button'),
+                      borderRadius: BorderRadius.circular(999),
+                      onTap: () {
+                        HapticFeedback.selectionClick();
+                        widget.onNavigate('settings');
+                      },
+                      child: Container(
+                        width: 34,
+                        height: 34,
+                        decoration: BoxDecoration(
+                          color: Colors.black.withValues(alpha: 0.42),
+                          shape: BoxShape.circle,
+                          border: Border.all(color: Colors.white.withValues(alpha: 0.26)),
+                        ),
+                        child: const Icon(
+                          Icons.settings_rounded,
+                          color: Colors.white,
+                          size: 17,
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
               ),
             ),
-          ),
-        ],
-      ),
-    );
-  }
 
-  Widget _buildRecentlyPlayedStrip({
-    required List<Track> tracks,
-    required PlayerProvider player,
-    required LibraryProvider library,
-    required bool isLight,
-    required double tileSize,
-  }) {
-    if (tracks.isEmpty) {
-      return SizedBox(
-        height: tileSize,
-        child: Center(
-          child: Text(
-            library.isOfflineFilter
-                ? 'No offline songs in Music/My Music yet.'
-                : 'Play any song to build your Recently Played strip.',
-            style: TextStyle(color: AppTheme.textMuted(isLight), fontSize: 13),
-          ),
-        ),
-      );
-    }
-
-    return SizedBox(
-      height: tileSize,
-      child: ListView.separated(
-        key: const Key('recently_played_strip'),
-        scrollDirection: Axis.horizontal,
-        padding: const EdgeInsets.symmetric(horizontal: 16),
-        itemCount: tracks.length,
-        separatorBuilder: (_, _) => const SizedBox(width: 12),
-        itemBuilder: (ctx, i) {
-          final t = tracks[i];
-          final isCurrent = player.currentTrack?.id == t.id;
-          final isThisPlaying = isCurrent && player.isPlaying;
-          return SizedBox(
-            width: tileSize,
-            height: tileSize,
-            child: GestureDetector(
-              onTap: () {
-                if (isCurrent) {
-                  unawaited(player.togglePlay());
-                } else {
-                  unawaited(
-                    player.playTrack(
-                      t,
-                      queue: tracks,
-                      index: i,
-                      contextTitle: 'Recently Played',
+            // Bottom-left Hero Track Meta & PLAY NOW / PAUSE pill
+            Positioned(
+              left: 16,
+              right: 16,
+              bottom: 18,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    tagline,
+                    style: TextStyle(
+                      color: accent,
+                      fontSize: 11,
+                      fontWeight: FontWeight.w800,
+                      letterSpacing: 1.1,
                     ),
-                  );
-                }
-              },
-              onLongPress: () => _showItemContextSheet(
-                item: SpeedDialItem.fromTrack(t),
-                library: library,
-                player: player,
-                accent: Colors.white,
-                isLight: isLight,
-              ),
-              child: ClipRRect(
-                borderRadius: BorderRadius.circular(20),
-                child: Stack(
-                  fit: StackFit.expand,
-                  children: [
-                    ThumbImage(
-                      url: t.thumb,
-                      size: 220,
-                      preferMaxRes: true,
-                      cropLetterbox: true,
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    track?.title ?? 'My Music',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      color: Colors.white,
+                      fontSize: 24,
+                      fontWeight: FontWeight.w900,
+                      letterSpacing: -0.4,
                     ),
-                    Positioned(
-                      top: 0,
-                      right: 0,
-                      width: 66,
-                      height: 66,
-                      child: DecoratedBox(
-                        decoration: BoxDecoration(
-                          gradient: RadialGradient(
-                            center: Alignment.topRight,
-                            radius: 1.0,
-                            colors: [
-                              Colors.black.withValues(alpha: 0.36),
-                              Colors.transparent,
+                  ),
+                  const SizedBox(height: 3),
+                  Text(
+                    track != null
+                        ? '${track.artist}${(track.album?.isNotEmpty ?? false) ? ' · ${track.album}' : ''}'
+                        : 'Stream lossless audio or play offline songs',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      color: Colors.white.withValues(alpha: 0.80),
+                      fontSize: 13,
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  AnimatedContainer(
+                    duration: AppTheme.themeTransitionDuration,
+                    curve: Curves.easeOutCubic,
+                    decoration: BoxDecoration(
+                      color: accent,
+                      borderRadius: BorderRadius.circular(999),
+                      boxShadow: [
+                        BoxShadow(
+                          color: accent.withValues(alpha: 0.45),
+                          blurRadius: 18,
+                          offset: const Offset(0, 6),
+                        ),
+                      ],
+                    ),
+                    child: Material(
+                      color: Colors.transparent,
+                      child: InkWell(
+                        borderRadius: BorderRadius.circular(999),
+                        onTap: track == null
+                            ? null
+                            : () {
+                                if (player.currentTrack?.id == track.id) {
+                                  player.togglePlay();
+                                } else {
+                                  unawaited(
+                                    player.playTrack(
+                                      track,
+                                      queue: carouselTracks,
+                                      index: _carouselIndex,
+                                      contextTitle: 'Featured Carousel',
+                                    ),
+                                  );
+                                }
+                              },
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 20,
+                            vertical: 10,
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(
+                                isPlayingHero
+                                    ? Icons.pause_rounded
+                                    : Icons.play_arrow_rounded,
+                                color: contrastInk,
+                                size: 20,
+                              ),
+                              const SizedBox(width: 6),
+                              Text(
+                                isPlayingHero ? 'PAUSE' : 'PLAY NOW',
+                                style: TextStyle(
+                                  color: contrastInk,
+                                  fontSize: 12.5,
+                                  fontWeight: FontWeight.w900,
+                                  letterSpacing: 0.6,
+                                ),
+                              ),
                             ],
                           ),
                         ),
                       ),
                     ),
-                    Positioned(
-                      top: 10,
-                      right: 10,
-                      child: Container(
-                        width: 32,
-                        height: 32,
-                        decoration: const BoxDecoration(
-                          color: Colors.white,
-                          shape: BoxShape.circle,
-                          boxShadow: [
-                            BoxShadow(
-                              color: Color(0x45000000),
-                              blurRadius: 8,
-                              offset: Offset(0, 2),
-                            ),
-                          ],
-                        ),
-                        child: Icon(
-                          isThisPlaying ? Icons.pause_rounded : Icons.play_arrow_rounded,
-                          color: const Color(0xFF0A0B0F),
-                          size: 19,
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
+                  ),
+                ],
               ),
             ),
-          );
-        },
+          ],
+        ),
       ),
     );
   }
 
-  Widget _buildQuickAccessStrip({
-    required LibraryProvider library,
+  Widget _topFilterPill({
+    required String label,
+    required bool active,
     required Color accent,
     required Color contrastInk,
-    required bool isLight,
+    required VoidCallback onTap,
   }) {
-    Widget chip({
-      required String label,
-      required IconData icon,
-      required bool active,
-      required VoidCallback onTap,
-    }) {
-      return GestureDetector(
-        onTap: onTap,
-        child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
-          decoration: BoxDecoration(
-            color: active
-                ? accent
-                : (isLight ? Colors.white : Colors.white.withValues(alpha: 0.07)),
-            borderRadius: BorderRadius.circular(999),
-            border: Border.all(
-              color: active ? accent : AppTheme.borderSubtle(isLight),
-            ),
-          ),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(icon, size: 15, color: active ? contrastInk : AppTheme.textPrimary(isLight)),
-              const SizedBox(width: 6),
-              Text(
-                label,
-                style: TextStyle(
-                  color: active ? contrastInk : AppTheme.textPrimary(isLight),
-                  fontSize: 12,
-                  fontWeight: FontWeight.w700,
-                ),
-              ),
-            ],
+    return GestureDetector(
+      onTap: onTap,
+      child: AnimatedContainer(
+        duration: AppTheme.themeTransitionDuration,
+        curve: Curves.easeOutCubic,
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+        decoration: BoxDecoration(
+          color: active ? accent : Colors.black.withValues(alpha: 0.36),
+          borderRadius: BorderRadius.circular(999),
+          border: Border.all(
+            color: active ? Colors.transparent : Colors.white.withValues(alpha: 0.22),
           ),
         ),
-      );
-    }
-
-    return SizedBox(
-      height: 36,
-      child: ListView(
-        scrollDirection: Axis.horizontal,
-        padding: const EdgeInsets.symmetric(horizontal: 14),
-        children: [
-          chip(
-            label: 'Music',
-            icon: Icons.music_note_rounded,
-            active: !library.isOfflineFilter,
-            onTap: () => library.setContentFilter('music'),
-          ),
-          const SizedBox(width: 8),
-          chip(
-            label: 'Offline',
-            icon: Icons.offline_pin_rounded,
-            active: library.isOfflineFilter,
-            onTap: () => library.setContentFilter('offline'),
-          ),
-          const SizedBox(width: 8),
-          chip(
-            label: 'Discover',
-            icon: Icons.auto_awesome_rounded,
-            active: false,
-            onTap: () => widget.onNavigate('new'),
-          ),
-          const SizedBox(width: 8),
-          chip(
-            label: 'Library',
-            icon: Icons.library_music_rounded,
-            active: false,
-            onTap: () => widget.onNavigate('library'),
-          ),
-          const SizedBox(width: 8),
-          chip(
-            label: 'Downloads',
-            icon: Icons.download_done_rounded,
-            active: false,
-            onTap: () => widget.onNavigate('downloads'),
-          ),
-          const SizedBox(width: 8),
-          chip(
-            label: 'Stats',
-            icon: Icons.bar_chart_rounded,
-            active: false,
-            onTap: () => widget.onNavigate('stats'),
-          ),
-        ],
-      ),
-    );
-  }
-
-  void _openActivityHubSheet(
-    BuildContext context,
-    LibraryProvider library,
-    ThemeProvider theme,
-    Color accent,
-    bool isLight,
-  ) {
-    final update = _updater.availableRelease;
-    final cloudSavedCount = _storage.getCloudSavedTracks().length;
-    showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: isLight ? Colors.white : const Color(0xFF14161D),
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
-      ),
-      builder: (ctx) => SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(18, 14, 18, 18),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                children: [
-                  Expanded(
-                    child: Text(
-                      'My Music Hub',
-                      style: TextStyle(
-                        color: AppTheme.textPrimary(isLight),
-                        fontSize: 18,
-                        fontWeight: FontWeight.w800,
-                      ),
-                    ),
-                  ),
-                  IconButton(
-                    icon: Icon(
-                      isLight ? Icons.light_mode_rounded : Icons.dark_mode_rounded,
-                      color: AppTheme.textPrimary(isLight),
-                    ),
-                    tooltip: 'Toggle Dark / Light Theme',
-                    onPressed: () {
-                      Navigator.pop(ctx);
-                      unawaited(theme.toggleThemeMode());
-                    },
-                  ),
-                ],
-              ),
-              const SizedBox(height: 8),
-              Row(
-                children: [
-                  Expanded(
-                    child: OutlinedButton(
-                      style: OutlinedButton.styleFrom(
-                        backgroundColor: !library.isOfflineFilter ? accent.withValues(alpha: 0.16) : null,
-                        side: BorderSide(color: !library.isOfflineFilter ? accent : AppTheme.borderSubtle(isLight)),
-                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                      ),
-                      onPressed: () {
-                        library.setContentFilter('music');
-                        Navigator.pop(ctx);
-                      },
-                      child: Text(
-                        'Music (Online)',
-                        style: TextStyle(color: AppTheme.textPrimary(isLight), fontWeight: FontWeight.w700),
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: OutlinedButton(
-                      style: OutlinedButton.styleFrom(
-                        backgroundColor: library.isOfflineFilter ? accent.withValues(alpha: 0.16) : null,
-                        side: BorderSide(color: library.isOfflineFilter ? accent : AppTheme.borderSubtle(isLight)),
-                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                      ),
-                      onPressed: () {
-                        library.setContentFilter('offline');
-                        Navigator.pop(ctx);
-                      },
-                      child: Text(
-                        'Offline (${library.downloaded.length})',
-                        style: TextStyle(color: AppTheme.textPrimary(isLight), fontWeight: FontWeight.w700),
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-              if (update != null) ...[
-                const SizedBox(height: 10),
-                Container(
-                  padding: const EdgeInsets.all(12),
-                  decoration: BoxDecoration(
-                    color: accent.withValues(alpha: 0.14),
-                    borderRadius: BorderRadius.circular(14),
-                    border: Border.all(color: accent.withValues(alpha: 0.4)),
-                  ),
-                  child: Row(
-                    children: [
-                      Icon(Icons.system_update_rounded, color: accent),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: Text(
-                          'Update v${update.version} available',
-                          style: TextStyle(color: AppTheme.textPrimary(isLight), fontWeight: FontWeight.w700),
-                        ),
-                      ),
-                      TextButton(
-                        onPressed: () {
-                          Navigator.pop(ctx);
-                          widget.onNavigate('settings');
-                        },
-                        child: const Text('View'),
-                      ),
-                    ],
-                  ),
-                ),
-              ],
-              const SizedBox(height: 10),
-              ListTile(
-                dense: true,
-                leading: Icon(Icons.library_music_rounded, color: AppTheme.textPrimary(isLight)),
-                title: Text('Library & Playlists', style: TextStyle(color: AppTheme.textPrimary(isLight), fontWeight: FontWeight.w600)),
-                onTap: () { Navigator.pop(ctx); widget.onNavigate('library'); },
-              ),
-              ListTile(
-                dense: true,
-                leading: Icon(Icons.auto_awesome_rounded, color: AppTheme.textPrimary(isLight)),
-                title: Text('New & Discover', style: TextStyle(color: AppTheme.textPrimary(isLight), fontWeight: FontWeight.w600)),
-                onTap: () { Navigator.pop(ctx); widget.onNavigate('new'); },
-              ),
-              ListTile(
-                dense: true,
-                leading: Icon(Icons.download_done_rounded, color: AppTheme.textPrimary(isLight)),
-                title: Text(
-                  cloudSavedCount > 0 ? 'Downloads & Cloud Saved ($cloudSavedCount)' : 'Downloads',
-                  style: TextStyle(color: AppTheme.textPrimary(isLight), fontWeight: FontWeight.w600),
-                ),
-                onTap: () { Navigator.pop(ctx); widget.onNavigate('downloads'); },
-              ),
-              ListTile(
-                dense: true,
-                leading: Icon(Icons.favorite_rounded, color: AppTheme.textPrimary(isLight)),
-                title: Text('Liked Songs (${library.favorites.length})', style: TextStyle(color: AppTheme.textPrimary(isLight), fontWeight: FontWeight.w600)),
-                onTap: () { Navigator.pop(ctx); widget.onNavigate('liked'); },
-              ),
-              ListTile(
-                dense: true,
-                leading: Icon(Icons.bar_chart_rounded, color: AppTheme.textPrimary(isLight)),
-                title: Text('Listening Stats', style: TextStyle(color: AppTheme.textPrimary(isLight), fontWeight: FontWeight.w600)),
-                onTap: () { Navigator.pop(ctx); widget.onNavigate('stats'); },
-              ),
-              ListTile(
-                dense: true,
-                leading: Icon(Icons.settings_rounded, color: AppTheme.textPrimary(isLight)),
-                title: Text('Settings & Account', style: TextStyle(color: AppTheme.textPrimary(isLight), fontWeight: FontWeight.w600)),
-                onTap: () { Navigator.pop(ctx); widget.onNavigate('settings'); },
-              ),
-            ],
+        child: Text(
+          label,
+          style: TextStyle(
+            color: active ? contrastInk : Colors.white,
+            fontSize: 11,
+            fontWeight: FontWeight.w800,
           ),
         ),
       ),

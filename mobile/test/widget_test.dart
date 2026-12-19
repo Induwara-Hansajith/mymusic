@@ -21,11 +21,10 @@ import 'package:mymusic_mobile/services/audio_player_service.dart';
 import 'package:mymusic_mobile/services/media_handler.dart';
 import 'package:mymusic_mobile/services/storage_service.dart';
 import 'package:mymusic_mobile/services/ytm_innertube_service.dart';
-import 'package:mymusic_mobile/ui/screens/library_screen.dart';
-import 'package:mymusic_mobile/ui/screens/main_screen.dart';
 import 'package:mymusic_mobile/ui/screens/settings_screen.dart';
 import 'package:mymusic_mobile/ui/widgets/dynamic_lyrics_studio_v5.dart';
 import 'package:mymusic_mobile/ui/widgets/loading_splash_overlay.dart';
+import 'package:mymusic_mobile/ui/widgets/mini_player.dart';
 import 'package:mymusic_mobile/ui/widgets/now_playing_sheet.dart';
 
 class _PassthroughHttpOverrides extends HttpOverrides {}
@@ -274,26 +273,24 @@ void main() {
     expect(find.byType(MyMusicApp), findsOneWidget);
   });
 
-  testWidgets('Home excludes 3-tab bottom bar, Bell Hub opens Library, and Profile Avatar opens Settings', (WidgetTester tester) async {
+  testWidgets('Bottom navigation shows 3 tabs (Home, New, Library) + detached Search, and Library opens Settings', (WidgetTester tester) async {
     await StorageService().patchSettings({'lyricsStyle': 'unsupported-desktop-style'});
 
     await tester.pumpWidget(const MyMusicApp());
     await tester.pump();
 
-    expect(find.byType(FloatingPlaybackCapsule), findsOneWidget);
-    expect(find.byKey(const Key('home_search_pill')), findsOneWidget);
-    expect(find.byKey(const Key('detached_search_button')), findsNothing);
-    expect(find.text('Home'), findsNothing);
+    expect(find.text('Home'), findsWidgets);
+    expect(find.text('New'), findsOneWidget);
+    expect(find.text('Library'), findsOneWidget);
+    expect(find.byKey(const Key('detached_search_button')), findsOneWidget);
+    expect(find.text('Stats'), findsNothing);
     expect(find.text('Settings'), findsNothing);
 
-    await tester.tap(find.byKey(const Key('home_bell_button')));
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 350));
-    await tester.tap(find.text('Library & Playlists'));
+    await tester.tap(find.text('Library'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 350));
     expect(find.text('Liked Songs'), findsOneWidget);
-    expect(find.descendant(of: find.byType(LibraryScreen), matching: find.text('Recently Played')), findsOneWidget);
+    expect(find.text('Recently Played'), findsOneWidget);
     expect(find.text('Downloads'), findsWidgets);
     expect(find.text('YOUR PLAYLISTS (0)'), findsOneWidget);
 
@@ -319,8 +316,8 @@ void main() {
     await tester.pumpWidget(const MyMusicApp());
     await tester.pump();
 
-    // Open NowPlayingSheet via FloatingPlaybackCapsule tap
-    await tester.tapAt(Offset(tester.getRect(find.byType(FloatingPlaybackCapsule)).left + 8, tester.getRect(find.byType(FloatingPlaybackCapsule)).center.dy));
+    // Open NowPlayingSheet via MiniPlayer tap
+    await tester.tap(find.byType(MiniPlayer));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 400));
     expect(find.byType(NowPlayingSheet), findsOneWidget);
@@ -355,7 +352,7 @@ void main() {
     await tester.pumpWidget(const MyMusicApp());
     await tester.pump();
 
-    await tester.tapAt(Offset(tester.getRect(find.byType(FloatingPlaybackCapsule)).left + 8, tester.getRect(find.byType(FloatingPlaybackCapsule)).center.dy));
+    await tester.tap(find.byType(MiniPlayer));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 350));
     expect(keepAwakeCalls, isEmpty);
@@ -406,12 +403,15 @@ void main() {
 
     expect(AudioPlayerService().currentTrack?.id, 'yt:resume_1');
     expect(AudioPlayerService().pendingResumePosition, const Duration(seconds: 84));
+    expect(
+      find.descendant(of: find.byType(MiniPlayer), matching: find.text('Midnight Drive')),
+      findsOneWidget,
+    );
     expect(find.text('You may also like'), findsOneWidget);
 
-    await tester.tapAt(Offset(tester.getRect(find.byType(FloatingPlaybackCapsule)).left + 8, tester.getRect(find.byType(FloatingPlaybackCapsule)).center.dy));
+    await tester.tap(find.byType(MiniPlayer));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 400));
-    expect(find.descendant(of: find.byType(NowPlayingSheet), matching: find.text('Midnight Drive')), findsWidgets);
     expect(find.text('1:24'), findsOneWidget);
 
     await StorageService().clearPlaybackSession();
@@ -533,7 +533,7 @@ void main() {
     }, _PassthroughHttpOverrides());
   });
 
-  testWidgets('Notification panel Like action stays synced with NowPlayingSheet favorite button',
+  testWidgets('Notification panel Like action stays synced with MiniPlayer favorite button',
       (WidgetTester tester) async {
     await tester.pumpWidget(const MyMusicApp());
     await tester.pump();
@@ -546,8 +546,9 @@ void main() {
       MediaNotificationBridge.debugLatestPlaybackState?.controls[3].androidIcon,
       'drawable/ic_action_favorite_border',
     );
+    expect(find.byIcon(Icons.favorite_border_rounded), findsWidgets);
 
-    // Tapping Like from notification panel updates storage & notification icon
+    // Tapping Like from notification panel updates storage, notification icon, and in-app UI
     await AudioPlayerService().toggleCurrentTrackFavorite();
     await tester.pump(const Duration(milliseconds: 50));
     expect(StorageService().isFavorite(track.id), isTrue);
@@ -557,8 +558,8 @@ void main() {
       'drawable/ic_action_favorite',
     );
 
-    // Open NowPlayingSheet via FloatingPlaybackCapsule and tap Like back off -> updates notification button back to Like
-    await tester.tapAt(Offset(tester.getRect(find.byType(FloatingPlaybackCapsule)).left + 8, tester.getRect(find.byType(FloatingPlaybackCapsule)).center.dy));
+    // Open NowPlayingSheet and tap Like back off -> updates notification button back to Like
+    await tester.tap(find.byType(MiniPlayer));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 400));
     await tester.tap(
@@ -598,7 +599,10 @@ void main() {
       '${track.artist} • ♪ Shadows fade away',
     );
 
-    await tester.tap(find.byKey(const Key('home_settings_button')));
+    await tester.tap(find.text('Library'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.tap(find.byTooltip('Settings'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 350));
 
@@ -624,7 +628,10 @@ void main() {
     await tester.pumpWidget(const MyMusicApp());
     await tester.pump();
 
-    await tester.tap(find.byKey(const Key('home_settings_button')));
+    await tester.tap(find.text('Library'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.tap(find.byTooltip('Settings'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 350));
 
@@ -653,7 +660,7 @@ void main() {
     expect(s['preCacheCount'], 10);
   });
 
-  testWidgets('All mobile views render at 360x780 @ 1.25x scale with zero RenderFlex overflows',
+  testWidgets('All 5 tabs render at 360x780 @ 1.25x scale with zero RenderFlex overflows',
       (WidgetTester tester) async {
     tester.view.physicalSize = const Size(360, 780);
     tester.view.devicePixelRatio = 1.0;
@@ -685,28 +692,15 @@ void main() {
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 400));
 
-      // Open Bell Hub -> Library
-      await tester.tap(find.byKey(const Key('home_bell_button')));
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 300));
-      await tester.tap(find.text('Library & Playlists'));
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 350));
-
-      // Open Settings via Library gear
+      for (final tab in ['New', 'Library']) {
+        await tester.tap(find.text(tab).first);
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 350));
+      }
       await tester.tap(find.byTooltip('Settings'));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 350));
-
-      // Return to Home and open Search via Search Pill
-      await tester.tap(find.byIcon(Icons.arrow_back_ios_new_rounded));
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 250));
-      await tester.tap(find.byIcon(Icons.arrow_back_ios_new_rounded));
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 250));
-
-      await tester.tap(find.byKey(const Key('home_search_pill')));
+      await tester.tap(find.byKey(const Key('detached_search_button')));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 350));
     } finally {
@@ -731,10 +725,7 @@ void main() {
     await tester.pump(const Duration(milliseconds: 450));
     expect(find.byType(LoadingSplashOverlay), findsNothing);
 
-    await tester.tap(find.byKey(const Key('home_bell_button')));
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 300));
-    await tester.tap(find.text('Library & Playlists'));
+    await tester.tap(find.text('Library'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 350));
   });
@@ -868,8 +859,8 @@ void main() {
       ),
     );
 
-    // Open NowPlayingSheet via FloatingPlaybackCapsule
-    await tester.tapAt(Offset(tester.getRect(find.byType(FloatingPlaybackCapsule)).left + 8, tester.getRect(find.byType(FloatingPlaybackCapsule)).center.dy));
+    // Open NowPlayingSheet via MiniPlayer
+    await tester.tap(find.byType(MiniPlayer));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 450));
     expect(find.byType(NowPlayingSheet), findsOneWidget);
@@ -886,7 +877,10 @@ void main() {
     await tester.pump(const Duration(milliseconds: 450));
 
     // Verify Discord Rich Presence Application ID controls in Settings
-    await tester.tap(find.byKey(const Key('home_settings_button')));
+    await tester.tap(find.text('Library'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.tap(find.byTooltip('Settings'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 350));
 
@@ -961,7 +955,7 @@ void main() {
     );
 
     // 1. Default Liquid Glass UI shows Studio v5 & DynamicLyricsStageV5
-    await tester.tapAt(Offset(tester.getRect(find.byType(FloatingPlaybackCapsule)).left + 8, tester.getRect(find.byType(FloatingPlaybackCapsule)).center.dy));
+    await tester.tap(find.descendant(of: find.byType(MiniPlayer), matching: find.text(track.title)));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 450));
     expect(find.byType(NowPlayingSheet), findsOneWidget);
@@ -976,8 +970,13 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 450));
 
-    // Verify Settings renders cleanly at 360x780 in Liquid Glass UI
-    await tester.tap(find.byKey(const Key('home_settings_button')));
+    // Verify all 3 primary tabs + Settings render cleanly at 360x780 in Liquid Glass UI
+    for (final tab in ['New', 'Library']) {
+      await tester.tap(find.text(tab).first);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+    }
+    await tester.tap(find.byTooltip('Settings'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
 
@@ -1018,9 +1017,7 @@ void main() {
     );
 
     // 3. Re-open NowPlayingSheet Lyrics in Legacy Mode: DynamicLyricsStageV5 must NOT appear
-    ScaffoldMessenger.of(tester.element(find.byType(SettingsScreen))).removeCurrentSnackBar();
-    await tester.pump();
-    await tester.tapAt(Offset(tester.getRect(find.byType(FloatingPlaybackCapsule)).left + 8, tester.getRect(find.byType(FloatingPlaybackCapsule)).center.dy));
+    await tester.tap(find.descendant(of: find.byType(MiniPlayer), matching: find.text(track.title)));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 450));
     expect(find.byType(NowPlayingSheet), findsOneWidget);
@@ -1043,8 +1040,13 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
 
-    // Re-open Settings in Legacy Mode via Profile Avatar
-    await tester.tap(find.byKey(const Key('home_settings_button')));
+    // Verify all 3 primary tabs + Settings render cleanly at 360x780 in Legacy Mode
+    for (final tab in ['Home', 'New', 'Library']) {
+      await tester.tap(find.text(tab).last);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+    }
+    await tester.tap(find.byTooltip('Settings'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
 
