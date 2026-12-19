@@ -1,6 +1,5 @@
 import 'dart:async';
 import 'dart:math' as math;
-import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
@@ -14,6 +13,30 @@ import '../../services/storage_service.dart';
 import '../../services/youtube_service.dart';
 import '../theme.dart';
 import '../widgets/thumb_image.dart';
+
+class _HeroShowcaseItem {
+  final String id;
+  final String kind; // 'song' | 'video' | 'playlist' | 'album'
+  final String tagline;
+  final String title;
+  final String subtitle;
+  final String thumb;
+  final Track? track;
+  final YtmAlbum? album;
+  final YtmPlaylistRef? playlist;
+
+  const _HeroShowcaseItem({
+    required this.id,
+    required this.kind,
+    required this.tagline,
+    required this.title,
+    required this.subtitle,
+    required this.thumb,
+    this.track,
+    this.album,
+    this.playlist,
+  });
+}
 
 class HomeScreen extends StatefulWidget {
   final void Function(String view) onNavigate;
@@ -40,9 +63,9 @@ class _HomeScreenState extends State<HomeScreen> {
   final YoutubeService _yt = YoutubeService();
   final ScrollController _scrollCtrl = ScrollController();
 
-  late PageController _carouselCtrl;
   int _carouselIndex = 0;
-  String? _lastSyncedTrackId;
+  List<_HeroShowcaseItem> _heroSnapshot = const [];
+  String _heroSnapshotKey = '';
 
   List<YtmHomeChip> _ytmChips = [];
   List<YtmHomeShelf> _ytmShelves = [];
@@ -137,7 +160,7 @@ class _HomeScreenState extends State<HomeScreen> {
 
   void _startAutoScrollTimer() {
     _autoScrollTimer?.cancel();
-    _autoScrollTimer = Timer.periodic(const Duration(seconds: 5), (_) {
+    _autoScrollTimer = Timer.periodic(const Duration(seconds: 6), (_) {
       if (!mounted) return;
       final isCurrentRoute = ModalRoute.of(context)?.isCurrent ?? true;
       if (!isCurrentRoute || _userInteracting || DateTime.now().isBefore(_autoScrollPausedUntil)) {
@@ -146,22 +169,17 @@ class _HomeScreenState extends State<HomeScreen> {
       final today = _todayKey();
       if (_dailyDateKey.isNotEmpty && _dailyDateKey != today) {
         _dailyDateKey = today;
+        _heroSnapshotKey = '';
         unawaited(_loadOnlineSuggestions());
       }
-      if (!_carouselCtrl.hasClients) return;
-      final library = context.read<LibraryProvider>();
+      if (_heroSnapshot.length <= 1) return;
+      final nextIdx = (_carouselIndex + 1) % _heroSnapshot.length;
+      setState(() => _carouselIndex = nextIdx);
       final player = context.read<PlayerProvider>();
-      final tracks = _buildTracksList(player, library);
-      final count = math.min(tracks.length, 8);
-      if (count <= 1) return;
-      final nextIdx = (_carouselIndex + 1) % count;
-      unawaited(
-        _carouselCtrl.animateToPage(
-          nextIdx,
-          duration: const Duration(milliseconds: 520),
-          curve: Curves.easeOutCubic,
-        ),
-      );
+      final theme = context.read<ThemeProvider>();
+      if (player.currentTrack == null) {
+        unawaited(theme.applyAccentFromThumb(_heroSnapshot[nextIdx].thumb));
+      }
     });
   }
 
@@ -169,7 +187,6 @@ class _HomeScreenState extends State<HomeScreen> {
   void initState() {
     super.initState();
     _dailyDateKey = _todayKey();
-    _carouselCtrl = PageController(viewportFraction: 0.44, initialPage: 0);
     _scrollCtrl.addListener(_onHomeScroll);
     final cachedRich = _storage.getCachedRichHome();
     if (cachedRich != null && cachedRich.shelves.isNotEmpty) {
@@ -197,7 +214,6 @@ class _HomeScreenState extends State<HomeScreen> {
   void dispose() {
     _autoScrollTimer?.cancel();
     _scrollCtrl.removeListener(_onHomeScroll);
-    _carouselCtrl.dispose();
     _scrollCtrl.dispose();
     super.dispose();
   }
@@ -246,12 +262,25 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   Future<void> _selectMoodFilter(String label, {String? browseParams}) async {
-    if (_activeMoodLabel.toLowerCase() == label.toLowerCase() && browseParams == _activeMoodParams) {
+    String? resolvedParams = browseParams;
+    if (resolvedParams == null || resolvedParams.isEmpty) {
+      for (final c in _ytmChips) {
+        if (c.label.toLowerCase() == label.trim().toLowerCase() &&
+            c.params != null &&
+            c.params!.isNotEmpty) {
+          resolvedParams = c.params;
+          break;
+        }
+      }
+    }
+    if (_activeMoodLabel.toLowerCase() == label.toLowerCase() && resolvedParams == _activeMoodParams) {
       return;
     }
     setState(() {
       _activeMoodLabel = label;
-      _activeMoodParams = browseParams;
+      _activeMoodParams = resolvedParams;
+      _heroSnapshotKey = '';
+      _carouselIndex = 0;
       _visibleTrackLimit = 6;
       _loadingHome = true;
     });
@@ -287,6 +316,7 @@ class _HomeScreenState extends State<HomeScreen> {
         }
         if (homeRes.shelves.isNotEmpty) {
           _ytmShelves = homeRes.shelves;
+          _heroSnapshotKey = '';
         }
         if (homeRes.moodTiles.isNotEmpty) {
           _moodTiles = homeRes.moodTiles;
@@ -386,7 +416,7 @@ class _HomeScreenState extends State<HomeScreen> {
     return bestName;
   }
 
-  List<Track> _buildTracksList(PlayerProvider player, LibraryProvider library) {
+  List<Track> _buildTracksList(LibraryProvider library) {
     if (library.isOfflineFilter) {
       return library.downloaded;
     }
@@ -399,8 +429,6 @@ class _HomeScreenState extends State<HomeScreen> {
       seen.add(t.id);
       out.add(t);
     }
-
-    if (player.currentTrack != null) addTrack(player.currentTrack!);
 
     final rawStatsTracks = library.playStats['tracks'];
     if (rawStatsTracks is Map && rawStatsTracks.isNotEmpty) {
@@ -434,7 +462,7 @@ class _HomeScreenState extends State<HomeScreen> {
     for (final t in YoutubeService.getCuratedTopHits()) {
       addTrack(t);
     }
-    if (player.currentTrack == null && out.length > 2) {
+    if (out.length > 2) {
       final rotCount = math.min(out.length, 6);
       final rot = _dailyRotationIndex(rotCount, dayKey);
       if (rot > 0) {
@@ -444,50 +472,167 @@ class _HomeScreenState extends State<HomeScreen> {
     return out;
   }
 
-  void _syncCarouselToPlayer(PlayerProvider player, List<Track> carouselTracks) {
-    final cur = player.currentTrack;
-    if (cur == null || cur.id == _lastSyncedTrackId) return;
-    _lastSyncedTrackId = cur.id;
-    final idx = carouselTracks.indexWhere((t) => t.id == cur.id);
-    if (idx >= 0 && idx != _carouselIndex) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (!mounted) return;
-        setState(() => _carouselIndex = idx);
-        if (_carouselCtrl.hasClients) {
-          _carouselCtrl.animateToPage(
-            idx,
-            duration: const Duration(milliseconds: 420),
-            curve: Curves.easeOutCubic,
-          );
-        }
-      });
+  List<_HeroShowcaseItem> _buildHeroShowcaseItems(
+    PlayerProvider player,
+    LibraryProvider library,
+    List<Track> allTracks,
+  ) {
+    final activeId = player.currentTrack?.id ?? '';
+    final isOffline = library.isOfflineFilter;
+    final dayKey = _todayKey();
+    final bundleSig = _ytmShelves
+        .map((s) => '${s.playlists.isNotEmpty ? s.playlists.first.id : ''}:${s.albums.isNotEmpty ? s.albums.first.id : ''}')
+        .where((x) => x != ':')
+        .join(',');
+    final key = isOffline
+        ? '$dayKey:offline:${allTracks.length}'
+        : '$dayKey:music:${_activeMoodLabel.toLowerCase()}:$bundleSig:${allTracks.isEmpty ? 0 : 1}';
+
+    if (_heroSnapshotKey == key && _heroSnapshot.isNotEmpty) {
+      final filtered = _heroSnapshot.where((it) => it.id != activeId).toList();
+      if (filtered.isNotEmpty) return filtered;
+    }
+    if (_heroSnapshotKey != key) {
+      _carouselIndex = 0;
+    }
+
+    if (isOffline) {
+      final offlinePool = (activeId.isNotEmpty && allTracks.length > 1)
+          ? allTracks.where((t) => t.id != activeId).toList()
+          : allTracks;
+      final items = offlinePool
+          .take(8)
+          .map((t) => _HeroShowcaseItem(
+                id: t.id,
+                kind: 'song',
+                tagline: 'OFFLINE HI-FI · MUSIC/MY MUSIC',
+                title: t.title,
+                subtitle: '${t.artist}${(t.album?.isNotEmpty ?? false) ? ' · ${t.album}' : ''}',
+                thumb: t.thumb,
+                track: t,
+              ))
+          .toList();
+      _heroSnapshotKey = key;
+      _heroSnapshot = items;
+      return items;
+    }
+
+    final hidden = library.homeHiddenIds;
+    final seen = <String>{};
+    final collectionPicks = <_HeroShowcaseItem>[];
+    final trackPicks = <_HeroShowcaseItem>[];
+
+    for (final sh in _ytmShelves) {
+      final shTag = sh.strapline.isNotEmpty ? sh.strapline.toUpperCase() : sh.title.toUpperCase();
+      for (final pl in sh.playlists.take(2)) {
+        if (pl.id.isEmpty || hidden.contains(pl.id) || !seen.add(pl.id)) continue;
+        collectionPicks.add(_HeroShowcaseItem(
+          id: pl.id,
+          kind: 'playlist',
+          tagline: 'YOUTUBE MUSIC · $shTag',
+          title: pl.title,
+          subtitle: pl.owner.isNotEmpty ? '${pl.owner} · ${sh.title}' : sh.title,
+          thumb: pl.thumb,
+          playlist: pl,
+        ));
+      }
+      for (final al in sh.albums.take(2)) {
+        if (al.id.isEmpty || hidden.contains(al.id) || !seen.add(al.id)) continue;
+        collectionPicks.add(_HeroShowcaseItem(
+          id: al.id,
+          kind: 'album',
+          tagline: 'YOUTUBE MUSIC · ${sh.title.toUpperCase()}',
+          title: al.title,
+          subtitle: '${al.artist}${al.year.isNotEmpty ? ' · ${al.year}' : ' · Album'}',
+          thumb: al.thumb,
+          album: al,
+        ));
+      }
+      if (collectionPicks.length >= 5) break;
+    }
+
+    final topArtist = _topActivityArtist(library);
+    final defaultTag = (topArtist != null && topArtist.isNotEmpty)
+        ? 'DAILY MIX · INSPIRED BY ${topArtist.toUpperCase()}'
+        : 'YOUTUBE MUSIC · QUICK PICK';
+
+    for (final t in allTracks) {
+      if (t.id.isEmpty || t.id == activeId || hidden.contains(t.id) || !seen.add(t.id)) continue;
+      trackPicks.add(_HeroShowcaseItem(
+        id: t.id,
+        kind: t.type == 'video' ? 'video' : 'song',
+        tagline: defaultTag,
+        title: t.title,
+        subtitle: '${t.artist}${(t.album?.isNotEmpty ?? false) ? ' · ${t.album}' : ''}',
+        thumb: t.thumb,
+        track: t,
+      ));
+      if (trackPicks.length >= 8) break;
+    }
+
+    final out = <_HeroShowcaseItem>[];
+    final maxLen = math.max(collectionPicks.length, trackPicks.length);
+    for (var i = 0; i < maxLen && out.length < 8; i++) {
+      if (i < collectionPicks.length) out.add(collectionPicks[i]);
+      if (out.length < 8 && i < trackPicks.length) out.add(trackPicks[i]);
+    }
+    _heroSnapshotKey = key;
+    _heroSnapshot = out;
+    return out;
+  }
+
+  void _stepHeroShowcase(int delta, List<_HeroShowcaseItem> items, ThemeProvider theme, PlayerProvider player) {
+    if (items.isEmpty) return;
+    _pauseAutoScroll();
+    final next = (_carouselIndex + delta + items.length) % items.length;
+    setState(() => _carouselIndex = next);
+    if (player.currentTrack == null) {
+      unawaited(theme.applyAccentFromThumb(items[next].thumb));
     }
   }
 
-  void _onSelectCarouselIndex(
-    int idx,
-    List<Track> carouselTracks,
-    ThemeProvider theme,
+  void _selectHeroShowcaseIndex(int idx, List<_HeroShowcaseItem> items, ThemeProvider theme, PlayerProvider player) {
+    if (idx < 0 || idx >= items.length) return;
+    _pauseAutoScroll();
+    setState(() => _carouselIndex = idx);
+    if (player.currentTrack == null) {
+      unawaited(theme.applyAccentFromThumb(items[idx].thumb));
+    }
+  }
+
+  Future<void> _playHeroShowcaseItem(
+    _HeroShowcaseItem item,
+    List<_HeroShowcaseItem> items,
     PlayerProvider player,
-  ) {
-    if (idx < 0 || idx >= carouselTracks.length) return;
-    final picked = carouselTracks[idx];
-    setState(() {
-      _carouselIndex = idx;
-      _lastSyncedTrackId = picked.id;
-    });
-    if (_carouselCtrl.hasClients && _carouselCtrl.page?.round() != idx) {
-      unawaited(
-        _carouselCtrl.animateToPage(
-          idx,
-          duration: const Duration(milliseconds: 360),
-          curve: Curves.easeOutCubic,
-        ),
-      );
+  ) async {
+    if (item.kind == 'playlist' && item.playlist != null) {
+      final pl = await _yt.getYtPlaylist(item.id);
+      if (pl != null && pl.tracks.isNotEmpty) {
+        unawaited(player.playTrack(pl.tracks.first, queue: pl.tracks, index: 0, contextTitle: pl.title));
+      } else {
+        widget.onOpenYtPlaylist(item.id);
+      }
+      return;
     }
-    if (!player.isPlaying) {
-      unawaited(theme.applyAccentFromThumb(picked.thumb));
+    if (item.kind == 'album' && item.album != null) {
+      final al = await _yt.getAlbum(item.id);
+      if (al != null && al.tracks.isNotEmpty) {
+        unawaited(player.playTrack(al.tracks.first, queue: al.tracks, index: 0, contextTitle: al.title));
+      } else {
+        widget.onOpenAlbum(item.id);
+      }
+      return;
     }
+    final t = item.track;
+    if (t == null) return;
+    final trackQueue = items.where((x) => x.track != null).map((x) => x.track!).toList();
+    final idx = trackQueue.indexWhere((x) => x.id == t.id);
+    unawaited(player.playTrack(
+      t,
+      queue: trackQueue.isNotEmpty ? trackQueue : [t],
+      index: idx >= 0 ? idx : 0,
+      contextTitle: 'Featured Showcase',
+    ));
   }
 
   String _fmtDur(int sec) {
@@ -504,16 +649,13 @@ class _HomeScreenState extends State<HomeScreen> {
     final library = context.watch<LibraryProvider>();
     final downloadSvc = DownloadService();
 
-    final tracks = _buildTracksList(player, library);
-    final carouselTracks = tracks.take(8).toList();
-    if (_carouselIndex >= carouselTracks.length) {
+    final tracks = _buildTracksList(library);
+    final heroItems = _buildHeroShowcaseItems(player, library, tracks);
+    if (_carouselIndex >= heroItems.length) {
       _carouselIndex = 0;
     }
-    _syncCarouselToPlayer(player, carouselTracks);
 
-    final activeTrack = carouselTracks.isNotEmpty
-        ? carouselTracks[_carouselIndex]
-        : player.currentTrack;
+    final activeHero = heroItems.isNotEmpty ? heroItems[_carouselIndex] : null;
 
     final accent = theme.accent;
     final contrastInk = AppTheme.contrastInkFor(accent);
@@ -524,7 +666,10 @@ class _HomeScreenState extends State<HomeScreen> {
 
     return RefreshIndicator(
       color: accent,
-      onRefresh: () => _loadOnlineSuggestions(reshuffleMoods: true),
+      onRefresh: () {
+        _heroSnapshotKey = '';
+        return _loadOnlineSuggestions(reshuffleMoods: true);
+      },
       child: SingleChildScrollView(
         controller: _scrollCtrl,
         physics: const BouncingScrollPhysics(parent: AlwaysScrollableScrollPhysics()),
@@ -532,194 +677,20 @@ class _HomeScreenState extends State<HomeScreen> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            // 1. Edge-to-Edge Top Hero Banner bleeding behind status bar
+            // 1. Edge-to-Edge Top Hero Banner bleeding behind status bar (No Now Playing conflict, no scroll strip below)
             _buildHeroBanner(
               context: context,
               theme: theme,
               player: player,
               library: library,
-              track: activeTrack,
-              carouselTracks: carouselTracks,
+              item: activeHero,
+              items: heroItems,
               accent: accent,
               contrastInk: contrastInk,
               topPad: topPad,
             ),
 
-            // 2. Peeking Track Carousel (firm guaranteed visible height ~118px)
-            const SizedBox(height: 14),
-            if (carouselTracks.isNotEmpty) ...[
-              RepaintBoundary(
-                child: SizedBox(
-                  height: 118,
-                  child: NotificationListener<ScrollNotification>(
-                    onNotification: (n) {
-                      if (n is ScrollStartNotification) {
-                        _userInteracting = true;
-                        _pauseAutoScroll();
-                      } else if (n is ScrollEndNotification) {
-                        _userInteracting = false;
-                      }
-                      return false;
-                    },
-                    child: PageView.builder(
-                      controller: _carouselCtrl,
-                      itemCount: carouselTracks.length,
-                      clipBehavior: Clip.none,
-                      onPageChanged: (i) =>
-                          _onSelectCarouselIndex(i, carouselTracks, theme, player),
-                      itemBuilder: (ctx, i) {
-                        final t = carouselTracks[i];
-                        final isCenter = i == _carouselIndex;
-                        final cardBody = Container(
-                          margin: const EdgeInsets.symmetric(horizontal: 5),
-                          decoration: BoxDecoration(
-                            borderRadius: BorderRadius.circular(18),
-                            border: Border.all(
-                              color: isCenter
-                                  ? accent.withValues(alpha: 0.85)
-                                  : AppTheme.borderSubtle(isLight),
-                              width: isCenter ? 2.0 : 1.0,
-                            ),
-                            boxShadow: isCenter
-                                ? [
-                                    BoxShadow(
-                                      color: accent.withValues(alpha: 0.30),
-                                      blurRadius: 14,
-                                      offset: const Offset(0, 5),
-                                    ),
-                                  ]
-                                : null,
-                          ),
-                          child: ClipRRect(
-                            borderRadius: BorderRadius.circular(16),
-                            child: Stack(
-                              fit: StackFit.expand,
-                              children: [
-                                ThumbImage(
-                                  url: t.thumb,
-                                  size: 160,
-                                  preferMaxRes: true,
-                                  cropLetterbox: true,
-                                ),
-                                Positioned(
-                                  left: 0,
-                                  right: 0,
-                                  bottom: 0,
-                                  child: Container(
-                                    padding: const EdgeInsets.fromLTRB(8, 16, 8, 6),
-                                    decoration: const BoxDecoration(
-                                      gradient: LinearGradient(
-                                        begin: Alignment.topCenter,
-                                        end: Alignment.bottomCenter,
-                                        colors: [Colors.transparent, Colors.black87],
-                                      ),
-                                    ),
-                                    child: Text(
-                                      t.title,
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: const TextStyle(
-                                        color: Colors.white,
-                                        fontSize: 11,
-                                        fontWeight: FontWeight.w700,
-                                      ),
-                                    ),
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                        );
-                        return GestureDetector(
-                          key: ValueKey('peek-card-${t.id}'),
-                          onTap: () {
-                            _pauseAutoScroll();
-                            if (isCenter) {
-                              unawaited(
-                                player.playTrack(
-                                  t,
-                                  queue: carouselTracks,
-                                  index: i,
-                                  contextTitle: 'Featured Carousel',
-                                ),
-                              );
-                            } else {
-                              _onSelectCarouselIndex(i, carouselTracks, theme, player);
-                            }
-                          },
-                          child: AnimatedBuilder(
-                            animation: _carouselCtrl,
-                            child: cardBody,
-                            builder: (_, child) {
-                              double page = _carouselIndex.toDouble();
-                              if (_carouselCtrl.hasClients &&
-                                  _carouselCtrl.position.haveDimensions) {
-                                page = _carouselCtrl.page ?? page;
-                              }
-                              final dist = (page - i).abs().clamp(0.0, 1.0);
-                              final scale = ui.lerpDouble(1.0, 0.86, dist)!;
-                              final opacity = ui.lerpDouble(1.0, 0.62, dist)!;
-                              return Transform.scale(
-                                scale: scale,
-                                child: Opacity(opacity: opacity, child: child),
-                              );
-                            },
-                          ),
-                        );
-                      },
-                    ),
-                  ),
-                ),
-              ),
-
-              // Centered pagination dots with active colored pill
-              const SizedBox(height: 10),
-              Row(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: List.generate(carouselTracks.length, (i) {
-                  final active = i == _carouselIndex;
-                  return GestureDetector(
-                    onTap: () =>
-                        _onSelectCarouselIndex(i, carouselTracks, theme, player),
-                    child: AnimatedContainer(
-                      duration: const Duration(milliseconds: 280),
-                      curve: Curves.easeOutCubic,
-                      margin: const EdgeInsets.symmetric(horizontal: 3),
-                      width: active ? 22 : 6,
-                      height: 6,
-                      decoration: BoxDecoration(
-                        color: active
-                            ? accent
-                            : AppTheme.textMuted(isLight).withValues(alpha: 0.35),
-                        borderRadius: BorderRadius.circular(999),
-                      ),
-                    ),
-                  );
-                }),
-              ),
-            ] else
-              // Guaranteed 118px placeholder if Offline has 0 tracks so carousel never collapses unexpectedly
-              Container(
-                height: 118,
-                margin: const EdgeInsets.symmetric(horizontal: 16),
-                alignment: Alignment.center,
-                decoration: BoxDecoration(
-                  color: AppTheme.cardBg(isLight),
-                  borderRadius: BorderRadius.circular(18),
-                  border: Border.all(color: AppTheme.borderSubtle(isLight)),
-                ),
-                child: Text(
-                  'No offline tracks saved in Music/My Music yet.',
-                  style: TextStyle(
-                    color: AppTheme.textMuted(isLight),
-                    fontSize: 13,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-              ),
-
-            // STRICT EXCLUSION: NO middle horizontal playback control bar here!
-            // Clean ~16px vertical gap straight into Structured Home Shelves & "You may also like".
+            // STRICT EXCLUSION: NO little peeking scroll strip and NO middle horizontal playback control bar here!
             const SizedBox(height: 16),
 
             // 3. Mood Chips + Structured Home Shelves (Speed dial, Quick picks, Carousels, Moods, You may also like)
@@ -807,58 +778,75 @@ class _HomeScreenState extends State<HomeScreen> {
   }) {
     final chips = _mergedMoodChips();
     return Padding(
-      padding: const EdgeInsets.fromLTRB(0, 0, 14, 14),
-      child: SizedBox(
-        height: 36,
-        child: Row(
-          children: [
-            Expanded(
-              child: ListView.separated(
-                scrollDirection: Axis.horizontal,
-                padding: const EdgeInsets.only(left: 14, right: 8),
-                itemCount: chips.length,
-                separatorBuilder: (_, _) => const SizedBox(width: 8),
-                itemBuilder: (ctx, i) {
-                  final chip = chips[i];
-                  final active = _activeMoodLabel.toLowerCase() == chip.label.toLowerCase();
-                  return GestureDetector(
-                    onTap: () => _selectMoodFilter(chip.label, browseParams: chip.params),
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 6),
-                      alignment: Alignment.center,
-                      decoration: BoxDecoration(
-                        color: active ? accent : AppTheme.cardBg(isLight),
-                        borderRadius: BorderRadius.circular(999),
-                        border: Border.all(color: active ? accent : AppTheme.borderSubtle(isLight)),
-                      ),
-                      child: Text(
-                        chip.label,
-                        style: TextStyle(
-                          color: active ? contrastInk : AppTheme.textPrimary(isLight),
-                          fontSize: 12,
-                          fontWeight: FontWeight.w700,
-                        ),
+      padding: const EdgeInsets.fromLTRB(0, 0, 0, 12),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          SizedBox(
+            height: 36,
+            child: ListView.separated(
+              scrollDirection: Axis.horizontal,
+              padding: const EdgeInsets.symmetric(horizontal: 14),
+              itemCount: chips.length,
+              separatorBuilder: (_, _) => const SizedBox(width: 8),
+              itemBuilder: (ctx, i) {
+                final chip = chips[i];
+                final active = _activeMoodLabel.toLowerCase() == chip.label.toLowerCase();
+                return GestureDetector(
+                  onTap: () => _selectMoodFilter(chip.label, browseParams: chip.params),
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+                    alignment: Alignment.center,
+                    decoration: BoxDecoration(
+                      color: active ? accent : AppTheme.cardBg(isLight),
+                      borderRadius: BorderRadius.circular(999),
+                      border: Border.all(color: active ? accent : AppTheme.borderSubtle(isLight)),
+                    ),
+                    child: Text(
+                      chip.label,
+                      style: TextStyle(
+                        color: active ? contrastInk : AppTheme.textPrimary(isLight),
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w700,
                       ),
                     ),
-                  );
-                },
-              ),
+                  ),
+                );
+              },
             ),
-            const SizedBox(width: 6),
-            OutlinedButton.icon(
-              style: OutlinedButton.styleFrom(
-                foregroundColor: AppTheme.textPrimary(isLight),
-                side: BorderSide(color: AppTheme.borderSubtle(isLight)),
-                padding: const EdgeInsets.symmetric(horizontal: 10),
-                minimumSize: const Size(0, 34),
-                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(999)),
-              ),
-              onPressed: () => _openHomeCustomizeSheet(context, library, accent, isLight),
-              icon: const Icon(Icons.tune_rounded, size: 15),
-              label: const Text('Home your way', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700)),
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 8, 14, 0),
+            child: Row(
+              children: [
+                Text(
+                  _activeMoodLabel.toLowerCase() == 'all'
+                      ? 'FOR YOU'
+                      : _activeMoodLabel.toUpperCase(),
+                  style: TextStyle(
+                    color: AppTheme.textMuted(isLight),
+                    fontSize: 10.5,
+                    fontWeight: FontWeight.w800,
+                    letterSpacing: 1.0,
+                  ),
+                ),
+                const Spacer(),
+                OutlinedButton.icon(
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: AppTheme.textPrimary(isLight),
+                    side: BorderSide(color: AppTheme.borderSubtle(isLight)),
+                    padding: const EdgeInsets.symmetric(horizontal: 10),
+                    minimumSize: const Size(0, 30),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(999)),
+                  ),
+                  onPressed: () => _openHomeCustomizeSheet(context, library, accent, isLight),
+                  icon: const Icon(Icons.tune_rounded, size: 14),
+                  label: const Text('Home your way', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700)),
+                ),
+              ],
             ),
-          ],
-        ),
+          ),
+        ],
       ),
     );
   }
@@ -903,12 +891,17 @@ class _HomeScreenState extends State<HomeScreen> {
       for (final sh in _ytmShelves) {
         for (final t in sh.songs) {
           addItem(SpeedDialItem.fromTrack(t));
+          if (out.length >= 18) break;
         }
+        if (out.length >= 18) break;
         for (final a in sh.albums) {
           addItem(SpeedDialItem(id: a.id, kind: 'album', title: a.title, subtitle: a.artist, artist: a.artist, thumb: a.thumb));
+          if (out.length >= 18) break;
         }
+        if (out.length >= 18) break;
         for (final p in sh.playlists) {
           addItem(SpeedDialItem(id: p.id, kind: 'playlist', title: p.title, subtitle: p.owner, thumb: p.thumb));
+          if (out.length >= 18) break;
         }
         if (out.length >= 18) break;
       }
@@ -1429,6 +1422,20 @@ class _HomeScreenState extends State<HomeScreen> {
                                               ),
                                               child: _DynamicIslandBars(color: accent),
                                             ),
+                                          )
+                                        else
+                                          Positioned(
+                                            right: 5,
+                                            bottom: 5,
+                                            child: Container(
+                                              width: 24,
+                                              height: 24,
+                                              decoration: BoxDecoration(
+                                                color: Colors.black.withValues(alpha: 0.62),
+                                                shape: BoxShape.circle,
+                                              ),
+                                              child: const Icon(Icons.play_arrow_rounded, size: 15, color: Colors.white),
+                                            ),
                                           ),
                                       ],
                                     ),
@@ -1509,11 +1516,27 @@ class _HomeScreenState extends State<HomeScreen> {
             child: Row(
               children: [
                 Expanded(
-                  child: Text(
-                    title,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(color: AppTheme.textPrimary(isLight), fontSize: 18, fontWeight: FontWeight.w800),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        library.isOfflineFilter ? 'MUSIC/MY MUSIC' : 'START RADIO FROM A SONG',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          color: AppTheme.textMuted(isLight),
+                          fontSize: 10.5,
+                          fontWeight: FontWeight.w700,
+                          letterSpacing: 0.8,
+                        ),
+                      ),
+                      Text(
+                        title,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(color: AppTheme.textPrimary(isLight), fontSize: 18, fontWeight: FontWeight.w800),
+                      ),
+                    ],
                   ),
                 ),
                 OutlinedButton(
@@ -1739,16 +1762,33 @@ class _HomeScreenState extends State<HomeScreen> {
                       fit: StackFit.expand,
                       children: [
                         ThumbImage(url: v.thumb, size: 224, preferMaxRes: true, cropLetterbox: false),
-                        if (isCurrent)
+                        if (v.durationSec > 0)
                           Positioned(
-                            right: 8,
+                            left: 8,
                             bottom: 8,
                             child: Container(
-                              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
-                              decoration: BoxDecoration(color: Colors.black87, borderRadius: BorderRadius.circular(999)),
-                              child: _DynamicIslandBars(color: accent),
+                              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                              decoration: BoxDecoration(color: Colors.black87, borderRadius: BorderRadius.circular(6)),
+                              child: Text(
+                                _fmtDur(v.durationSec),
+                                style: const TextStyle(color: Colors.white, fontSize: 10, fontWeight: FontWeight.w700),
+                              ),
                             ),
                           ),
+                        Positioned(
+                          right: 8,
+                          bottom: 8,
+                          child: Container(
+                            padding: const EdgeInsets.all(6),
+                            decoration: BoxDecoration(
+                              color: isCurrent ? Colors.black87 : Colors.black.withValues(alpha: 0.65),
+                              borderRadius: BorderRadius.circular(999),
+                            ),
+                            child: isCurrent
+                                ? _DynamicIslandBars(color: accent)
+                                : const Icon(Icons.play_arrow_rounded, size: 16, color: Colors.white),
+                          ),
+                        ),
                       ],
                     ),
                   ),
@@ -1773,7 +1813,7 @@ class _HomeScreenState extends State<HomeScreen> {
       ));
     }
 
-    for (final a in albums) {
+    for (final a in albums.take(18)) {
       cards.add(SizedBox(
         width: 136,
         child: InkWell(
@@ -1788,20 +1828,56 @@ class _HomeScreenState extends State<HomeScreen> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              ClipRRect(
-                borderRadius: BorderRadius.circular(12),
-                child: ThumbImage(url: a.thumb, size: 136, preferMaxRes: true, cropLetterbox: true),
+              SizedBox(
+                width: 136,
+                height: 136,
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(12),
+                  child: Stack(
+                    fit: StackFit.expand,
+                    children: [
+                      ThumbImage(url: a.thumb, size: 136, preferMaxRes: true, cropLetterbox: true),
+                      Positioned(
+                        right: 6,
+                        bottom: 6,
+                        child: GestureDetector(
+                          onTap: () async {
+                            if (a.tracks.isNotEmpty) {
+                              unawaited(player.playTrack(a.tracks.first, queue: a.tracks, index: 0, contextTitle: a.title));
+                            } else {
+                              final full = await _yt.getAlbum(a.id);
+                              if (full != null && full.tracks.isNotEmpty) {
+                                unawaited(player.playTrack(full.tracks.first, queue: full.tracks, index: 0, contextTitle: full.title));
+                              } else {
+                                widget.onOpenAlbum(a.id);
+                              }
+                            }
+                          },
+                          child: Container(
+                            width: 30,
+                            height: 30,
+                            decoration: BoxDecoration(
+                              color: Colors.black.withValues(alpha: 0.70),
+                              shape: BoxShape.circle,
+                            ),
+                            child: const Icon(Icons.play_arrow_rounded, size: 18, color: Colors.white),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
               ),
               const SizedBox(height: 6),
               Text(a.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: AppTheme.textPrimary(isLight), fontSize: 13, fontWeight: FontWeight.w700)),
-              Text(a.artist, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: AppTheme.textMuted(isLight), fontSize: 11.5)),
+              Text(a.artist.isNotEmpty ? a.artist : 'Album', maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: AppTheme.textMuted(isLight), fontSize: 11.5)),
             ],
           ),
         ),
       ));
     }
 
-    for (final p in playlists) {
+    for (final p in playlists.take(18)) {
       cards.add(SizedBox(
         width: 136,
         child: InkWell(
@@ -1810,9 +1886,41 @@ class _HomeScreenState extends State<HomeScreen> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              ClipRRect(
-                borderRadius: BorderRadius.circular(12),
-                child: ThumbImage(url: p.thumb, size: 136, preferMaxRes: true, cropLetterbox: true),
+              SizedBox(
+                width: 136,
+                height: 136,
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(12),
+                  child: Stack(
+                    fit: StackFit.expand,
+                    children: [
+                      ThumbImage(url: p.thumb, size: 136, preferMaxRes: true, cropLetterbox: true),
+                      Positioned(
+                        right: 6,
+                        bottom: 6,
+                        child: GestureDetector(
+                          onTap: () async {
+                            final full = await _yt.getYtPlaylist(p.id);
+                            if (full != null && full.tracks.isNotEmpty) {
+                              unawaited(player.playTrack(full.tracks.first, queue: full.tracks, index: 0, contextTitle: full.title));
+                            } else {
+                              widget.onOpenYtPlaylist(p.id);
+                            }
+                          },
+                          child: Container(
+                            width: 30,
+                            height: 30,
+                            decoration: BoxDecoration(
+                              color: Colors.black.withValues(alpha: 0.70),
+                              shape: BoxShape.circle,
+                            ),
+                            child: const Icon(Icons.play_arrow_rounded, size: 18, color: Colors.white),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
               ),
               const SizedBox(height: 6),
               Text(p.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: AppTheme.textPrimary(isLight), fontSize: 13, fontWeight: FontWeight.w700)),
@@ -1823,7 +1931,7 @@ class _HomeScreenState extends State<HomeScreen> {
       ));
     }
 
-    for (final ar in artists) {
+    for (final ar in artists.take(18)) {
       cards.add(SizedBox(
         width: 112,
         child: InkWell(
@@ -1848,6 +1956,13 @@ class _HomeScreenState extends State<HomeScreen> {
                 textAlign: TextAlign.center,
                 style: TextStyle(color: AppTheme.textPrimary(isLight), fontSize: 12.5, fontWeight: FontWeight.w700),
               ),
+              Text(
+                'Artist',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                textAlign: TextAlign.center,
+                style: TextStyle(color: AppTheme.textMuted(isLight), fontSize: 11),
+              ),
             ],
           ),
         ),
@@ -1855,7 +1970,7 @@ class _HomeScreenState extends State<HomeScreen> {
     }
 
     if (cards.isEmpty && songs.isNotEmpty) {
-      for (var i = 0; i < songs.length; i++) {
+      for (var i = 0; i < songs.take(18).length; i++) {
         final s = songs[i];
         final isCurrent = player.currentTrack?.id == s.id;
         cards.add(SizedBox(
@@ -1895,7 +2010,7 @@ class _HomeScreenState extends State<HomeScreen> {
 
     if (cards.isEmpty) return const SizedBox.shrink();
     final isVideoCarousel = videos.isNotEmpty && albums.isEmpty && artists.isEmpty && playlists.isEmpty;
-    final listHeight = isVideoCarousel ? 182.0 : (artists.isNotEmpty && albums.isEmpty && videos.isEmpty ? 148.0 : 192.0);
+    final listHeight = isVideoCarousel ? 196.0 : (artists.isNotEmpty && albums.isEmpty && videos.isEmpty ? 166.0 : 206.0);
     final hasMore = (shelf.moreBrowseId != null && shelf.moreBrowseId!.isNotEmpty) || cards.length > 5;
 
     return Padding(
@@ -1911,9 +2026,19 @@ class _HomeScreenState extends State<HomeScreen> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text(shelf.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: AppTheme.textPrimary(isLight), fontSize: 18, fontWeight: FontWeight.w800)),
                       if (shelf.strapline.isNotEmpty)
-                        Text(shelf.strapline, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: AppTheme.textMuted(isLight), fontSize: 11.5)),
+                        Text(
+                          shelf.strapline.toUpperCase(),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            color: AppTheme.textMuted(isLight),
+                            fontSize: 10.5,
+                            fontWeight: FontWeight.w700,
+                            letterSpacing: 0.8,
+                          ),
+                        ),
+                      Text(shelf.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: AppTheme.textPrimary(isLight), fontSize: 18, fontWeight: FontWeight.w800)),
                     ],
                   ),
                 ),
@@ -2369,171 +2494,138 @@ class _HomeScreenState extends State<HomeScreen> {
     required ThemeProvider theme,
     required PlayerProvider player,
     required LibraryProvider library,
-    required Track? track,
-    required List<Track> carouselTracks,
+    required _HeroShowcaseItem? item,
+    required List<_HeroShowcaseItem> items,
     required Color accent,
     required Color contrastInk,
     required double topPad,
   }) {
-    final isPlayingHero =
-        track != null && player.currentTrack?.id == track.id && player.isPlaying;
-    final topArtist = _topActivityArtist(library);
-    final tagline = library.isOfflineFilter
-        ? 'OFFLINE HI-FI · MUSIC/MY MUSIC'
-        : (topArtist != null && topArtist.isNotEmpty
-            ? 'DAILY MIX · INSPIRED BY ${topArtist.toUpperCase()}'
-            : 'LATE NIGHT VIBES · AUTOMIX');
     final heroHeight = math.max(368.0, MediaQuery.sizeOf(context).height * 0.44) + topPad;
+    final tagline = item?.tagline ??
+        (library.isOfflineFilter
+            ? 'OFFLINE HI-FI · MUSIC/MY MUSIC'
+            : 'YOUTUBE MUSIC · FEATURED');
+    final playLabel = item?.kind == 'playlist'
+        ? 'PLAY MIX'
+        : (item?.kind == 'album' ? 'PLAY ALBUM' : 'PLAY NOW');
+    final isCollection = item?.kind == 'playlist' || item?.kind == 'album';
 
     return RepaintBoundary(
-      child: SizedBox(
-        width: double.infinity,
-        height: heroHeight,
-        child: Stack(
-          fit: StackFit.expand,
-          children: [
-            if (track != null && track.thumb.isNotEmpty)
-              ThumbImage(
-                url: track.thumb,
-                size: 512,
-                preferMaxRes: true,
-                cropLetterbox: false,
-              )
-            else
-              Container(
-                decoration: BoxDecoration(
-                  gradient: LinearGradient(
-                    colors: [accent.withValues(alpha: 0.45), AppTheme.bg],
-                    begin: Alignment.topCenter,
-                    end: Alignment.bottomCenter,
-                  ),
-                ),
-              ),
-
-            // Smooth bottom darkened scrim + song color glow
-            AnimatedContainer(
-              duration: AppTheme.themeTransitionDuration,
-              curve: Curves.easeOutCubic,
-              decoration: BoxDecoration(
-                gradient: LinearGradient(
-                  begin: Alignment.topCenter,
-                  end: Alignment.bottomCenter,
-                  colors: [
-                    Colors.black.withValues(alpha: 0.34),
-                    Colors.black.withValues(alpha: 0.16),
-                    accent.withValues(alpha: 0.22),
-                    const Color(0xFF07090E).withValues(alpha: 0.94),
-                  ],
-                  stops: const [0.0, 0.38, 0.68, 1.0],
-                ),
-              ),
-            ),
-
-            // Top Overlaid Header: My Music wordmark + Music/Offline pills | Dynamic Island | Dark/Light button
-            Positioned(
-              top: topPad + 10,
-              left: 14,
-              right: 14,
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.center,
-                children: [
-                  Expanded(
-                    child: Wrap(
-                      crossAxisAlignment: WrapCrossAlignment.center,
-                      spacing: 6,
-                      runSpacing: 6,
-                      children: [
-                        const Text(
-                          'My Music',
-                          style: TextStyle(
-                            color: Colors.white,
-                            fontSize: 17,
-                            fontWeight: FontWeight.w900,
-                            letterSpacing: -0.3,
-                          ),
-                        ),
-                        Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            _topFilterPill(
-                              label: 'Music',
-                              active: !library.isOfflineFilter,
-                              accent: accent,
-                              contrastInk: contrastInk,
-                              onTap: () => library.setContentFilter('music'),
-                            ),
-                            const SizedBox(width: 4),
-                            _topFilterPill(
-                              label: 'Offline',
-                              active: library.isOfflineFilter,
-                              accent: accent,
-                              contrastInk: contrastInk,
-                              onTap: () => library.setContentFilter('offline'),
-                            ),
-                          ],
-                        ),
-                      ],
+      child: GestureDetector(
+        behavior: HitTestBehavior.translucent,
+        onHorizontalDragStart: (_) {
+          _userInteracting = true;
+          _pauseAutoScroll();
+        },
+        onHorizontalDragEnd: (details) {
+          _userInteracting = false;
+          final vx = details.primaryVelocity ?? 0;
+          if (vx.abs() >= 180 && items.length > 1) {
+            _stepHeroShowcase(vx < 0 ? 1 : -1, items, theme, player);
+          }
+        },
+        child: SizedBox(
+          key: const Key('home_hero_banner'),
+          width: double.infinity,
+          height: heroHeight,
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              if (item != null && item.thumb.isNotEmpty)
+                ThumbImage(
+                  url: item.thumb,
+                  size: 512,
+                  preferMaxRes: true,
+                  cropLetterbox: false,
+                )
+              else
+                Container(
+                  decoration: BoxDecoration(
+                    gradient: LinearGradient(
+                      colors: [accent.withValues(alpha: 0.45), AppTheme.bg],
+                      begin: Alignment.topCenter,
+                      end: Alignment.bottomCenter,
                     ),
                   ),
-                  const SizedBox(width: 6),
-                  if (player.isPlaying && player.currentTrack != null) ...[
-                    Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                      decoration: BoxDecoration(
-                        color: Colors.black.withValues(alpha: 0.68),
-                        borderRadius: BorderRadius.circular(999),
-                        border: Border.all(color: Colors.white.withValues(alpha: 0.20)),
-                      ),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
+                ),
+
+              // Smooth bottom darkened scrim + showcase glow
+              AnimatedContainer(
+                duration: AppTheme.themeTransitionDuration,
+                curve: Curves.easeOutCubic,
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    begin: Alignment.topCenter,
+                    end: Alignment.bottomCenter,
+                    colors: [
+                      Colors.black.withValues(alpha: 0.34),
+                      Colors.black.withValues(alpha: 0.16),
+                      accent.withValues(alpha: 0.22),
+                      const Color(0xFF07090E).withValues(alpha: 0.94),
+                    ],
+                    stops: const [0.0, 0.38, 0.68, 1.0],
+                  ),
+                ),
+              ),
+
+              // Top Overlaid Header: My Music wordmark + Music/Offline pills | Dark/Light + Settings
+              Positioned(
+                top: topPad + 10,
+                left: 14,
+                right: 14,
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.center,
+                  children: [
+                    Expanded(
+                      child: Wrap(
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        spacing: 6,
+                        runSpacing: 6,
                         children: [
-                          ClipOval(
-                            child: ThumbImage(
-                              url: player.currentTrack!.thumb,
-                              size: 18,
-                              width: 18,
-                              height: 18,
+                          const Text(
+                            'My Music',
+                            style: TextStyle(
+                              color: Colors.white,
+                              fontSize: 17,
+                              fontWeight: FontWeight.w900,
+                              letterSpacing: -0.3,
                             ),
                           ),
-                          const SizedBox(width: 5),
-                          _DynamicIslandBars(color: accent),
+                          Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              _topFilterPill(
+                                label: 'Music',
+                                active: !library.isOfflineFilter,
+                                accent: accent,
+                                contrastInk: contrastInk,
+                                onTap: () {
+                                  _heroSnapshotKey = '';
+                                  library.setContentFilter('music');
+                                },
+                              ),
+                              const SizedBox(width: 4),
+                              _topFilterPill(
+                                label: 'Offline',
+                                active: library.isOfflineFilter,
+                                accent: accent,
+                                contrastInk: contrastInk,
+                                onTap: () {
+                                  _heroSnapshotKey = '';
+                                  library.setContentFilter('offline');
+                                },
+                              ),
+                            ],
+                          ),
                         ],
                       ),
                     ),
                     const SizedBox(width: 6),
-                  ],
-                  InkWell(
-                    borderRadius: BorderRadius.circular(999),
-                    onTap: () {
-                      HapticFeedback.selectionClick();
-                      unawaited(theme.toggleThemeMode());
-                    },
-                    child: Container(
-                      width: 34,
-                      height: 34,
-                      decoration: BoxDecoration(
-                        color: Colors.black.withValues(alpha: 0.42),
-                        shape: BoxShape.circle,
-                        border: Border.all(color: Colors.white.withValues(alpha: 0.26)),
-                      ),
-                      child: Icon(
-                        theme.isLightMode
-                            ? Icons.light_mode_rounded
-                            : Icons.dark_mode_rounded,
-                        color: Colors.white,
-                        size: 17,
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: 6),
-                  Tooltip(
-                    message: 'Account & Preferences',
-                    child: InkWell(
-                      key: const Key('home_settings_button'),
+                    InkWell(
                       borderRadius: BorderRadius.circular(999),
                       onTap: () {
                         HapticFeedback.selectionClick();
-                        widget.onNavigate('settings');
+                        unawaited(theme.toggleThemeMode());
                       },
                       child: Container(
                         width: 34,
@@ -2543,130 +2635,250 @@ class _HomeScreenState extends State<HomeScreen> {
                           shape: BoxShape.circle,
                           border: Border.all(color: Colors.white.withValues(alpha: 0.26)),
                         ),
-                        child: const Icon(
-                          Icons.settings_rounded,
+                        child: Icon(
+                          theme.isLightMode
+                              ? Icons.light_mode_rounded
+                              : Icons.dark_mode_rounded,
                           color: Colors.white,
                           size: 17,
                         ),
                       ),
                     ),
-                  ),
-                ],
-              ),
-            ),
-
-            // Bottom-left Hero Track Meta & PLAY NOW / PAUSE pill
-            Positioned(
-              left: 16,
-              right: 16,
-              bottom: 18,
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Text(
-                    tagline,
-                    style: TextStyle(
-                      color: accent,
-                      fontSize: 11,
-                      fontWeight: FontWeight.w800,
-                      letterSpacing: 1.1,
-                    ),
-                  ),
-                  const SizedBox(height: 4),
-                  Text(
-                    track?.title ?? 'My Music',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
-                      color: Colors.white,
-                      fontSize: 24,
-                      fontWeight: FontWeight.w900,
-                      letterSpacing: -0.4,
-                    ),
-                  ),
-                  const SizedBox(height: 3),
-                  Text(
-                    track != null
-                        ? '${track.artist}${(track.album?.isNotEmpty ?? false) ? ' · ${track.album}' : ''}'
-                        : 'Stream lossless audio or play offline songs',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      color: Colors.white.withValues(alpha: 0.80),
-                      fontSize: 13,
-                    ),
-                  ),
-                  const SizedBox(height: 12),
-                  AnimatedContainer(
-                    duration: AppTheme.themeTransitionDuration,
-                    curve: Curves.easeOutCubic,
-                    decoration: BoxDecoration(
-                      color: accent,
-                      borderRadius: BorderRadius.circular(999),
-                      boxShadow: [
-                        BoxShadow(
-                          color: accent.withValues(alpha: 0.45),
-                          blurRadius: 18,
-                          offset: const Offset(0, 6),
-                        ),
-                      ],
-                    ),
-                    child: Material(
-                      color: Colors.transparent,
+                    const SizedBox(width: 6),
+                    Tooltip(
+                      message: 'Account & Preferences',
                       child: InkWell(
+                        key: const Key('home_settings_button'),
                         borderRadius: BorderRadius.circular(999),
-                        onTap: track == null
-                            ? null
-                            : () {
-                                if (player.currentTrack?.id == track.id) {
-                                  player.togglePlay();
-                                } else {
-                                  unawaited(
-                                    player.playTrack(
-                                      track,
-                                      queue: carouselTracks,
-                                      index: _carouselIndex,
-                                      contextTitle: 'Featured Carousel',
-                                    ),
-                                  );
-                                }
-                              },
-                        child: Padding(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 20,
-                            vertical: 10,
+                        onTap: () {
+                          HapticFeedback.selectionClick();
+                          widget.onNavigate('settings');
+                        },
+                        child: Container(
+                          width: 34,
+                          height: 34,
+                          decoration: BoxDecoration(
+                            color: Colors.black.withValues(alpha: 0.42),
+                            shape: BoxShape.circle,
+                            border: Border.all(color: Colors.white.withValues(alpha: 0.26)),
                           ),
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Icon(
-                                isPlayingHero
-                                    ? Icons.pause_rounded
-                                    : Icons.play_arrow_rounded,
-                                color: contrastInk,
-                                size: 20,
-                              ),
-                              const SizedBox(width: 6),
-                              Text(
-                                isPlayingHero ? 'PAUSE' : 'PLAY NOW',
-                                style: TextStyle(
-                                  color: contrastInk,
-                                  fontSize: 12.5,
-                                  fontWeight: FontWeight.w900,
-                                  letterSpacing: 0.6,
-                                ),
-                              ),
-                            ],
+                          child: const Icon(
+                            Icons.settings_rounded,
+                            color: Colors.white,
+                            size: 17,
                           ),
                         ),
                       ),
                     ),
-                  ),
-                ],
+                  ],
+                ),
               ),
-            ),
-          ],
+
+              // Bottom-left Hero Showcase Meta & inline navigation dots (no Now Playing conflict, no scroll strip below)
+              Positioned(
+                left: 16,
+                right: 16,
+                bottom: 18,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      tagline,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        color: accent,
+                        fontSize: 11,
+                        fontWeight: FontWeight.w800,
+                        letterSpacing: 1.1,
+                      ),
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      item?.title ?? 'My Music',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontSize: 24,
+                        fontWeight: FontWeight.w900,
+                        letterSpacing: -0.4,
+                      ),
+                    ),
+                    const SizedBox(height: 3),
+                    Text(
+                      item?.subtitle ?? 'Stream lossless audio or play offline songs',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        color: Colors.white.withValues(alpha: 0.80),
+                        fontSize: 13,
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    Row(
+                      children: [
+                        Flexible(
+                          fit: FlexFit.loose,
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Flexible(
+                                child: AnimatedContainer(
+                                  duration: AppTheme.themeTransitionDuration,
+                                  curve: Curves.easeOutCubic,
+                                  decoration: BoxDecoration(
+                                    color: accent,
+                                    borderRadius: BorderRadius.circular(999),
+                                    boxShadow: [
+                                      BoxShadow(
+                                        color: accent.withValues(alpha: 0.45),
+                                        blurRadius: 18,
+                                        offset: const Offset(0, 6),
+                                      ),
+                                    ],
+                                  ),
+                                  child: Material(
+                                    color: Colors.transparent,
+                                    child: InkWell(
+                                      key: const Key('hero_play_button'),
+                                      borderRadius: BorderRadius.circular(999),
+                                      onTap: item == null
+                                          ? null
+                                          : () => unawaited(_playHeroShowcaseItem(item, items, player)),
+                                      child: Padding(
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 16,
+                                          vertical: 9,
+                                        ),
+                                        child: Row(
+                                          mainAxisSize: MainAxisSize.min,
+                                          children: [
+                                            Icon(
+                                              Icons.play_arrow_rounded,
+                                              color: contrastInk,
+                                              size: 19,
+                                            ),
+                                            const SizedBox(width: 5),
+                                            Flexible(
+                                              child: Text(
+                                                playLabel,
+                                                maxLines: 1,
+                                                overflow: TextOverflow.ellipsis,
+                                                style: TextStyle(
+                                                  color: contrastInk,
+                                                  fontSize: 12,
+                                                  fontWeight: FontWeight.w900,
+                                                  letterSpacing: 0.5,
+                                                ),
+                                              ),
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                              if (isCollection && item != null) ...[
+                                const SizedBox(width: 8),
+                                InkWell(
+                                  borderRadius: BorderRadius.circular(999),
+                                  onTap: () {
+                                    if (item.kind == 'playlist') {
+                                      widget.onOpenYtPlaylist(item.id);
+                                    } else if (item.kind == 'album') {
+                                      widget.onOpenAlbum(item.id);
+                                    }
+                                  },
+                                  child: Container(
+                                    width: 36,
+                                    height: 36,
+                                    decoration: BoxDecoration(
+                                      color: Colors.white.withValues(alpha: 0.14),
+                                      shape: BoxShape.circle,
+                                      border: Border.all(color: Colors.white.withValues(alpha: 0.24)),
+                                    ),
+                                    child: const Icon(Icons.chevron_right_rounded, color: Colors.white, size: 19),
+                                  ),
+                                ),
+                              ],
+                            ],
+                          ),
+                        ),
+                        if (items.length > 1) ...[
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Align(
+                              alignment: Alignment.centerRight,
+                              child: FittedBox(
+                                fit: BoxFit.scaleDown,
+                                child: Row(
+                                  key: const Key('hero_inline_nav'),
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    InkWell(
+                                      key: const Key('hero_prev_button'),
+                                      borderRadius: BorderRadius.circular(999),
+                                      onTap: () => _stepHeroShowcase(-1, items, theme, player),
+                                      child: Container(
+                                        width: 26,
+                                        height: 26,
+                                        decoration: BoxDecoration(
+                                          color: Colors.black.withValues(alpha: 0.42),
+                                          shape: BoxShape.circle,
+                                          border: Border.all(color: Colors.white.withValues(alpha: 0.22)),
+                                        ),
+                                        child: const Icon(Icons.chevron_left_rounded, color: Colors.white, size: 16),
+                                      ),
+                                    ),
+                                    const SizedBox(width: 5),
+                                    for (var i = 0; i < items.length; i++)
+                                      GestureDetector(
+                                        onTap: () => _selectHeroShowcaseIndex(i, items, theme, player),
+                                        child: AnimatedContainer(
+                                          duration: const Duration(milliseconds: 240),
+                                          margin: const EdgeInsets.symmetric(horizontal: 1.5),
+                                          width: i == _carouselIndex ? 12 : 4.5,
+                                          height: 4.5,
+                                          decoration: BoxDecoration(
+                                            color: i == _carouselIndex
+                                                ? accent
+                                                : Colors.white.withValues(alpha: 0.36),
+                                            borderRadius: BorderRadius.circular(999),
+                                          ),
+                                        ),
+                                      ),
+                                    const SizedBox(width: 5),
+                                    InkWell(
+                                      key: const Key('hero_next_button'),
+                                      borderRadius: BorderRadius.circular(999),
+                                      onTap: () => _stepHeroShowcase(1, items, theme, player),
+                                      child: Container(
+                                        width: 26,
+                                        height: 26,
+                                        decoration: BoxDecoration(
+                                          color: Colors.black.withValues(alpha: 0.42),
+                                          shape: BoxShape.circle,
+                                          border: Border.all(color: Colors.white.withValues(alpha: 0.22)),
+                                        ),
+                                        child: const Icon(Icons.chevron_right_rounded, color: Colors.white, size: 16),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
         ),
       ),
     );

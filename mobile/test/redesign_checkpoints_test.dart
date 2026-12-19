@@ -46,7 +46,7 @@ void main() {
     await StorageService().init();
   });
 
-  testWidgets('Checkpoint 1 & 2 & 7: Mobile Home has NO middle playback bar, keeps 118px carousel, and clears bottom overlays',
+  testWidgets('Checkpoint 1 & 2 & 7: Mobile Home has NO middle playback bar, NO scroll strip below Hero, NO Now Playing conflict, and clears bottom overlays',
       (WidgetTester tester) async {
     tester.view.physicalSize = const Size(360, 780);
     tester.view.devicePixelRatio = 1.0;
@@ -65,17 +65,43 @@ void main() {
     expect(find.text('Library'), findsOneWidget);
     expect(find.byKey(const Key('detached_search_button')), findsOneWidget);
 
-    // Checkpoint 2: Carousel has firm visible 118px height
-    final pageViewFinder = find.byType(PageView);
-    expect(pageViewFinder, findsOneWidget);
-    final carouselRect = tester.getRect(pageViewFinder);
-    expect(carouselRect.height, closeTo(118.0, 0.5));
+    // Checkpoint 2: Hero banner is present with inline nav, and NO little PageView scroll list below it
+    final heroFinder = find.byKey(const Key('home_hero_banner'));
+    expect(heroFinder, findsOneWidget);
+    final heroRect = tester.getRect(heroFinder);
+    expect(heroRect.height, greaterThanOrEqualTo(360.0));
+    expect(
+      find.descendant(of: find.byType(HomeScreen), matching: find.byType(PageView)),
+      findsNothing,
+    );
+    expect(find.byKey(const Key('hero_inline_nav')), findsOneWidget);
+    expect(find.byKey(const Key('hero_play_button')), findsOneWidget);
 
-    // Checkpoint 1: NO middle horizontal playback bar between pagination dots and "You may also like"
+    // Hero Banner must NEVER switch to or display an unrelated Now Playing song
+    const unrelated = Track(
+      id: 'unrelated_np_mobile_999',
+      title: 'Unrelated Playing Song',
+      artist: 'Other Artist',
+      durationSec: 200,
+      thumb: '',
+    );
+    AudioPlayerService().setInitialTrack(unrelated, [unrelated], context: 'Test');
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 150));
+    expect(
+      find.descendant(of: heroFinder, matching: find.text('Unrelated Playing Song')),
+      findsNothing,
+    );
+    expect(
+      find.descendant(of: heroFinder, matching: find.textContaining('NOW PLAYING')),
+      findsNothing,
+    );
+
+    // Checkpoint 1: NO middle horizontal playback bar between Hero banner and "You may also like"
     final ymlFinder = find.text('You may also like');
     expect(ymlFinder, findsOneWidget);
     final ymlTop = tester.getTopLeft(ymlFinder).dy;
-    expect(ymlTop, greaterThan(carouselRect.bottom));
+    expect(ymlTop, greaterThan(heroRect.bottom));
 
     // Ensure no shuffle/prev/repeat icons exist inside HomeScreen at all
     expect(
@@ -243,7 +269,7 @@ void main() {
     await tester.tap(find.text('Music'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
-    expect(find.text('LATE NIGHT VIBES · AUTOMIX'), findsOneWidget);
+    expect(find.textContaining('YOUTUBE MUSIC'), findsOneWidget);
   });
 
   test('Checkpoint 6: Single-fire AutoMix midpoint handoff swaps strictly once at progress >= 0.5', () {
@@ -328,10 +354,13 @@ void main() {
       findsNothing,
     );
 
-    // Enlarged hero banner height >= 360px
-    final heroRect = tester.getRect(find.byType(HomeScreen));
-    final pageTop = tester.getTopLeft(find.byType(PageView)).dy;
-    expect(pageTop - heroRect.top, greaterThanOrEqualTo(360.0));
+    // Enlarged hero banner height >= 360px with no scroll strip underneath
+    final heroRect = tester.getRect(find.byKey(const Key('home_hero_banner')));
+    expect(heroRect.height, greaterThanOrEqualTo(360.0));
+    expect(
+      find.descendant(of: find.byType(HomeScreen), matching: find.byType(PageView)),
+      findsNothing,
+    );
 
     // Settings icon button on Home opens SettingsScreen cleanly
     final settingsBtn = find.byKey(const Key('home_settings_button'));
@@ -367,9 +396,9 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 350));
 
-    // Verify Mood chips, Home your way, Speed Dial 3x2, Quick Picks, & Moods & genres tiles exist below the carousel
+    // Verify Mood chips, Home your way, Speed Dial 3x2, Quick Picks, & Moods & genres tiles exist below the Hero banner
     final homeScroll = find.descendant(of: find.byType(HomeScreen), matching: find.byType(Scrollable)).first;
-    await tester.drag(homeScroll, const Offset(0, -520));
+    await tester.drag(homeScroll, const Offset(0, -320));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 200));
 
@@ -377,9 +406,10 @@ void main() {
     expect(find.text('Relax'), findsOneWidget);
     expect(find.text('Home your way'), findsOneWidget);
     expect(find.text('Speed dial'), findsOneWidget);
+    expect(find.text('START RADIO FROM A SONG'), findsOneWidget);
     expect(find.text('Quick picks'), findsOneWidget);
     expect(find.text('Play all'), findsOneWidget);
-    await tester.drag(homeScroll, const Offset(0, -700));
+    await tester.drag(homeScroll, const Offset(0, -680));
     await tester.pump();
     expect(find.text('Moods & genres'), findsOneWidget);
 

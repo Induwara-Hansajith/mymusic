@@ -938,10 +938,10 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 350));
 
-    // 0. Verify PieStream Hero Banner + Peeking Carousel + You may also like
+    // 0. Verify Hero Banner (without little scroll list below) + You may also like
+    expect(find.byKey(const Key('home_hero_banner')), findsOneWidget);
     expect(find.text('You may also like'), findsOneWidget);
     expect(find.text('LOSSLESS'), findsWidgets);
-    expect(find.byType(PageView), findsOneWidget);
 
     final track = AudioPlayerService().currentTrack!;
     AudioPlayerService().setNotificationLyricsForTest(

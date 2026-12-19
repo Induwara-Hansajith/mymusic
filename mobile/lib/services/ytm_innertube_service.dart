@@ -668,8 +668,11 @@ class YtmInnertubeService {
   }
 
   Future<YtmHomePage> getRichHome({String? moodParams}) async {
+    if (moodParams != null && moodParams.isNotEmpty) {
+      return getHomePage(browseParams: moodParams);
+    }
     final futures = await Future.wait([
-      getHomePage(browseParams: moodParams),
+      getHomePage(),
       getExploreAndCharts(),
     ]);
     final home = futures[0] as YtmHomePage;
@@ -678,12 +681,10 @@ class YtmInnertubeService {
     final moodTiles = (exploreMap['moodTiles'] as List<YtmMoodTile>?) ?? const [];
 
     final merged = <YtmHomeShelf>[...home.shelves];
-    if (moodParams == null || moodParams.isEmpty) {
-      final seenTitles = merged.map((s) => s.title.toLowerCase()).toSet();
-      for (final sh in extraShelves) {
-        if (seenTitles.add(sh.title.toLowerCase())) {
-          merged.add(sh);
-        }
+    final seenTitles = merged.map((s) => s.title.toLowerCase()).toSet();
+    for (final sh in extraShelves) {
+      if (seenTitles.add(sh.title.toLowerCase())) {
+        merged.add(sh);
       }
     }
 

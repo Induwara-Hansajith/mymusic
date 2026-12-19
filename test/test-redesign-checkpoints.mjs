@@ -150,11 +150,12 @@ async function run() {
       const heroTagBefore = document.querySelector('.piestream-hero-tagline')?.textContent?.trim() || '';
       document.querySelector('[data-action="carousel-next"]')?.click();
       const heroTitleAfter = document.querySelector('.piestream-hero-title')?.textContent?.trim();
-      // Simulate playing an unrelated track and verify Hero Banner does NOT switch to NOW PLAYING
+      // Simulate playing an unrelated track (and adding it to recent/stats) and verify Hero Banner does NOT switch to NOW PLAYING
       const unrelated = { id: 'unrelated_np_999', title: 'Unrelated Playing Song', artist: 'Other Artist', duration: 200 };
       S.queue = [unrelated];
       S.order = [0];
       S.oi = 0;
+      S.store.recent = [unrelated, ...(S.store.recent || [])];
       setNowPlaying(unrelated, { restoreOnly: true });
       const heroTitleWhilePlaying = document.querySelector('.piestream-hero-title')?.textContent?.trim();
       const heroTagWhilePlaying = document.querySelector('.piestream-hero-tagline')?.textContent?.trim() || '';
@@ -399,9 +400,13 @@ async function run() {
       const qpCols = document.querySelectorAll('#homeQuickPicks .qp-cols-scroller .qp-col').length;
       const qpFirstColRows = document.querySelectorAll('#homeQuickPicks .qp-cols-scroller .qp-col:first-child .qp-col-row').length;
       const qpPlayAll = !!document.querySelector('#homeQuickPicks [data-action="home-play-all"]');
+      const qpStrapline = document.querySelector('#homeQuickPicks .sechead-strapline')?.textContent?.trim() || '';
       const wideCard = !!document.querySelector('#homeFeed .hc-card.is-wide');
       const roundCard = !!document.querySelector('#homeFeed .hc-card.is-round');
       const squareCard = !!document.querySelector('#homeFeed .hc-card.is-square');
+      const cardQuickPlay = !!document.querySelector('#homeFeed .hc-card [data-action="card-play"]');
+      const heroUsesYtmCollection = document.querySelector('#homeHeroBanner .piestream-hero-title')?.textContent?.trim() === 'Square Album' &&
+        document.querySelector('#homeHeroBanner .hero-play-pill')?.textContent?.includes('PLAY ALBUM');
       const moodTiles = document.querySelectorAll('#homeMoodTiles .mood-tile').length;
       const sdRect = document.getElementById('homeSpeedDial')?.getBoundingClientRect().top || 0;
       const qpRect = document.getElementById('homeQuickPicks')?.getBoundingClientRect().top || 0;
@@ -427,8 +432,8 @@ async function run() {
       S.contentFilter = 'music';
       renderLiquidHome();
       return {
-        moodChips, customizeBtn, sdTiles, qpCols, qpFirstColRows, qpPlayAll,
-        wideCard, roundCard, squareCard, moodTiles, pinnedBadge,
+        moodChips, customizeBtn, sdTiles, qpCols, qpFirstColRows, qpPlayAll, qpStrapline,
+        wideCard, roundCard, squareCard, cardQuickPlay, heroUsesYtmCollection, moodTiles, pinnedBadge,
         orderOk: sdRect < qpRect && qpRect < feedRect && feedRect < mtRect && mtRect < ymlRect,
         offQp, offAlb, offArt
       };
@@ -438,7 +443,10 @@ async function run() {
     assert.ok(homeShelvesCheck.sdTiles >= 4, 'Speed dial grid must render guest/local tiles');
     assert.ok(homeShelvesCheck.qpCols >= 2 && homeShelvesCheck.qpFirstColRows === 4, 'Quick picks must render 4-row horizontal columns');
     assert.equal(homeShelvesCheck.qpPlayAll, true, 'Quick picks must expose Play all button');
+    assert.equal(homeShelvesCheck.qpStrapline, 'START RADIO FROM A SONG', 'Quick picks must render YouTube Music strapline');
     assert.ok(homeShelvesCheck.wideCard && homeShelvesCheck.roundCard && homeShelvesCheck.squareCard, 'Discovery carousels must adapt shape to wide 16:9, circular artist, and square album cards');
+    assert.equal(homeShelvesCheck.cardQuickPlay, true, 'Collection cards must expose quick-play badge like YouTube Music');
+    assert.equal(homeShelvesCheck.heroUsesYtmCollection, true, 'Hero showcase must feature YouTube Music playlists/albums when available');
     assert.ok(homeShelvesCheck.moodTiles >= 4, 'Moods & genres tiles strip must render');
     assert.equal(homeShelvesCheck.orderOk, true, 'Home sections must render in order: Speed Dial -> Quick Picks -> Carousels -> Mood Tiles -> You may also like');
     assert.equal(homeShelvesCheck.pinnedBadge, true, 'Pinning a Speed Dial item must render pinned indicator');

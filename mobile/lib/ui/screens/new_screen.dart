@@ -9,6 +9,7 @@ import '../../providers/theme_provider.dart';
 import '../../services/storage_service.dart';
 import '../../services/youtube_service.dart';
 import '../theme.dart';
+import '../widgets/desktop_widgets.dart';
 import '../widgets/track_card.dart';
 
 class NewScreen extends StatefulWidget {
@@ -281,8 +282,8 @@ class _NewScreenState extends State<NewScreen> {
           ),
           const SizedBox(height: 18),
           if (_selectedMood == 'all' && _shelves.isNotEmpty)
-            for (final sh in _shelves)
-              if (sh.songs.isNotEmpty) ...[
+            for (final sh in _shelves) ...[
+              if (sh.songs.isNotEmpty || sh.videos.isNotEmpty) ...[
                 Padding(
                   padding: const EdgeInsets.only(bottom: 10),
                   child: Text(
@@ -298,25 +299,80 @@ class _NewScreenState extends State<NewScreen> {
                   height: 230,
                   child: ListView.separated(
                     scrollDirection: Axis.horizontal,
-                    itemCount: sh.songs.length,
+                    itemCount: (sh.songs.isNotEmpty ? sh.songs : sh.videos).length,
                     separatorBuilder: (_, _) => const SizedBox(width: 11),
-                    itemBuilder: (_, i) => TrackCard(
-                      track: sh.songs[i],
-                      index: i,
-                      width: 150,
-                      onOpenAlbum: widget.onOpenAlbum,
-                      onOpenArtist: widget.onOpenArtist,
-                      onTap: () => player.playTrack(
-                        sh.songs[i],
-                        queue: sh.songs,
+                    itemBuilder: (_, i) {
+                      final list = sh.songs.isNotEmpty ? sh.songs : sh.videos;
+                      return TrackCard(
+                        track: list[i],
                         index: i,
-                        contextTitle: sh.title,
-                      ),
-                    ),
+                        width: 150,
+                        onOpenAlbum: widget.onOpenAlbum,
+                        onOpenArtist: widget.onOpenArtist,
+                        onTap: () => player.playTrack(
+                          list[i],
+                          queue: list,
+                          index: i,
+                          contextTitle: sh.title,
+                        ),
+                      );
+                    },
                   ),
                 ),
                 const SizedBox(height: 14),
-              ]
+              ] else if (sh.albums.isNotEmpty || sh.playlists.isNotEmpty || sh.artists.isNotEmpty) ...[
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 10),
+                  child: Text(
+                    sh.title,
+                    style: TextStyle(
+                      color: AppTheme.textPrimary(isLight),
+                      fontSize: 17,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                ),
+                SizedBox(
+                  height: 222,
+                  child: ListView.separated(
+                    scrollDirection: Axis.horizontal,
+                    itemCount: sh.albums.isNotEmpty
+                        ? sh.albums.length
+                        : (sh.playlists.isNotEmpty ? sh.playlists.length : sh.artists.length),
+                    separatorBuilder: (_, _) => const SizedBox(width: 11),
+                    itemBuilder: (_, i) {
+                      if (sh.albums.isNotEmpty) {
+                        final al = sh.albums[i];
+                        return DesktopMediaCard(
+                          title: al.title,
+                          subtitle: al.artist.isNotEmpty ? al.artist : 'Album',
+                          thumb: al.thumb,
+                          onTap: () => widget.onOpenAlbum(al.id),
+                        );
+                      }
+                      if (sh.playlists.isNotEmpty) {
+                        final pl = sh.playlists[i];
+                        return DesktopMediaCard(
+                          title: pl.title,
+                          subtitle: pl.owner.isNotEmpty ? pl.owner : 'Playlist',
+                          thumb: pl.thumb,
+                          onTap: () => widget.onOpenYtPlaylist(pl.id),
+                        );
+                      }
+                      final ar = sh.artists[i];
+                      return DesktopMediaCard(
+                        title: ar.name,
+                        subtitle: 'Artist',
+                        thumb: ar.thumb,
+                        round: true,
+                        onTap: () => widget.onOpenArtist(ar.id, ar.name),
+                      );
+                    },
+                  ),
+                ),
+                const SizedBox(height: 14),
+              ],
+            ]
           else
             for (final entry in _moodFeed.entries) ...[
               Padding(

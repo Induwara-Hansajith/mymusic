@@ -1001,23 +1001,25 @@ async function homeRich({ mood = 'all', moodEndpoint = null, seeds = [], artists
       endpoint: (c.endpoint && c.endpoint.payload) ? c.endpoint.payload : null
     }));
 
-    if (moodEndpoint && moodEndpoint.browseId) {
-      if (moodEndpoint.browseId === 'FEmusic_home') {
-        const res = await callBrowseEndpoint(moodEndpoint);
-        const { default: HomeFeed } = await import('youtubei.js/dist/src/parser/ytmusic/HomeFeed.js').catch(() => ({ default: null }));
-        if (HomeFeed && ytClient && ytClient.actions) {
-          activeFeed = new HomeFeed(res, ytClient.actions);
-        }
-      } else {
-        const cat = await browseEndpoint({ ...moodEndpoint, title: cleanMood });
-        shelves.push(...(cat.shelves || []));
-      }
-    } else if (cleanMood.toLowerCase() !== 'all') {
+    if (cleanMood.toLowerCase() !== 'all') {
       const candidates = [cleanMood, ...(MOOD_CHIP_ALIASES[cleanMood.toLowerCase()] || [])];
       const filters = baseFeed.filters || [];
       const matched = filters.find(f => candidates.some(c => f.toLowerCase() === c.toLowerCase()));
       if (matched) {
-        activeFeed = await baseFeed.applyFilter(matched);
+        try {
+          activeFeed = await baseFeed.applyFilter(matched);
+        } catch {}
+      }
+      if (!activeFeed && moodEndpoint && moodEndpoint.browseId) {
+        if (moodEndpoint.browseId === 'FEmusic_home') {
+          const res = await callBrowseEndpoint(moodEndpoint);
+          const tab = res?.contents?.item?.()?.tabs?.[0];
+          const secs = tab?.content?.contents || [];
+          shelves.push(...parseHomeSections(secs));
+        } else {
+          const cat = await browseEndpoint({ ...moodEndpoint, title: cleanMood });
+          shelves.push(...(cat.shelves || []));
+        }
       }
     } else {
       activeFeed = baseFeed;
@@ -1040,15 +1042,17 @@ async function homeRich({ mood = 'all', moodEndpoint = null, seeds = [], artists
 
   let exploreShelves = [];
   let moodTiles = [];
-  try {
-    const exp = await exploreFeed();
-    exploreShelves = exp.shelves || [];
-    moodTiles = exp.moodTiles || [];
-  } catch {}
+  if (cleanMood.toLowerCase() === 'all') {
+    try {
+      const exp = await exploreFeed();
+      exploreShelves = exp.shelves || [];
+      moodTiles = exp.moodTiles || [];
+    } catch {}
+  }
 
   // Ensure a Quick Picks shelf + mood-tailored suggestions when unauthenticated / sparse
   const hasQuickPicks = shelves.some(s => s.shelfKind === 'quick_picks' || ((s.songs?.length || 0) >= 6));
-  if (!hasQuickPicks || cleanMood.toLowerCase() !== 'all') {
+  if (!hasQuickPicks || (cleanMood.toLowerCase() !== 'all' && shelves.length < 2)) {
     const moodQueryKey = MOOD_DISCOVERY_QUERIES[cleanMood.toLowerCase()]
       ? cleanMood.toLowerCase()
       : (cleanMood.toLowerCase() === 'relax' ? 'chill' : (cleanMood.toLowerCase() === 'energize' ? 'upbeat' : 'all'));
@@ -1060,13 +1064,16 @@ async function homeRich({ mood = 'all', moodEndpoint = null, seeds = [], artists
       rawMoodLabel: cleanMood
     }).catch(() => []);
     for (const sh of suggShelves) {
+      const makeQuickPicks = sh.songs && sh.songs.length >= 4 && !shelves.some(x => x.shelfKind === 'quick_picks');
+      const resolvedTitle = makeQuickPicks && cleanMood.toLowerCase() === 'all' ? 'Quick picks' : sh.title;
       shelves.push({
-        id: 'shelf:' + shelfSlug(sh.title),
-        title: sh.title,
-        strapline: '',
-        shelfKind: sh.songs && sh.songs.length >= 4 && !shelves.some(x => x.shelfKind === 'quick_picks') ? 'quick_picks' : 'carousel',
+        id: 'shelf:' + shelfSlug(resolvedTitle),
+        title: resolvedTitle,
+        strapline: makeQuickPicks ? 'START RADIO FROM A SONG' : '',
+        shelfKind: makeQuickPicks ? 'quick_picks' : 'carousel',
         moreEndpoint: null,
-        ...sh
+        ...sh,
+        title: resolvedTitle
       });
     }
   }
