@@ -5,6 +5,7 @@ import '../../providers/library_provider.dart';
 import '../../providers/theme_provider.dart';
 import '../theme.dart';
 import 'now_playing_sheet.dart';
+import 'thumb_image.dart';
 
 class MiniPlayer extends StatelessWidget {
   final bool includeBottomSafeArea;
@@ -36,19 +37,12 @@ class MiniPlayer extends StatelessWidget {
             child: SizedBox(
               width: 42,
               height: 42,
-              child: track.thumb.isNotEmpty
-                  ? Image.network(
-                      track.thumb,
-                      fit: BoxFit.cover,
-                      errorBuilder: (_, _, _) => Container(
-                        color: accent.withValues(alpha: 0.18),
-                        child: Icon(Icons.music_note_rounded, color: accent, size: 20),
-                      ),
-                    )
-                  : Container(
-                      color: accent.withValues(alpha: 0.18),
-                      child: Icon(Icons.music_note_rounded, color: accent, size: 20),
-                    ),
+              child: ThumbImage(
+                url: track.thumb,
+                size: 42,
+                preferMaxRes: false,
+                cropLetterbox: true,
+              ),
             ),
           ),
           const SizedBox(width: 11),
@@ -113,12 +107,33 @@ class MiniPlayer extends StatelessWidget {
               ),
             ),
           ),
-          const SizedBox(width: 4),
+          const SizedBox(width: 2),
           IconButton(
-            constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
+            key: const Key('mini_queue_button'),
+            constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
+            padding: EdgeInsets.zero,
+            tooltip: 'Up Next Queue',
+            icon: Icon(Icons.queue_music_rounded, color: sub, size: 21),
+            onPressed: () {
+              showModalBottomSheet(
+                context: context,
+                isScrollControlled: true,
+                backgroundColor: Colors.transparent,
+                sheetAnimationStyle: const AnimationStyle(
+                  duration: Duration(milliseconds: 340),
+                  reverseDuration: Duration(milliseconds: 240),
+                  curve: Curves.easeOutCubic,
+                  reverseCurve: Curves.easeInCubic,
+                ),
+                builder: (_) => const NowPlayingSheet(initialTab: 2),
+              );
+            },
+          ),
+          IconButton(
+            constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
             padding: EdgeInsets.zero,
             tooltip: 'Next Track',
-            icon: Icon(Icons.skip_next_rounded, color: fg, size: 24),
+            icon: Icon(Icons.skip_next_rounded, color: fg, size: 23),
             onPressed: () => playerReader.next(),
           ),
         ],
@@ -131,6 +146,12 @@ class MiniPlayer extends StatelessWidget {
           context: context,
           isScrollControlled: true,
           backgroundColor: Colors.transparent,
+          sheetAnimationStyle: const AnimationStyle(
+            duration: Duration(milliseconds: 340),
+            reverseDuration: Duration(milliseconds: 240),
+            curve: Curves.easeOutCubic,
+            reverseCurve: Curves.easeInCubic,
+          ),
           builder: (_) => const NowPlayingSheet(),
         );
       },
@@ -154,7 +175,7 @@ class MiniPlayer extends StatelessWidget {
                 strong: true,
                 elevated: true,
                 enableBlur: !lowRes,
-                blurSigma: 18,
+                blurSigma: 12,
                 child: capsule,
               ),
             ),

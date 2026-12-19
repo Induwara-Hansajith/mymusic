@@ -645,7 +645,8 @@ class _HomeScreenState extends State<HomeScreen> {
   @override
   Widget build(BuildContext context) {
     final theme = context.watch<ThemeProvider>();
-    final player = context.watch<PlayerProvider>();
+    context.select<PlayerProvider, String?>((p) => p.currentTrack?.id);
+    final player = context.read<PlayerProvider>();
     final library = context.watch<LibraryProvider>();
     final downloadSvc = DownloadService();
 
@@ -1286,7 +1287,8 @@ class _HomeScreenState extends State<HomeScreen> {
     }
     if (_speedDialPage >= pages.length) _speedDialPage = 0;
 
-    return Padding(
+    return RepaintBoundary(
+      child: Padding(
       padding: const EdgeInsets.only(bottom: 18),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -1351,7 +1353,7 @@ class _HomeScreenState extends State<HomeScreen> {
                   },
                   child: ListView.builder(
                     scrollDirection: Axis.horizontal,
-                    physics: const PageScrollPhysics(),
+                    physics: const PageScrollPhysics(parent: BouncingScrollPhysics()),
                     padding: const EdgeInsets.symmetric(horizontal: 12),
                     itemCount: pages.length,
                     itemBuilder: (_, pIdx) {
@@ -1491,6 +1493,7 @@ class _HomeScreenState extends State<HomeScreen> {
           ),
         ],
       ),
+      ),
     );
   }
 
@@ -1506,7 +1509,8 @@ class _HomeScreenState extends State<HomeScreen> {
     for (var i = 0; i < songs.length; i += 4) {
       cols.add(songs.sublist(i, math.min(i + 4, songs.length)));
     }
-    return Padding(
+    return RepaintBoundary(
+      child: Padding(
       padding: const EdgeInsets.only(bottom: 18),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -1558,6 +1562,7 @@ class _HomeScreenState extends State<HomeScreen> {
               final colW = math.min(constraints.maxWidth * 0.84, 336.0);
               return SingleChildScrollView(
                 scrollDirection: Axis.horizontal,
+                physics: const BouncingScrollPhysics(),
                 padding: const EdgeInsets.symmetric(horizontal: 14),
                 child: Row(
                   crossAxisAlignment: CrossAxisAlignment.start,
@@ -1676,6 +1681,7 @@ class _HomeScreenState extends State<HomeScreen> {
             },
           ),
         ],
+      ),
       ),
     );
   }
@@ -2013,7 +2019,8 @@ class _HomeScreenState extends State<HomeScreen> {
     final listHeight = isVideoCarousel ? 196.0 : (artists.isNotEmpty && albums.isEmpty && videos.isEmpty ? 166.0 : 206.0);
     final hasMore = (shelf.moreBrowseId != null && shelf.moreBrowseId!.isNotEmpty) || cards.length > 5;
 
-    return Padding(
+    return RepaintBoundary(
+      child: Padding(
       padding: const EdgeInsets.only(bottom: 18),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -2068,6 +2075,7 @@ class _HomeScreenState extends State<HomeScreen> {
             height: listHeight,
             child: ListView.separated(
               scrollDirection: Axis.horizontal,
+              physics: const BouncingScrollPhysics(),
               padding: const EdgeInsets.symmetric(horizontal: 14),
               itemCount: cards.length,
               separatorBuilder: (_, _) => const SizedBox(width: 12),
@@ -2075,6 +2083,7 @@ class _HomeScreenState extends State<HomeScreen> {
             ),
           ),
         ],
+      ),
       ),
     );
   }
@@ -2126,7 +2135,8 @@ class _HomeScreenState extends State<HomeScreen> {
       );
     }
 
-    return Padding(
+    return RepaintBoundary(
+      child: Padding(
       padding: const EdgeInsets.only(bottom: 18),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -2143,6 +2153,7 @@ class _HomeScreenState extends State<HomeScreen> {
           ),
           SingleChildScrollView(
             scrollDirection: Axis.horizontal,
+            physics: const BouncingScrollPhysics(),
             padding: const EdgeInsets.symmetric(horizontal: 14),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -2168,6 +2179,7 @@ class _HomeScreenState extends State<HomeScreen> {
             ),
           ),
         ],
+      ),
       ),
     );
   }
@@ -2531,23 +2543,33 @@ class _HomeScreenState extends State<HomeScreen> {
           child: Stack(
             fit: StackFit.expand,
             children: [
-              if (item != null && item.thumb.isNotEmpty)
-                ThumbImage(
-                  url: item.thumb,
-                  size: 512,
-                  preferMaxRes: true,
-                  cropLetterbox: false,
-                )
-              else
-                Container(
-                  decoration: BoxDecoration(
-                    gradient: LinearGradient(
-                      colors: [accent.withValues(alpha: 0.45), AppTheme.bg],
-                      begin: Alignment.topCenter,
-                      end: Alignment.bottomCenter,
-                    ),
-                  ),
+              AnimatedSwitcher(
+                duration: const Duration(milliseconds: 420),
+                switchInCurve: Curves.easeOutCubic,
+                switchOutCurve: Curves.easeInCubic,
+                layoutBuilder: (currentChild, previousChildren) => Stack(
+                  fit: StackFit.expand,
+                  children: [...previousChildren, ?currentChild],
                 ),
+                child: (item != null && item.thumb.isNotEmpty)
+                    ? ThumbImage(
+                        key: ValueKey('hero_art_${item.id}_${item.thumb}'),
+                        url: item.thumb,
+                        size: 512,
+                        preferMaxRes: true,
+                        cropLetterbox: false,
+                      )
+                    : Container(
+                        key: const ValueKey('hero_art_fallback'),
+                        decoration: BoxDecoration(
+                          gradient: LinearGradient(
+                            colors: [accent.withValues(alpha: 0.45), AppTheme.bg],
+                            begin: Alignment.topCenter,
+                            end: Alignment.bottomCenter,
+                          ),
+                        ),
+                      ),
+              ),
 
               // Smooth bottom darkened scrim + showcase glow
               AnimatedContainer(
@@ -2683,37 +2705,53 @@ class _HomeScreenState extends State<HomeScreen> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    Text(
-                      tagline,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        color: accent,
-                        fontSize: 11,
-                        fontWeight: FontWeight.w800,
-                        letterSpacing: 1.1,
+                    AnimatedSwitcher(
+                      duration: const Duration(milliseconds: 300),
+                      switchInCurve: Curves.easeOutCubic,
+                      switchOutCurve: Curves.easeInCubic,
+                      layoutBuilder: (currentChild, previousChildren) => Stack(
+                        alignment: Alignment.centerLeft,
+                        children: [...previousChildren, ?currentChild],
                       ),
-                    ),
-                    const SizedBox(height: 4),
-                    Text(
-                      item?.title ?? 'My Music',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                        color: Colors.white,
-                        fontSize: 24,
-                        fontWeight: FontWeight.w900,
-                        letterSpacing: -0.4,
-                      ),
-                    ),
-                    const SizedBox(height: 3),
-                    Text(
-                      item?.subtitle ?? 'Stream lossless audio or play offline songs',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        color: Colors.white.withValues(alpha: 0.80),
-                        fontSize: 13,
+                      child: Column(
+                        key: ValueKey('hero_meta_${item?.id ?? 'default'}'),
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(
+                            tagline,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              color: accent,
+                              fontSize: 11,
+                              fontWeight: FontWeight.w800,
+                              letterSpacing: 1.1,
+                            ),
+                          ),
+                          const SizedBox(height: 4),
+                          Text(
+                            item?.title ?? 'My Music',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontSize: 24,
+                              fontWeight: FontWeight.w900,
+                              letterSpacing: -0.4,
+                            ),
+                          ),
+                          const SizedBox(height: 3),
+                          Text(
+                            item?.subtitle ?? 'Stream lossless audio or play offline songs',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              color: Colors.white.withValues(alpha: 0.80),
+                              fontSize: 13,
+                            ),
+                          ),
+                        ],
                       ),
                     ),
                     const SizedBox(height: 12),
@@ -2974,27 +3012,46 @@ class _DynamicIslandBarsState extends State<_DynamicIslandBars>
 
   @override
   Widget build(BuildContext context) {
-    return AnimatedBuilder(
-      animation: _ctrl,
-      builder: (_, _) {
-        final t = _ctrl.value * 2 * math.pi;
-        return Row(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.end,
-          children: List.generate(3, (i) {
-            final h = 5.0 + 7.0 * (0.5 + 0.5 * math.sin(t + i * 1.6));
-            return Container(
-              width: 2.5,
-              height: h,
-              margin: const EdgeInsets.symmetric(horizontal: 1),
-              decoration: BoxDecoration(
-                color: widget.color,
-                borderRadius: BorderRadius.circular(2),
-              ),
+    final isPlaying = context.select<PlayerProvider, bool>((p) => p.isPlaying);
+    final lowRes = context.select<LibraryProvider, bool>((l) => l.lowResourceMode);
+    final animate = isPlaying && !lowRes;
+    if (!animate && _ctrl.isAnimating) {
+      _ctrl.stop();
+    } else if (animate && !_ctrl.isAnimating) {
+      _ctrl.repeat();
+    }
+    return RepaintBoundary(
+      child: SizedBox(
+        height: 12,
+        child: AnimatedBuilder(
+          animation: _ctrl,
+          builder: (_, _) {
+            final t = _ctrl.value * 2 * math.pi;
+            return Row(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.end,
+              children: List.generate(3, (i) {
+                final scaleY = animate
+                    ? (0.42 + 0.58 * (0.5 + 0.5 * math.sin(t + i * 1.6)))
+                    : (i == 1 ? 0.85 : 0.5);
+                return Transform.scale(
+                  scaleY: scaleY,
+                  alignment: Alignment.bottomCenter,
+                  child: Container(
+                    width: 2.5,
+                    height: 12,
+                    margin: const EdgeInsets.symmetric(horizontal: 1),
+                    decoration: BoxDecoration(
+                      color: widget.color,
+                      borderRadius: BorderRadius.circular(2),
+                    ),
+                  ),
+                );
+              }),
             );
-          }),
-        );
-      },
+          },
+        ),
+      ),
     );
   }
 }

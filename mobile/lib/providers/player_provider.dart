@@ -66,7 +66,9 @@ class PlayerProvider extends ChangeNotifier {
   LoopMode get loopMode => _loopMode;
   bool get shuffleEnabled => _shuffleEnabled;
   List<Track> get queue => _playerService.queue;
+  int get queueVersion => _playerService.queueVersion;
   int get currentIndex => _playerService.currentIndex;
+  Track? get upNextTrack => _playerService.upNextTrack;
   int get lyricOffsetMs => _lyricOffsetMs;
   bool get showRomanization => _showRomanization;
   bool get showTranslation => _showTranslation;

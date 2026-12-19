@@ -254,7 +254,8 @@ class _NowPlayingSheetState extends State<NowPlayingSheet>
     context.select<PlayerProvider, LyricsData>((p) => p.lyrics);
     context.select<PlayerProvider, int>((p) => p.lyricOffsetMs);
     context.select<PlayerProvider, int>((p) => p.currentIndex);
-    context.select<PlayerProvider, int>((p) => p.queue.length);
+    context.select<PlayerProvider, int>((p) => p.queueVersion);
+    final upNextTrack = context.select<PlayerProvider, Track?>((p) => p.upNextTrack);
     context.select<PlayerProvider, bool>((p) => p.autoMixEnabled);
     context.select<PlayerProvider, bool>((p) => p.radioEnabled);
     context.select<PlayerProvider, String>((p) => p.dj8DMode);
@@ -264,7 +265,10 @@ class _NowPlayingSheetState extends State<NowPlayingSheet>
     context.select<PlayerProvider, String>((p) => p.contextTitle);
 
     final player = context.read<PlayerProvider>();
-    final library = context.watch<LibraryProvider>();
+    final isFav = context.select<LibraryProvider, bool>((l) => l.isFavorite(track.id));
+    final isDl = context.select<LibraryProvider, bool>((l) => l.isDownloaded(track.id));
+    final lowRes = context.select<LibraryProvider, bool>((l) => l.lowResourceMode);
+    final library = context.read<LibraryProvider>();
     final theme = context.watch<ThemeProvider>();
 
     if (_translatedForTrackId != null && _translatedForTrackId != track.id) {
@@ -275,12 +279,11 @@ class _NowPlayingSheetState extends State<NowPlayingSheet>
 
     final accent = theme.accent;
     final isLight = theme.isLightMode && !theme.legacyMode;
-    final lowRes = library.lowResourceMode;
     final legacy = theme.legacyMode;
     final isDynamicLyricsTab = !legacy &&
         _tab == 1 &&
         DynamicLyricsConfig.isDynamicStudioStyle(theme.lyricsStyle);
-    final runBgViz = !lowRes && theme.fsViz != 'off' && !isDynamicLyricsTab;
+    final runBgViz = !lowRes && theme.fsViz != 'off' && !isDynamicLyricsTab && _tab != 2 && isPlaying;
     if (!runBgViz && _animCtrl.isAnimating) _animCtrl.stop();
     if (runBgViz && !_animCtrl.isAnimating) _animCtrl.repeat();
     final canvasColor = (_tab == 1) ? AppTheme.bg : AppTheme.canvasBg(isLight);
@@ -410,6 +413,22 @@ class _NowPlayingSheetState extends State<NowPlayingSheet>
                           ],
                         ),
                       ),
+                      IconButton(
+                        key: const Key('np_queue_button'),
+                        tooltip: 'Up Next Queue',
+                        constraints: const BoxConstraints(minWidth: 40, minHeight: 40),
+                        style: IconButton.styleFrom(
+                          backgroundColor: _tab == 2
+                              ? accent.withValues(alpha: 0.24)
+                              : Colors.transparent,
+                        ),
+                        icon: Icon(
+                          Icons.queue_music_rounded,
+                          color: _tab == 2 ? accent : fg,
+                          size: 22,
+                        ),
+                        onPressed: () => setState(() => _tab = _tab == 2 ? 0 : 2),
+                      ),
                       PopupMenuButton<String>(
                         color: isLight ? Colors.white : const Color(0xFF101420),
                         tooltip: 'Player Menu',
@@ -504,7 +523,15 @@ class _NowPlayingSheetState extends State<NowPlayingSheet>
                   ),
 
                 Expanded(
-                  child: _buildActiveBody(context, player, library, theme, track),
+                  child: AnimatedSwitcher(
+                    duration: const Duration(milliseconds: 220),
+                    switchInCurve: Curves.easeOutCubic,
+                    switchOutCurve: Curves.easeInCubic,
+                    child: KeyedSubtree(
+                      key: ValueKey('np_tab_$_tab'),
+                      child: _buildActiveBody(context, player, library, theme, track, upNextTrack, isFav, isDl),
+                    ),
+                  ),
                 ),
               ],
             ),
@@ -521,13 +548,16 @@ class _NowPlayingSheetState extends State<NowPlayingSheet>
     LibraryProvider library,
     ThemeProvider theme,
     Track track,
+    Track? upNextTrack,
+    bool isFav,
+    bool isDl,
   ) {
     if (_tab != 1) {
       _lastLyricsTab = _tab;
     }
     unawaited(_syncKeepAwake(_tab == 1));
     if (_tab == 0) {
-      return _buildStageTab(context, player, library, theme, track);
+      return _buildStageTab(context, player, library, theme, track, upNextTrack, isFav, isDl);
     }
     if (_tab == 1) {
       return _buildLyricsTab(context, player, theme, track);
@@ -567,6 +597,9 @@ class _NowPlayingSheetState extends State<NowPlayingSheet>
     LibraryProvider library,
     ThemeProvider theme,
     Track track,
+    Track? upNextTrack,
+    bool isFav,
+    bool isDl,
   ) {
     final accent = theme.accent;
     final contrastInk = AppTheme.contrastInkFor(accent);
@@ -574,8 +607,6 @@ class _NowPlayingSheetState extends State<NowPlayingSheet>
     final fg = AppTheme.textPrimary(isLight);
     final sub = AppTheme.textMuted(isLight);
     final durMs = player.duration.inMilliseconds.toDouble();
-    final isFav = library.isFavorite(track.id);
-    final isDl = library.isDownloaded(track.id);
 
     return GestureDetector(
       behavior: HitTestBehavior.translucent,
@@ -588,9 +619,9 @@ class _NowPlayingSheetState extends State<NowPlayingSheet>
         builder: (context, constraints) {
           final availH = constraints.maxHeight.isFinite ? constraints.maxHeight : 620.0;
           final compact = availH < 560;
-          final artSize = (availH * (compact ? 0.28 : 0.31)).clamp(132.0, 206.0);
+          final artSize = (availH * (compact ? 0.25 : 0.29)).clamp(124.0, 198.0);
           final haloSize = artSize + 24.0;
-          final playBtnSize = compact ? 52.0 : 56.0;
+          final playBtnSize = compact ? 50.0 : 54.0;
 
           return SingleChildScrollView(
             padding: EdgeInsets.fromLTRB(18, compact ? 4 : 6, 18, 12),
@@ -715,47 +746,97 @@ class _NowPlayingSheetState extends State<NowPlayingSheet>
 
                 SizedBox(height: compact ? 8 : 10),
 
-                // Subtle Translucent Status Strip (AutoMix crossfade status)
-                Container(
-                  width: double.infinity,
-                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
-                  decoration: BoxDecoration(
-                    color: isLight
-                        ? const Color(0x0D0F172A)
-                        : Colors.white.withValues(alpha: 0.06),
-                    borderRadius: BorderRadius.circular(12),
-                    border: Border.all(color: AppTheme.borderSubtle(isLight)),
-                  ),
-                  child: Row(
-                    children: [
-                      Icon(Icons.auto_awesome_rounded, color: accent, size: 15),
-                      const SizedBox(width: 7),
-                      Expanded(
-                        child: Text(
-                          player.isMixing
-                              ? 'AutoMix Crossfade Active · Midpoint Handoff'
-                              : (player.autoMixEnabled
-                                  ? 'AutoMix Ready · Crossfade ${player.crossfadeDuration}s'
-                                  : 'AutoMix Off · Standard Queue'),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            color: fg,
-                            fontSize: 11.5,
-                            fontWeight: FontWeight.w600,
+                // Subtle Tappable Up Next & AutoMix Status Strip
+                InkWell(
+                  key: const Key('np_up_next_card'),
+                  borderRadius: BorderRadius.circular(12),
+                  onTap: () => setState(() => _tab = 2),
+                  child: Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 7),
+                    decoration: BoxDecoration(
+                      color: isLight
+                          ? const Color(0x0D0F172A)
+                          : Colors.white.withValues(alpha: 0.06),
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(color: AppTheme.borderSubtle(isLight)),
+                    ),
+                    child: Row(
+                      children: [
+                        if (upNextTrack != null && upNextTrack.thumb.isNotEmpty)
+                          Padding(
+                            padding: const EdgeInsets.only(right: 8),
+                            child: ClipRRect(
+                              borderRadius: BorderRadius.circular(6),
+                              child: ThumbImage(
+                                url: upNextTrack.thumb,
+                                size: 28,
+                                preferMaxRes: false,
+                                cropLetterbox: true,
+                              ),
+                            ),
+                          )
+                        else
+                          Padding(
+                            padding: const EdgeInsets.only(right: 7),
+                            child: Icon(
+                              upNextTrack != null
+                                  ? Icons.queue_music_rounded
+                                  : Icons.auto_awesome_rounded,
+                              color: accent,
+                              size: 16,
+                            ),
+                          ),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Text(
+                                player.isMixing
+                                    ? 'UP NEXT · MIXING NOW'
+                                    : (upNextTrack != null ? 'UP NEXT' : 'QUEUE & AUTOMIX'),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  color: accent,
+                                  fontSize: 9.5,
+                                  fontWeight: FontWeight.w800,
+                                  letterSpacing: 0.7,
+                                ),
+                              ),
+                              Text(
+                                upNextTrack != null
+                                    ? '${upNextTrack.title} · ${upNextTrack.artist}'
+                                    : (player.radioEnabled
+                                        ? 'Loading similar songs…'
+                                        : 'Queue empty · Tap to manage'),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  color: fg,
+                                  fontSize: 11.5,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                            ],
                           ),
                         ),
-                      ),
-                      Text(
-                        isDl ? 'OFFLINE' : 'STREAM',
-                        style: TextStyle(
-                          color: isDl ? const Color(0xFF10B981) : accent,
-                          fontSize: 10,
-                          fontWeight: FontWeight.w800,
-                          letterSpacing: 0.6,
+                        const SizedBox(width: 6),
+                        Text(
+                          player.isMixing
+                              ? 'MIX'
+                              : (player.autoMixEnabled ? '${player.crossfadeDuration}s' : 'OFF'),
+                          style: TextStyle(
+                            color: player.isMixing ? const Color(0xFF10B981) : sub,
+                            fontSize: 9.5,
+                            fontWeight: FontWeight.w800,
+                            letterSpacing: 0.5,
+                          ),
                         ),
-                      ),
-                    ],
+                        Icon(Icons.chevron_right_rounded, color: sub, size: 17),
+                      ],
+                    ),
                   ),
                 ),
 
@@ -1993,8 +2074,90 @@ class _NowPlayingSheetState extends State<NowPlayingSheet>
   // ---------------- TAB 3: UP NEXT QUEUE ----------------
   Widget _buildQueueTab(BuildContext context, PlayerProvider player, ThemeProvider theme) {
     final accent = theme.accent;
+    final isLight = theme.isLightMode && !theme.legacyMode;
+    final fg = AppTheme.textPrimary(isLight);
+    final sub = AppTheme.textMuted(isLight);
     final q = player.queue;
     final curIdx = player.currentIndex;
+    final safeCur = (curIdx >= 0 && curIdx < q.length) ? curIdx : -1;
+    final upcoming = <({int index, Track track, bool looped})>[];
+    if (safeCur >= 0) {
+      for (var i = safeCur + 1; i < q.length; i++) {
+        upcoming.add((index: i, track: q[i], looped: false));
+      }
+      if (player.loopMode == LoopMode.all && safeCur > 0) {
+        for (var i = 0; i < safeCur; i++) {
+          upcoming.add((index: i, track: q[i], looped: true));
+        }
+      }
+    } else {
+      for (var i = 0; i < q.length; i++) {
+        upcoming.add((index: i, track: q[i], looped: false));
+      }
+    }
+    final played = <({int index, Track track})>[];
+    if (safeCur > 0 && player.loopMode != LoopMode.all) {
+      for (var i = 0; i < safeCur; i++) {
+        played.add((index: i, track: q[i]));
+      }
+    }
+
+    Widget queueRow(int idx, Track t, {bool isCur = false, bool dimmed = false, bool looped = false}) {
+      return ListTile(
+        key: ValueKey('q_row_${idx}_${t.id}'),
+        dense: true,
+        contentPadding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+        leading: Opacity(
+          opacity: dimmed ? 0.6 : 1.0,
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(6),
+            child: ThumbImage(
+              url: t.thumb,
+              width: 40,
+              height: 40,
+              preferMaxRes: false,
+              cropLetterbox: true,
+            ),
+          ),
+        ),
+        title: Text(
+          t.title,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: TextStyle(
+            color: isCur ? accent : (dimmed ? sub : fg),
+            fontWeight: isCur ? FontWeight.bold : FontWeight.w500,
+            fontSize: 13.5,
+          ),
+        ),
+        subtitle: Text(
+          looped ? '${t.artist} · Loop' : t.artist,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: TextStyle(color: sub, fontSize: 11.5),
+        ),
+        trailing: isCur
+            ? Icon(Icons.equalizer_rounded, color: accent, size: 18)
+            : IconButton(
+                icon: Icon(Icons.close_rounded, color: sub, size: 18),
+                onPressed: () => player.removeFromQueue(idx),
+              ),
+        onTap: () => player.playTrack(t, index: idx),
+      );
+    }
+
+    Widget sectionLabel(String label) => Padding(
+          padding: const EdgeInsets.fromLTRB(6, 10, 6, 4),
+          child: Text(
+            label,
+            style: TextStyle(
+              color: sub,
+              fontSize: 10.5,
+              fontWeight: FontWeight.w800,
+              letterSpacing: 1.0,
+            ),
+          ),
+        );
 
     return Padding(
       padding: const EdgeInsets.fromLTRB(12, 4, 12, 10),
@@ -2029,60 +2192,44 @@ class _NowPlayingSheetState extends State<NowPlayingSheet>
                   ],
                 ),
                 TextButton.icon(
-                  onPressed: () => player.shuffleRemaining(),
+                  onPressed: upcoming.length > 1 ? () => player.shuffleRemaining() : null,
                   icon: Icon(Icons.shuffle_rounded, size: 16, color: accent),
                   label: Text('Shuffle Up Next', style: TextStyle(color: accent, fontSize: 12)),
                 ),
               ],
             ),
           ),
-          const SizedBox(height: 8),
+          const SizedBox(height: 6),
           Expanded(
             child: q.isEmpty
-                ? const Center(child: Text('Queue is empty.', style: TextStyle(color: AppTheme.muted)))
-                : ListView.builder(
-                    itemCount: q.length,
-                    itemBuilder: (_, i) {
-                      final t = q[i];
-                      final isCur = i == curIdx;
-                      return ListTile(
-                        dense: true,
-                        contentPadding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                        leading: ClipRRect(
-                          borderRadius: BorderRadius.circular(6),
-                          child: ThumbImage(
-                            url: t.thumb,
-                            width: 40,
-                            height: 40,
-                            preferMaxRes: true,
-                            cropLetterbox: true,
+                ? Center(child: Text('Queue is empty.', style: TextStyle(color: sub)))
+                : ListView(
+                    physics: const BouncingScrollPhysics(),
+                    children: [
+                      if (safeCur >= 0) ...[
+                        sectionLabel('NOW PLAYING'),
+                        queueRow(safeCur, q[safeCur], isCur: true),
+                      ],
+                      sectionLabel('UP NEXT (${upcoming.length})'),
+                      if (upcoming.isEmpty)
+                        Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 10),
+                          child: Text(
+                            player.radioEnabled
+                                ? 'Loading similar songs for Up Next…'
+                                : 'No songs queued next. Turn on Autoplay or pick a track.',
+                            style: TextStyle(color: sub, fontSize: 12.5),
                           ),
-                        ),
-                        title: Text(
-                          t.title,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            color: isCur ? accent : AppTheme.text,
-                            fontWeight: isCur ? FontWeight.bold : FontWeight.w500,
-                            fontSize: 13.5,
-                          ),
-                        ),
-                        subtitle: Text(
-                          t.artist,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(color: AppTheme.muted, fontSize: 11.5),
-                        ),
-                        trailing: isCur
-                            ? Icon(Icons.equalizer_rounded, color: accent, size: 18)
-                            : IconButton(
-                                icon: const Icon(Icons.close_rounded, color: AppTheme.muted, size: 18),
-                                onPressed: () => player.removeFromQueue(i),
-                              ),
-                        onTap: () => player.playTrack(t, index: i),
-                      );
-                    },
+                        )
+                      else
+                        for (final item in upcoming)
+                          queueRow(item.index, item.track, looped: item.looped),
+                      if (played.isNotEmpty) ...[
+                        sectionLabel('PREVIOUSLY PLAYED'),
+                        for (final item in played)
+                          queueRow(item.index, item.track, dimmed: true),
+                      ],
+                    ],
                   ),
           ),
         ],
@@ -2097,6 +2244,10 @@ class _FsVisualizerPainter extends CustomPainter {
   final Color accent;
   final Color accent2;
   final bool isPlaying;
+
+  static final Paint _wavePaint = Paint();
+  static final Paint _p1 = Paint();
+  static final Paint _p2 = Paint();
 
   const _FsVisualizerPainter({
     required this.mode,
@@ -2115,37 +2266,34 @@ class _FsVisualizerPainter extends CustomPainter {
 
     if (mode == 'waves') {
       final path = Path()..moveTo(0, h);
-      for (double x = 0; x <= w; x += 6) {
+      for (double x = 0; x <= w; x += 12) {
         final y = h * 0.72 + math.sin(x * 0.015 + t) * 26 + math.cos(x * 0.009 - t) * 14;
         path.lineTo(x, y);
       }
       path
         ..lineTo(w, h)
         ..close();
-      canvas.drawPath(
-        path,
-        Paint()..color = accent.withValues(alpha: alpha),
-      );
+      _wavePaint
+        ..style = PaintingStyle.fill
+        ..color = accent.withValues(alpha: alpha);
+      canvas.drawPath(path, _wavePaint);
       return;
     }
 
     final count = mode == 'stardust' ? 28 : 14;
-    final p1 = Paint()
+    final isBubbles = mode == 'bubbles';
+    _p1
+      ..style = isBubbles ? PaintingStyle.stroke : PaintingStyle.fill
+      ..strokeWidth = 1.5
       ..color = accent.withValues(
         alpha: mode == 'stardust' ? alpha * 1.6 : alpha * 0.45,
       );
-    final p2 = Paint()
+    _p2
+      ..style = isBubbles ? PaintingStyle.stroke : PaintingStyle.fill
+      ..strokeWidth = 1.5
       ..color = accent2.withValues(
         alpha: mode == 'stardust' ? alpha * 1.6 : alpha * 0.45,
       );
-    if (mode == 'bubbles') {
-      p1
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = 1.5;
-      p2
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = 1.5;
-    }
     for (int i = 0; i < count; i++) {
       final seed = i * 1.73;
       final x = (w * ((math.sin(seed * 3.1 + t * 0.15) + 1) / 2));
@@ -2153,7 +2301,7 @@ class _FsVisualizerPainter extends CustomPainter {
       final r = mode == 'stardust'
           ? (2.0 + (i % 4))
           : (16.0 + (i % 5) * 8);
-      canvas.drawCircle(Offset(x, y), r, i.isEven ? p1 : p2);
+      canvas.drawCircle(Offset(x, y), r, i.isEven ? _p1 : _p2);
     }
   }
 

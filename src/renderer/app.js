@@ -319,6 +319,7 @@ const automixS = {
   preloadedId: null,
   preloadedUrls: null,
   preloading: false,
+  failedForId: null,
   raf: 0,
   timer: 0,
   startTime: 0,
@@ -3838,7 +3839,10 @@ async function startAutoMix(nextPos, isQuick = false) {
       if (!candidateUrls.length) {
         automixS.starting = false;
         automixS.targetPos = -1;
-        if (S.curTrack && curT && S.curTrack.id === curT.id) playIndex(nextPos);
+        automixS.failedForId = (curT && curT.id) ? curT.id : null;
+        if (curAudio.ended || (curAudio.duration && curAudio.duration - curAudio.currentTime <= 0.8)) {
+          if (S.curTrack && curT && S.curTrack.id === curT.id) playIndex(nextPos);
+        }
         return;
       }
       standbyAudio.src = candidateUrls[0];
@@ -3851,7 +3855,10 @@ async function startAutoMix(nextPos, isQuick = false) {
       if (automixS.token !== mixToken) return;
       automixS.starting = false;
       automixS.targetPos = -1;
-      playIndex(nextPos);
+      automixS.failedForId = (curT && curT.id) ? curT.id : null;
+      if (curAudio.ended || (curAudio.duration && curAudio.duration - curAudio.currentTime <= 0.8)) {
+        playIndex(nextPos);
+      }
       return;
     }
   }
@@ -3920,6 +3927,7 @@ async function startAutoMix(nextPos, isQuick = false) {
     automixS.starting = false;
     automixS.mixing = false;
     automixS.targetPos = -1;
+    automixS.failedForId = (curT && curT.id) ? curT.id : null;
     curAudio.volume = mVol;
     if (curAudio.ended || (curAudio.duration && curAudio.duration - curAudio.currentTime <= 0.8)) {
       playIndex(nextPos);
@@ -4003,15 +4011,26 @@ async function startAutoMix(nextPos, isQuick = false) {
         }
       }
 
+      // If standby errors or stops before midpoint while current deck is healthy,
+      // abort the mix cleanly so the current song finishes without skipping.
+      if (!automixS.swappedMeta && (standbyAudio.error || standbyAudio.paused) && !curAudio.paused && !curAudio.ended) {
+        automixS.failedForId = (curT && curT.id) ? curT.id : null;
+        cancelAutoMix();
+        return;
+      }
+
       if (p < 1 && S.playing && (!curAudio.paused || !standbyAudio.paused)) {
         if (!document.hidden) {
           automixS.raf = requestAnimationFrame(mixStep);
         } else {
           automixS.raf = 0;
         }
-      } else if (p >= 1 || (S.playing && !standbyAudio.paused)) {
+      } else if (p >= 1 || (S.playing && !standbyAudio.paused && !standbyAudio.error)) {
         finishAutoMix(nextPos, nextTrack);
       } else {
+        if (!automixS.swappedMeta && curT && curT.id) {
+          automixS.failedForId = curT.id;
+        }
         cancelAutoMix();
       }
     } finally {
@@ -4104,6 +4123,7 @@ function finishAutoMix(nextPos, nextTrack) {
   ensureTap();
 
   // Reset preload state for the next track
+  automixS.failedForId = null;
   automixS.curMeta = automixS.preloadedMeta;
   automixS.preloadedPos = -1;
   automixS.preloadedId = null;
@@ -4121,6 +4141,7 @@ function handleAutomixTimeupdate(ct, d) {
   if (!settings().automix || S.seeking || automixS.mixing || automixS.starting) return;
 
   const t = curTrack();
+  if (t && t.id && automixS.failedForId === t.id) return;
   const metaDur = (t && t.duration && t.duration > 10) ? t.duration : 0;
   // Prefer actual HTMLAudioElement stream duration so metadata overestimates never make AutoMix miss EOF
   const effectiveDuration = (Number.isFinite(d) && d > 15) ? d : metaDur;
@@ -4184,6 +4205,7 @@ function handleAutomixTimeupdate(ct, d) {
 
 function setAutomix(on) {
   settings().automix = !!on;
+  automixS.failedForId = null;
   updateShuffleRepeatBtns();
   saveSettings();
   mutate({ type: 'settings.set', patch: { automix: !!on } });
@@ -4193,6 +4215,7 @@ function setAutomix(on) {
 
 async function playIndex(pos) {
   cancelAutoMix();
+  automixS.failedForId = null;
   S._userPaused = false;
   S._prewarmedId = null;
   const idx = S.order[pos];

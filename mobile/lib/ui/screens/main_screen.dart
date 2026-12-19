@@ -449,12 +449,10 @@ class _MainScreenState extends State<MainScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final theme = context.watch<ThemeProvider>();
-    final library = context.watch<LibraryProvider>();
-    final accent = theme.accent;
-    final isLight = theme.isLightMode;
-    final legacy = theme.legacyMode;
-    final lowRes = library.lowResourceMode;
+    final accent = context.select<ThemeProvider, Color>((t) => t.accent);
+    final isLight = context.select<ThemeProvider, bool>((t) => t.isLightMode);
+    final legacy = context.select<ThemeProvider, bool>((t) => t.legacyMode);
+    final lowRes = context.select<LibraryProvider, bool>((l) => l.lowResourceMode);
     final overlay = _currentOverlay;
 
     return PopScope(
@@ -473,32 +471,50 @@ class _MainScreenState extends State<MainScreen> {
               IndexedStack(
                 index: _activeTab,
                 children: [
-                  HomeScreen(
-                    onNavigate: (v) => _go(v),
-                    onOpenAlbum: (id) => _go('album', id: id),
-                    onOpenArtist: (id, name) => _go('artist', id: id, extra: name),
-                    onOpenYtPlaylist: (id) => _go('ytplaylist', id: id),
-                    onOpenBrowseShelf: (shelf) {
-                      _activeBrowseShelf = shelf;
-                      _go('browse', id: shelf.title);
-                    },
+                  RepaintBoundary(
+                    child: HomeScreen(
+                      onNavigate: (v) => _go(v),
+                      onOpenAlbum: (id) => _go('album', id: id),
+                      onOpenArtist: (id, name) => _go('artist', id: id, extra: name),
+                      onOpenYtPlaylist: (id) => _go('ytplaylist', id: id),
+                      onOpenBrowseShelf: (shelf) {
+                        _activeBrowseShelf = shelf;
+                        _go('browse', id: shelf.title);
+                      },
+                    ),
                   ),
-                  NewScreen(
-                    onOpenAlbum: (id) => _go('album', id: id),
-                    onOpenArtist: (id, name) => _go('artist', id: id, extra: name),
-                    onOpenYtPlaylist: (id) => _go('ytplaylist', id: id),
+                  RepaintBoundary(
+                    child: NewScreen(
+                      onOpenAlbum: (id) => _go('album', id: id),
+                      onOpenArtist: (id, name) => _go('artist', id: id, extra: name),
+                      onOpenYtPlaylist: (id) => _go('ytplaylist', id: id),
+                    ),
                   ),
-                  LibraryScreen(
-                    onOpenPlaylist: (id) => _go('localpl', id: id),
-                    onNavigate: (v) => _go(v),
-                    onOpenAlbum: (id) => _go('album', id: id),
-                    onOpenArtist: (id, name) => _go('artist', id: id, extra: name),
-                    onCreatePlaylist: _showCreatePlaylistDialog,
+                  RepaintBoundary(
+                    child: LibraryScreen(
+                      onOpenPlaylist: (id) => _go('localpl', id: id),
+                      onNavigate: (v) => _go(v),
+                      onOpenAlbum: (id) => _go('album', id: id),
+                      onOpenArtist: (id, name) => _go('artist', id: id, extra: name),
+                      onCreatePlaylist: _showCreatePlaylistDialog,
+                    ),
                   ),
                 ],
               ),
 
-              if (overlay != null) Positioned.fill(child: _buildOverlayView(overlay)),
+              Positioned.fill(
+                child: AnimatedSwitcher(
+                  duration: const Duration(milliseconds: 220),
+                  switchInCurve: Curves.easeOutCubic,
+                  switchOutCurve: Curves.easeInCubic,
+                  child: overlay != null
+                      ? KeyedSubtree(
+                          key: ValueKey('ov_${overlay.view}_${overlay.id ?? ''}'),
+                          child: _buildOverlayView(overlay),
+                        )
+                      : const SizedBox.shrink(key: ValueKey('ov_none')),
+                ),
+              ),
 
               // Floating Bottom Overlays: MiniPlayer Capsule + 3-Tab Bar + Detached Search Circle
               Positioned(
@@ -522,14 +538,23 @@ class _MainScreenState extends State<MainScreen> {
               ),
 
               // Full-Screen Frosted Search Overlay
-              if (_searchOverlayOpen)
-                Positioned.fill(
-                  child: _buildFullScreenSearchOverlay(
-                    accent: accent,
-                    isLight: isLight,
-                    lowRes: lowRes,
-                  ),
+              Positioned.fill(
+                child: AnimatedSwitcher(
+                  duration: const Duration(milliseconds: 220),
+                  switchInCurve: Curves.easeOutCubic,
+                  switchOutCurve: Curves.easeInCubic,
+                  child: _searchOverlayOpen
+                      ? KeyedSubtree(
+                          key: const ValueKey('search_ov_open'),
+                          child: _buildFullScreenSearchOverlay(
+                            accent: accent,
+                            isLight: isLight,
+                            lowRes: lowRes,
+                          ),
+                        )
+                      : const SizedBox.shrink(key: ValueKey('search_ov_closed')),
                 ),
+              ),
             ],
           ),
         ),
@@ -615,7 +640,7 @@ class _MainScreenState extends State<MainScreen> {
         strong: true,
         elevated: true,
         enableBlur: !lowRes,
-        blurSigma: 18,
+        blurSigma: 12,
         child: SizedBox(
           width: 58,
           height: 58,
@@ -645,7 +670,7 @@ class _MainScreenState extends State<MainScreen> {
                 strong: true,
                 elevated: true,
                 enableBlur: !lowRes,
-                blurSigma: 18,
+                blurSigma: 12,
                 child: navRow,
               ),
             ),
