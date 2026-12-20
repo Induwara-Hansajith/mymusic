@@ -2,11 +2,11 @@
   <img src="docs/assets/banner.png" alt="My Music banner" width="100%" />
 
   <p>
-    <a href="https://github.com/Induwara-Hansajith/mymusic/releases/tag/v1.4.1">
-      <img src="https://img.shields.io/badge/stable-v1.4.1-f2529c?style=for-the-badge" alt="Stable Release v1.4.1" />
+    <a href="https://github.com/Induwara-Hansajith/mymusic/releases/tag/v1.5.0">
+      <img src="https://img.shields.io/badge/stable-v1.5.0-f2529c?style=for-the-badge" alt="Stable Release v1.5.0" />
     </a>
     <a href="https://github.com/Induwara-Hansajith/mymusic/releases/tag/v1.5.0-beta.1">
-      <img src="https://img.shields.io/badge/beta-v1.5.0--beta.1-8b5cf6?style=for-the-badge" alt="Beta Pre-Release v1.5.0-beta.1" />
+      <img src="https://img.shields.io/badge/beta_archive-v1.5.0--beta.1-8b5cf6?style=for-the-badge" alt="Previous Beta v1.5.0-beta.1" />
     </a>
     <a href="LICENSE">
       <img src="https://img.shields.io/badge/license-MIT-9d5df5?style=for-the-badge" alt="MIT License" />
@@ -46,7 +46,7 @@
 
 ## Screenshots
 
-Captured from the Desktop Electron app (`v1.5.0-beta.1`) using a clean signed-out profile with live public catalog data.
+Captured from the Desktop Electron app (`v1.5.0`) using a clean signed-out profile with live public catalog data.
 
 | Home (adaptive Liquid Glass theme & hero banner) | New & Discover (mood chips & shelves) |
 | --- | --- |
@@ -75,17 +75,14 @@ Captured from the Desktop Electron app (`v1.5.0-beta.1`) using a clean signed-ou
 
 ## Install and download
 
-- **Stable release (recommended for everyday use):** [GitHub Releases (`v1.4.1`)](https://github.com/Induwara-Hansajith/mymusic/releases/tag/v1.4.1) with cryptographic hashes in `SHA256SUMS.txt`.
-- **Beta pre-release (preview):** [v1.5.0-beta.1](https://github.com/Induwara-Hansajith/mymusic/releases/tag/v1.5.0-beta.1) (Desktop Liquid Glass shell, Floating Click-Through Game HUD, `Music / Offline` filter, offline Sinhala/Tamil/Hindi Romanizer, outline-free Indic lyrics, dynamic contrast ink theming, Apple-style Mobile dock + `New` tab, and Mobile build `156` adding region-based suggestions, smooth randomized hero slideshow, **You may also like** long-press menu, **Play Next**/AutoMix skip fixes, Search play bar layering fix, dual-stack IPv4/IPv6 YouTube resolution, candidate proxying, and JioSaavn priority):
-  - **Windows:** `My.Music.Setup.1.5.0-beta.1.exe` (auto-updates on the beta channel via `beta.yml`/`latest.yml`), `My.Music.Portable.1.5.0-beta.1.exe`, `My.Music-1.5.0-beta.1-win.zip`
-  - **Linux:** `curl -fsSL https://github.com/Induwara-Hansajith/mymusic/releases/download/v1.5.0-beta.1/install.sh | bash -s -- --beta` (`My.Music.1.5.0-beta.1.tar.gz`, `My.Music.1.5.0-beta.1.deb`)
-  - **Android:** [My.Music.Mobile.1.5.0-beta.1.full.apk](https://github.com/Induwara-Hansajith/mymusic/releases/download/v1.5.0-beta.1/My.Music.Mobile.1.5.0-beta.1.full.apk)
+- **Stable release (recommended for everyday use):** [GitHub Releases (`v1.5.0`)](https://github.com/Induwara-Hansajith/mymusic/releases/tag/v1.5.0) with cryptographic hashes in `SHA256SUMS.txt` (includes the Liquid Glass shell, Floating Click-Through Game HUD, `Music / Offline` filter, offline Sinhala/Tamil/Hindi Romanizer, outline-free Indic lyrics, dynamic contrast ink theming, Apple-style Mobile dock + `New` tab, region-based suggestions, smooth randomized hero slideshow, **You may also like** long-press menu, **Play Next**/AutoMix skip fixes, Search play bar layering fix, dual-stack IPv4/IPv6 YouTube resolution, candidate proxying, and JioSaavn priority).
+- **Previous pre-release archive:** [v1.5.0-beta.1](https://github.com/Induwara-Hansajith/mymusic/releases/tag/v1.5.0-beta.1) and [v1.4.1](https://github.com/Induwara-Hansajith/mymusic/releases/tag/v1.4.1).
 
 ### Windows (64-bit)
 
-- **Installer (recommended):** Download `My.Music.Setup.1.4.1.exe` from the [v1.4.1 release](https://github.com/Induwara-Hansajith/mymusic/releases/tag/v1.4.1) for Start Menu integration and automatic background updates via `latest.yml`.
-- **Portable executable:** Download `My.Music.Portable.1.4.1.exe` to run without installation.
-- **Portable archive:** Download `My.Music-1.4.1-win.zip` to extract manually.
+- **Installer (recommended):** Download `My.Music.Setup.1.5.0.exe` from the [v1.5.0 release](https://github.com/Induwara-Hansajith/mymusic/releases/tag/v1.5.0) for Start Menu integration and automatic background updates via `latest.yml`.
+- **Portable executable:** Download `My.Music.Portable.1.5.0.exe` to run without installation.
+- **Portable archive:** Download `My.Music-1.5.0-win.zip` to extract manually.
 
 Windows installers are signed with a self-signed Authenticode certificate (`CN=My Music (induw)`). See [Certificates and verification](#certificates-and-verification) for thumbprint verification steps.
 
@@ -94,18 +91,18 @@ Windows installers are signed with a self-signed Authenticode certificate (`CN=M
 Run the one-line user-space installer (no `sudo` required; pass `--beta` to include future pre-release builds):
 
 ```bash
-curl -fsSL https://github.com/Induwara-Hansajith/mymusic/releases/download/v1.4.1/install.sh | bash
+curl -fsSL https://github.com/Induwara-Hansajith/mymusic/releases/download/v1.5.0/install.sh | bash
 ```
 
-This script downloads `My.Music.1.4.1.tar.gz`, installs it under `~/.local/share/mymusic`, registers the `mymusic` CLI launcher and desktop entry, and supports updates with `mymusic --update`. Also published: `My.Music.1.4.1.deb` (Debian/Ubuntu) and `dist/arch` packaging files. To uninstall, run `mymusic --uninstall`.
+This script downloads `My.Music.1.5.0.tar.gz`, installs it under `~/.local/share/mymusic`, registers the `mymusic` CLI launcher and desktop entry, and supports updates with `mymusic --update`. Also published: `My.Music.1.5.0.deb` (Debian/Ubuntu) and `dist/arch` packaging files. To uninstall, run `mymusic --uninstall`.
 
-For manual portable extraction, unpack `My.Music.1.4.1.tar.gz` and launch `./mymusic`.
+For manual portable extraction, unpack `My.Music.1.5.0.tar.gz` and launch `./mymusic`.
 
 ### Android (Android 7.0 / API 24+)
 
-Download the universal APK from the [v1.4.1 release](https://github.com/Induwara-Hansajith/mymusic/releases/tag/v1.4.1):
+Download the universal APK from the [v1.5.0 release](https://github.com/Induwara-Hansajith/mymusic/releases/tag/v1.5.0):
 
-- [My.Music.Mobile.1.4.1.full.apk](https://github.com/Induwara-Hansajith/mymusic/releases/download/v1.4.1/My.Music.Mobile.1.4.1.full.apk)
+- [My.Music.Mobile.1.5.0.full.apk](https://github.com/Induwara-Hansajith/mymusic/releases/download/v1.5.0/My.Music.Mobile.1.5.0.full.apk)
 
 See the [Mobile README](mobile/README.md) for mobile-specific architecture, notification visualizer settings, and Flutter build steps.
 
@@ -156,8 +153,8 @@ To verify downloaded artifacts locally:
 
 ```powershell
 # Windows: check Authenticode signature and file SHA-256
-Get-AuthenticodeSignature .\My.Music.Setup.1.4.1.exe
-Get-FileHash -Algorithm SHA256 .\My.Music.Setup.1.4.1.exe
+Get-AuthenticodeSignature .\My.Music.Setup.1.5.0.exe
+Get-FileHash -Algorithm SHA256 .\My.Music.Setup.1.5.0.exe
 ```
 
 ```bash
@@ -165,7 +162,7 @@ Get-FileHash -Algorithm SHA256 .\My.Music.Setup.1.4.1.exe
 sha256sum --ignore-missing -c SHA256SUMS.txt
 
 # Android APK: inspect certificate fingerprint
-keytool -printcert -jarfile My.Music.Mobile.1.4.1.full.apk
+keytool -printcert -jarfile My.Music.Mobile.1.5.0.full.apk
 ```
 
 Private signing keys (`build/cert.pfx`, `*.jks`, `*.keystore`) are excluded from version control via `.gitignore` and never stored in the repository.
@@ -242,7 +239,7 @@ mymusic/
 ├── bin/                        # Bundled yt-dlp stream resolver binaries (Windows and Linux)
 ├── build/                      # App icons (icon.ico, icon.png) and git-ignored signing files
 ├── docs/assets/                # Brand assets (logo.svg, logo.png, banner.png) and desktop screenshots/
-├── mobile/                     # Active Flutter Android app (v1.4.1 stable, v1.5.0-beta.1+156)
+├── mobile/                     # Active Flutter Android app (v1.5.0+157)
 ├── android/                    # Earlier Kotlin / Jetpack Compose Android app (v1.1.8)
 ├── scripts/                    # Installers (install.sh), signing helpers, and packagers
 ├── sql/                        # Supabase user_libraries PostgreSQL schema and RLS policies
@@ -261,7 +258,7 @@ mymusic/
 | [SECURITY.md](SECURITY.md) | Code-signing certificates, `SHA256SUMS.txt` verification, Electron CSP/IPC boundaries, and vulnerability reporting |
 | [REFERENCES.md](REFERENCES.md) | Complete catalog of npm/Flutter dependencies, upstream APIs, RFC standards, DSP algorithms, and UI inspirations |
 | [docs/assets/](docs/assets/) | Vector and PNG brand logo (`logo.svg`, `logo.png`), refreshed banner (`banner.png`), and desktop screenshots |
-| [CHANGELOG.md](CHANGELOG.md) | Release history from `v1.1.8` through `v1.5.0-beta.1` |
+| [CHANGELOG.md](CHANGELOG.md) | Release history from `v1.1.8` through `v1.5.0` |
 | [CONTRIBUTING.md](CONTRIBUTING.md) | Setup steps, test commands, and dot-delimited release naming conventions |
 | [mobile/README.md](mobile/README.md) | Flutter Android architecture, notification visualizers, load control, and APK builds |
 | [android/README.md](android/README.md) | Legacy Kotlin/Compose Android reference (`v1.1.8`) |

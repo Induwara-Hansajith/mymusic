@@ -1,6 +1,6 @@
 # My Music Mobile (Flutter Android)
 
-My Music Mobile is the active Android application for My Music (`com.induw.mymusic`), distributed alongside desktop releases (`v1.4.1` stable, `v1.5.0-beta.1+156` pre-release) as `My.Music.Mobile.<version>.full.apk`. It requires Android 7.0 (API 24) or newer (`targetSdk 35`, `compileSdk 36`).
+My Music Mobile is the active Android application for My Music (`com.induw.mymusic`), distributed alongside desktop releases (`v1.5.0`, build `157`) as `My.Music.Mobile.<version>.full.apk`. It requires Android 7.0 (API 24) or newer (`targetSdk 35`, `compileSdk 36`).
 
 ## Features and audio architecture
 
@@ -30,7 +30,7 @@ mobile/
 │   ├── services/               # AudioPlayerService, LocalAudioProxy, AudioPreCacheService, NetworkQualityService, AuthSyncService, AppUpdateService
 │   └── ui/                     # Screens (Home, Search, Library, Equalizer, Settings, Wrapped) and widgets (NowPlayingSheet, MiniPlayer)
 ├── packages/just_audio/        # Local just_audio override for AndroidLoadControl support
-├── pubspec.yaml                # Flutter dependencies (current beta 1.5.0-beta.1+156)
+├── pubspec.yaml                # Flutter dependencies (current release 1.5.0+157)
 └── test/                       # Auth loopback, playback resolution/fixes, background survival, search overlay, animation, redesign, and widget tests (8 files, 78 cases)
 ```
 

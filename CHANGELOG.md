@@ -2,6 +2,28 @@
 
 All notable releases for My Music (Desktop for Windows and Linux, and Android via `mobile/`) follow semantic version tags in git.
 
+## [1.5.0] - 2026-12-21
+
+Stable promotion of `v1.5.0-beta.1` (through mobile build `156`, bumped to `1.5.0+157`) for Windows, Linux, and Android.
+
+### Highlights
+- **Liquid Glass redesign, structured Home & unified Mstudio (Desktop & Mobile):** Frameless Desktop titlebar with account avatar and sync badge, 5 nav tabs (`Home`, `New`, `Lyrics`, unified `Mstudio`, `Library`), daily editorial Hero Banner decoupled from Now Playing, structured YouTube Music shelves, `Ctrl+K` Quick Search, Apple-style 3-tab Mobile floating dock + `New` tab, Radial-Halo `NowPlayingSheet`, `Music / Offline` library filter, and `660ms` dynamic contrast ink theming across Dark and Light modes.
+- **Floating Click-Through Game HUD (Desktop):** Always-on-top transparent lyrics and track overlay synced over IPC (`hud:toggle`, `hud:sync`, `hud:update`, `hud:pull`, `hud:getState`).
+- **Offline Sinhala, Tamil & Hindi Romanizer + outline-free Indic lyrics:** Local phonetic transliteration (`Singlish`, `Tanglish`, `Hinglish`) and ligature-safe Indic cluster rendering across Desktop and Mobile.
+- **Cross-device sync & AutoMix midpoint handoff:** `cloudSavedTracks` sync with 1-tap Mobile offline downloads and single-fire 50% AutoMix handoffs.
+- **Mobile `v1.5.0` refinements (from builds `152`–`156`):**
+  - Replaced **Tamil Hits** and **Indian Music** shelves with region-based song suggestions (`RegionService` + tappable region chip + Settings -> **Music Region**).
+  - Wrapping parallax Hero Banner slideshow with resized pre-caching, randomized unique covers, and **You may also like** long-press track action menus.
+  - Hardened manual **Play Next** queuing and AutoMix readiness/abort guards to prevent false skips.
+  - Kept `MiniPlayer` and the bottom dock visible and tappable above the full-screen Search overlay with keyboard focus dismissal, dynamic bottom padding, and readable active icon contrast.
+  - Dual-stack IPv4/IPv6 YouTube `ANDROID`/`IOS` player resolution, signed-URL `ip=` family matching in `LocalAudioProxy`, proxying all `googlevideo.com` fallback candidates, and JioSaavn stream priority when matched.
+  - Up Next queue display, 8D DSP lookup-table optimization, artwork caching/fallback upgrades, and reduced live blur passes.
+- **Repository & branding (`fb886ee`):** Crisp vector logo (`docs/assets/logo.svg`, `logo.png`), refreshed banner (`docs/assets/banner.png`), four signed-out desktop screenshots, expanded `REFERENCES.md` and `README.md` credits, and updated doc versions/test counts.
+
+### Known notes
+- YouTube-only mobile tracks missing from JioSaavn may still hit HTTP `403` after ~1 MB on networks that enforce YouTube GVS PO Tokens; JioSaavn-matched tracks stream uncapped.
+- Desktop's first-run intro premiere modal still displays `MyMusic 1.1.9 WORLD PREMIERE`, and **Mstudio** displays unstyled stacked `L` / `R` labels above the 8D radar.
+
 ## [1.5.0-beta.1] - 2026-12-18 (Pre-Release)
 
 ### Added

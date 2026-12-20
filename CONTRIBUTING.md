@@ -5,7 +5,7 @@ Thank you for helping improve My Music across Windows, Linux, and Android.
 ## Repository layout
 
 - `src/`: Electron main process (`src/main.js`), allowlisted preload bridge (`src/preload.js`), Node library modules (`src/lib/`), and desktop UI/DSP engines (`src/renderer/`).
-- `mobile/`: Active Flutter Android application distributed in `v1.4.1` stable and `v1.5.0-beta.1` pre-releases (`My.Music.Mobile.<version>.full.apk`).
+- `mobile/`: Active Flutter Android application distributed in `v1.5.0` and newer releases (`My.Music.Mobile.<version>.full.apk`).
 - `android/`: Earlier Kotlin and Jetpack Compose Android client (`v1.1.8`).
 - `test/`: Desktop Node unit tests (`test/test-*.mjs`), live smoke test (`test/smoke.mjs`), and Electron E2E test (`test/e2e-live.mjs`).
 - `scripts/`: Signing, Linux installer (`scripts/install.sh`), and Windows release packaging scripts.
