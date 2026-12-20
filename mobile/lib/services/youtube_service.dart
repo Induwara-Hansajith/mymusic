@@ -110,12 +110,17 @@ class YoutubeService {
 
   static const String androidClientUserAgent =
       'com.google.android.youtube/20.10.38 (Linux; U; Android 11) gzip';
+  static const String iosClientUserAgent =
+      'com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)';
   static const String safariClientUserAgent =
       'Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15';
 
   static Map<String, String> headersForStreamUrl(String url) {
+    if (RegExp(r'[?&]c=IOS(?:&|$)', caseSensitive: false).hasMatch(url)) {
+      return const {'User-Agent': iosClientUserAgent};
+    }
     if (RegExp(
-      r'[?&]c=(?:VISIONOS|WEB|IOS|TVHTML5)',
+      r'[?&]c=(?:VISIONOS|WEB|TVHTML5)(?:&|$)',
       caseSensitive: false,
     ).hasMatch(url)) {
       return const {'User-Agent': safariClientUserAgent};
@@ -247,6 +252,8 @@ class YoutubeService {
   final HttpClient _probeClient = HttpClient();
   final Map<String, _CachedStreamList> _streamCache = {};
   final Map<String, _CachedFormatList> _formatCache = {};
+  final Map<String, DateTime> _formatMissUntil = {};
+  final Map<String, Future<List<_DirectFormat>>> _inFlightFormats = {};
   int _cachedNetworkEpoch = NetworkQualityService.instance.networkEpoch;
   _WatchSession? _watchSession;
 
@@ -256,8 +263,25 @@ class YoutubeService {
       _cachedNetworkEpoch = epoch;
       _streamCache.clear();
       _formatCache.clear();
+      _formatMissUntil.clear();
       _watchSession = null;
     }
+  }
+
+  /// Returns cached size and MIME metadata for a resolved stream URL without network I/O.
+  ({int totalBytes, String contentType})? lookupCachedFormatMeta(
+    String trackId,
+    String url,
+  ) {
+    final cleanId = trackId.replaceFirst('yt:', '');
+    final cached = _formatCache[cleanId];
+    if (cached == null || cached.isExpired) return null;
+    for (final f in cached.formats) {
+      if (f.url == url) {
+        return (totalBytes: f.totalBytes, contentType: f.contentType);
+      }
+    }
+    return null;
   }
 
   static const Track trackVioletHour = Track(
@@ -911,158 +935,199 @@ class YoutubeService {
     }
   }
 
-  Future<List<_DirectFormat>> _fetchDirectInnertubeFormats(
-    String cleanId,
-  ) async {
-    for (int pass = 0; pass < 2; pass++) {
-      final session = await _ensureWatchSession(
-        cleanId,
-        forceRefresh: pass > 0,
-      );
-      final clients = <Map<String, dynamic>>[
-        {
-          'ua': safariClientUserAgent,
-          'headers': {
-            'X-Youtube-Client-Name': '101',
-            'X-Youtube-Client-Version': '1.02',
-            'Origin': 'https://www.youtube.com',
-            if (session != null && session.visitorData.isNotEmpty)
-              'X-Goog-Visitor-Id': session.visitorData,
-            if (session != null && session.cookieHeader.isNotEmpty)
-              'Cookie': session.cookieHeader,
-          },
-          'payload': {
-            'context': {
-              'client': {
-                'clientName': 'VISIONOS',
-                'clientVersion': '1.02',
-                'deviceMake': 'Apple',
-                'deviceModel': 'RealityDevice17,1',
-                'userAgent': safariClientUserAgent,
-                'osName': 'visionOS',
-                'osVersion': '26.5.23O471',
-                'hl': 'en',
-                'timeZone': 'UTC',
-                'utcOffsetMinutes': 0,
-                if (session != null && session.visitorData.isNotEmpty)
-                  'visitorData': session.visitorData,
-              },
-            },
-            'videoId': cleanId,
-            if (session?.sts != null)
-              'playbackContext': {
-                'contentPlaybackContext': {
-                  'html5Preference': 'HTML5_PREF_WANTS',
-                  'signatureTimestamp': session!.sts,
-                },
-              },
-            'contentCheckOk': true,
-            'racyCheckOk': true,
-          },
-        },
-        {
-          'ua': androidClientUserAgent,
-          'headers': {
-            if (session != null && session.visitorData.isNotEmpty)
-              'X-Goog-Visitor-Id': session.visitorData,
-            if (session != null && session.cookieHeader.isNotEmpty)
-              'Cookie': session.cookieHeader,
-          },
-          'payload': {
-            'context': {
-              'client': {
-                'clientName': 'ANDROID',
-                'clientVersion': '20.10.38',
-                'userAgent': androidClientUserAgent,
-                'hl': 'en',
-                'osName': 'Android',
-                'osVersion': '11',
-                'timeZone': 'UTC',
-                'utcOffsetMinutes': 0,
-                if (session != null && session.visitorData.isNotEmpty)
-                  'visitorData': session.visitorData,
-              },
-            },
-            'videoId': cleanId,
-            'contentCheckOk': true,
-            'racyCheckOk': true,
-          },
-        },
-      ];
-
-      bool sawBotBlock = false;
-      for (final cl in clients) {
-        try {
-          final req = await _probeClient
-              .postUrl(
-                Uri.parse(
-                  'https://www.youtube.com/youtubei/v1/player?prettyPrint=false',
-                ),
-              )
-              .timeout(const Duration(seconds: 5));
-          req.headers.set('Content-Type', 'application/json');
-          req.headers.set('User-Agent', cl['ua'] as String);
-          final hdrs = cl['headers'] as Map<String, String>;
-          hdrs.forEach(req.headers.set);
-          req.add(utf8.encode(jsonEncode(cl['payload'])));
-
-          final resp = await req.close().timeout(const Duration(seconds: 5));
-          final body = await utf8.decoder.bind(resp).join();
-          if (resp.statusCode != 200) continue;
-
-          final decoded = jsonDecode(body);
-          if (decoded is! Map<String, dynamic>) continue;
-          final playStatus =
-              decoded['playabilityStatus']?['status']?.toString() ?? '';
-          if (playStatus != 'OK') {
-            final reason =
-                decoded['playabilityStatus']?['reason']?.toString() ?? '';
-            if (reason.toLowerCase().contains('bot')) sawBotBlock = true;
-            continue;
-          }
-
-          final sd = decoded['streamingData'] as Map<String, dynamic>?;
-          if (sd == null) continue;
-          final out = <_DirectFormat>[];
-          for (final isMuxed in [true, false]) {
-            final rawList =
-                (isMuxed ? sd['formats'] : sd['adaptiveFormats']) as List? ??
-                [];
-            for (final f in rawList.whereType<Map>()) {
-              final rawUrl = f['url']?.toString() ?? '';
-              if (rawUrl.isEmpty) continue;
-              final mime = (f['mimeType']?.toString() ?? '').toLowerCase();
-              if (!isMuxed && !mime.contains('audio/')) continue;
-              final isMp4 = mime.contains('mp4');
-              final itag = (f['itag'] as num?)?.toInt() ?? 0;
-              final bitrate = (f['bitrate'] as num?)?.toInt() ?? 0;
-              final totalBytes =
-                  int.tryParse(f['contentLength']?.toString() ?? '') ?? 0;
-              out.add(
-                _DirectFormat(
-                  url: rawUrl,
-                  itag: itag,
-                  isMuxed: isMuxed,
-                  isMp4: isMp4,
-                  contentType: mime.split(';').first.trim().isNotEmpty
-                      ? mime.split(';').first.trim()
-                      : (isMp4 ? 'audio/mp4' : 'audio/webm'),
-                  bitrate: bitrate,
-                  totalBytes: totalBytes,
-                ),
-              );
-            }
-          }
-          if (out.isNotEmpty) {
-            return out;
-          }
-        } catch (e) {
-          debugPrint('[YoutubeService] Direct player note ($cleanId): $e');
+  Future<({List<_DirectFormat> formats, bool hitBotBlock})>
+  _fetchDirectInnertubeFormats(String cleanId) async {
+    Future<({List<_DirectFormat> formats, bool botBlocked})> runClient(
+      Map<String, dynamic> c,
+    ) async {
+      try {
+        final req = await _probeClient
+            .postUrl(
+              Uri.parse(
+                'https://www.youtube.com/youtubei/v1/player?prettyPrint=false',
+              ),
+            )
+            .timeout(const Duration(milliseconds: 3500));
+        req.headers.set('Content-Type', 'application/json');
+        req.headers.set('User-Agent', c['ua'] as String);
+        final extraHeaders = c['headers'] as Map<String, String>;
+        extraHeaders.forEach(req.headers.set);
+        req.add(utf8.encode(jsonEncode(c['payload'])));
+        final resp = await req.close().timeout(
+          const Duration(milliseconds: 3500),
+        );
+        final body = await utf8.decoder.bind(resp).join();
+        if (resp.statusCode != 200) {
+          return (formats: const <_DirectFormat>[], botBlocked: false);
         }
+        final decoded = jsonDecode(body);
+        if (decoded is! Map<String, dynamic>) {
+          return (formats: const <_DirectFormat>[], botBlocked: false);
+        }
+        final playStatus =
+            decoded['playabilityStatus']?['status']?.toString() ?? '';
+        if (playStatus != 'OK') {
+          final reason =
+              decoded['playabilityStatus']?['reason']?.toString() ?? '';
+          final lower = reason.toLowerCase();
+          final botBlocked =
+              playStatus == 'LOGIN_REQUIRED' || lower.contains('bot');
+          return (formats: const <_DirectFormat>[], botBlocked: botBlocked);
+        }
+        final sd = decoded['streamingData'] as Map<String, dynamic>?;
+        if (sd == null) {
+          return (formats: const <_DirectFormat>[], botBlocked: false);
+        }
+        final out = <_DirectFormat>[];
+        for (final isMuxed in [true, false]) {
+          final rawList =
+              (isMuxed ? sd['formats'] : sd['adaptiveFormats']) as List? ?? [];
+          for (final f in rawList.whereType<Map>()) {
+            final rawUrl = f['url']?.toString() ?? '';
+            if (rawUrl.isEmpty) continue;
+            final mime = (f['mimeType']?.toString() ?? '').toLowerCase();
+            if (!isMuxed && !mime.contains('audio/')) continue;
+            final isMp4 = mime.contains('mp4');
+            final itag = (f['itag'] as num?)?.toInt() ?? 0;
+            final bitrate = (f['bitrate'] as num?)?.toInt() ?? 0;
+            final totalBytes =
+                int.tryParse(f['contentLength']?.toString() ?? '') ?? 0;
+            out.add(
+              _DirectFormat(
+                url: rawUrl,
+                itag: itag,
+                isMuxed: isMuxed,
+                isMp4: isMp4,
+                contentType: mime.split(';').first.trim().isNotEmpty
+                    ? mime.split(';').first.trim()
+                    : (isMp4 ? 'audio/mp4' : 'audio/webm'),
+                bitrate: bitrate,
+                totalBytes: totalBytes,
+              ),
+            );
+          }
+        }
+        return (formats: out, botBlocked: false);
+      } catch (e) {
+        debugPrint('[YoutubeService] Direct player note ($cleanId): $e');
+        return (formats: const <_DirectFormat>[], botBlocked: false);
       }
-      if (!sawBotBlock) break;
     }
-    return const [];
+
+    // 1. Cookie-free ANDROID and IOS first: avoids the /watch fetch stall and
+    // watch-session cookies that trigger LOGIN_REQUIRED on music videos.
+    final fastClients = <Map<String, dynamic>>[
+      {
+        'ua': androidClientUserAgent,
+        'headers': <String, String>{},
+        'payload': {
+          'context': {
+            'client': {
+              'clientName': 'ANDROID',
+              'clientVersion': '20.10.38',
+              'userAgent': androidClientUserAgent,
+              'hl': 'en',
+              'osName': 'Android',
+              'osVersion': '11',
+              'timeZone': 'UTC',
+              'utcOffsetMinutes': 0,
+            },
+          },
+          'videoId': cleanId,
+          'contentCheckOk': true,
+          'racyCheckOk': true,
+        },
+      },
+      {
+        'ua': iosClientUserAgent,
+        'headers': const <String, String>{
+          'X-Youtube-Client-Name': '5',
+          'X-Youtube-Client-Version': '20.10.4',
+        },
+        'payload': {
+          'context': {
+            'client': {
+              'clientName': 'IOS',
+              'clientVersion': '20.10.4',
+              'deviceMake': 'Apple',
+              'deviceModel': 'iPhone16,2',
+              'osName': 'iPhone',
+              'osVersion': '18.3.2.22D82',
+              'hl': 'en',
+              'gl': 'US',
+            },
+          },
+          'videoId': cleanId,
+          'contentCheckOk': true,
+          'racyCheckOk': true,
+        },
+      },
+    ];
+
+    int botBlocks = 0;
+    for (final c in fastClients) {
+      final res = await runClient(c);
+      if (res.formats.isNotEmpty) {
+        return (formats: res.formats, hitBotBlock: false);
+      }
+      if (res.botBlocked) botBlocks++;
+    }
+
+    // If both cookie-free clients returned LOGIN_REQUIRED/bot check, skip the
+    // watch-page retry so callers can fail over immediately to JioSaavn.
+    if (botBlocks >= fastClients.length) {
+      return (formats: const <_DirectFormat>[], hitBotBlock: true);
+    }
+
+    // 2. Fallback once to VISIONOS with watch-page session for non-bot misses.
+    final session = await _ensureWatchSession(cleanId);
+    final visionRes = await runClient({
+      'ua': safariClientUserAgent,
+      'headers': <String, String>{
+        'X-Youtube-Client-Name': '101',
+        'X-Youtube-Client-Version': '1.02',
+        'Origin': 'https://www.youtube.com',
+        if (session != null && session.visitorData.isNotEmpty)
+          'X-Goog-Visitor-Id': session.visitorData,
+        if (session != null && session.cookieHeader.isNotEmpty)
+          'Cookie': session.cookieHeader,
+      },
+      'payload': {
+        'context': {
+          'client': {
+            'clientName': 'VISIONOS',
+            'clientVersion': '1.02',
+            'deviceMake': 'Apple',
+            'deviceModel': 'RealityDevice17,1',
+            'userAgent': safariClientUserAgent,
+            'osName': 'visionOS',
+            'osVersion': '26.5.23O471',
+            'hl': 'en',
+            'timeZone': 'UTC',
+            'utcOffsetMinutes': 0,
+            if (session != null && session.visitorData.isNotEmpty)
+              'visitorData': session.visitorData,
+          },
+        },
+        'videoId': cleanId,
+        if (session?.sts != null)
+          'playbackContext': {
+            'contentPlaybackContext': {
+              'html5Preference': 'HTML5_PREF_WANTS',
+              'signatureTimestamp': session!.sts,
+            },
+          },
+        'contentCheckOk': true,
+        'racyCheckOk': true,
+      },
+    });
+    if (visionRes.formats.isNotEmpty) {
+      return (formats: visionRes.formats, hitBotBlock: false);
+    }
+    return (
+      formats: const <_DirectFormat>[],
+      hitBotBlock: visionRes.botBlocked && botBlocks > 0,
+    );
   }
 
   Future<List<_DirectFormat>> _resolveAllFormats(String cleanId) async {
@@ -1077,28 +1142,58 @@ class YoutubeService {
       _formatCache.remove(cleanId);
     }
 
-    // 1. Fast IPv4-first Innertube direct player (VISIONOS + ANDROID with watch-page session)
-    final direct = await _fetchDirectInnertubeFormats(cleanId);
-    if (direct.isNotEmpty) {
-      _formatCache[cleanId] = _CachedFormatList(
-        formats: direct,
-        expiresAt: DateTime.now().add(const Duration(hours: 4)),
-      );
-      return direct;
+    final missUntil = _formatMissUntil[cleanId];
+    if (missUntil != null) {
+      if (DateTime.now().isBefore(missUntil)) return const [];
+      _formatMissUntil.remove(cleanId);
     }
 
-    // 2. Fallback to YoutubeExplode across modern clients
+    final existing = _inFlightFormats[cleanId];
+    if (existing != null) return existing;
+
+    final future = _fetchAllFormatsUncached(cleanId);
+    _inFlightFormats[cleanId] = future;
+    try {
+      return await future;
+    } finally {
+      if (identical(_inFlightFormats[cleanId], future)) {
+        _inFlightFormats.remove(cleanId);
+      }
+    }
+  }
+
+  Future<List<_DirectFormat>> _fetchAllFormatsUncached(String cleanId) async {
+    // 1. Fast IPv4-first Innertube direct player (cookie-free ANDROID + IOS, then VISIONOS).
+    final direct = await _fetchDirectInnertubeFormats(cleanId);
+    if (direct.formats.isNotEmpty) {
+      _formatMissUntil.remove(cleanId);
+      _formatCache[cleanId] = _CachedFormatList(
+        formats: direct.formats,
+        expiresAt: DateTime.now().add(const Duration(hours: 4)),
+      );
+      return direct.formats;
+    }
+
+    // Avoid stalling 15-25s hammering extra clients when YouTube already bot-blocked us.
+    if (direct.hitBotBlock) {
+      _formatMissUntil[cleanId] = DateTime.now().add(
+        const Duration(seconds: 20),
+      );
+      return const [];
+    }
+
+    // 2. Fallback to YoutubeExplode across modern clients with tight timeouts.
     for (final (client, reqWp) in [
-      (_visionOsClient, true),
-      (YoutubeApiClient.androidSdkless, false),
-      (YoutubeApiClient.androidVr, true),
       (YoutubeApiClient.android, false),
-      (YoutubeApiClient.tv, true),
+      (YoutubeApiClient.ios, false),
+      (YoutubeApiClient.androidSdkless, false),
+      (_visionOsClient, true),
+      (YoutubeApiClient.androidVr, true),
     ]) {
       try {
         final manifest = await _yt.videos.streamsClient
             .getManifest(cleanId, ytClients: [client], requireWatchPage: reqWp)
-            .timeout(const Duration(seconds: 5));
+            .timeout(const Duration(milliseconds: 3500));
         final out = <_DirectFormat>[
           for (final s in manifest.muxed)
             _DirectFormat(
@@ -1126,6 +1221,7 @@ class YoutubeService {
             ),
         ];
         if (out.isNotEmpty) {
+          _formatMissUntil.remove(cleanId);
           _formatCache[cleanId] = _CachedFormatList(
             formats: out,
             expiresAt: DateTime.now().add(const Duration(hours: 4)),
@@ -1136,6 +1232,9 @@ class YoutubeService {
         debugPrint('[YoutubeService] Manifest fetch note ($cleanId): $e');
       }
     }
+    _formatMissUntil[cleanId] = DateTime.now().add(
+      const Duration(seconds: 15),
+    );
     return const [];
   }
 
@@ -1204,9 +1303,10 @@ class YoutubeService {
 
       if (ordered.isEmpty) return const [];
 
-      // Probe top candidates concurrently using an un-ranged GET matching ExoPlayer/DownloadManager.
+      // Probe top candidates concurrently using a short byte-range GET so valid
+      // adaptive streams that reject un-ranged GETs are not falsely discarded.
       final probeResults = await Future.wait(
-        ordered.map((s) async {
+        ordered.take(4).map((s) async {
           final ok = await _probeStreamUrl(s.url);
           return ok ? s.url : null;
         }),
@@ -1323,16 +1423,16 @@ class YoutubeService {
   }
 
   Future<bool> _probeStreamUrl(String url) async {
-    // Probe with an OPEN (un-ranged) GET so adaptive streams that 403 on a full
-    // request are rejected, while muxed (itag 18) streams that return 200 are kept.
-    // Read only the first chunk then cancel to avoid downloading the whole file.
+    // Probe with a short byte-range GET because ANDROID/IOS adaptive streams
+    // often return 403 on open GETs while serving 206 ranges cleanly via proxy.
     try {
       final req = await _probeClient
           .getUrl(Uri.parse(url))
-          .timeout(const Duration(milliseconds: 2200));
+          .timeout(const Duration(milliseconds: 3500));
       headersForStreamUrl(url).forEach(req.headers.set);
+      req.headers.set('Range', 'bytes=0-1023');
       final resp = await req.close().timeout(
-        const Duration(milliseconds: 2200),
+        const Duration(milliseconds: 3500),
       );
       if (resp.statusCode != 200 && resp.statusCode != 206) {
         unawaited(resp.drain<void>().catchError((_) {}));
@@ -1344,13 +1444,13 @@ class YoutubeService {
       sub = resp.listen(
         (chunk) {
           received += chunk.length;
-          if (received >= 1024 && !completer.isCompleted) {
+          if (received >= 1 && !completer.isCompleted) {
             completer.complete(true);
             unawaited(sub.cancel().catchError((_) {}));
           }
         },
         onDone: () {
-          if (!completer.isCompleted) completer.complete(true);
+          if (!completer.isCompleted) completer.complete(received > 0);
         },
         onError: (_) {
           if (!completer.isCompleted) completer.complete(false);
@@ -1358,7 +1458,7 @@ class YoutubeService {
         cancelOnError: true,
       );
       return await completer.future.timeout(
-        const Duration(milliseconds: 2200),
+        const Duration(milliseconds: 3500),
         onTimeout: () => false,
       );
     } catch (_) {
@@ -1372,6 +1472,7 @@ class YoutubeService {
       (k, _) => k == cleanId || k.startsWith('$cleanId:'),
     );
     _formatCache.remove(cleanId);
+    _formatMissUntil.remove(cleanId);
   }
 
   void _pruneCache() {

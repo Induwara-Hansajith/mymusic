@@ -1375,52 +1375,89 @@ class AudioPlayerService {
       return candidateUrls;
     }
 
+    // Start JioSaavn in parallel for interactive playback (matches Desktop ytm.js)
+    // so bot-blocked YouTube tracks fail over in under a second instead of stalling.
+    final saavnFuture = forPreCache
+        ? null
+        : _saavn
+            .resolveStream(
+              track.title,
+              track.artist,
+              expectedDurationSec: track.durationSec,
+              quality: quality,
+            )
+            .timeout(const Duration(milliseconds: 3500), onTimeout: () => null)
+            .catchError((_) => null);
+
     final cands = await _yt.resolveStreamCandidates(
       track.cleanId,
       quality: quality,
     );
     final preferCompactAudio = quality == 'low' || quality == 'medium';
 
+    Future<String?> registerProxyForUrl(String url) async {
+      if (forPreCache || !url.contains('googlevideo.com')) return null;
+      try {
+        final meta = _yt.lookupCachedFormatMeta(track.cleanId, url);
+        if (_isAudioOnlyUrl(url) && meta != null && meta.totalBytes > 0) {
+          return await LocalAudioProxy().registerBounded(
+            url: url,
+            totalBytes: meta.totalBytes,
+            contentType: meta.contentType,
+          );
+        }
+        return await LocalAudioProxy().registerDirect(
+          url,
+          contentType: meta?.contentType,
+        );
+      } catch (_) {
+        return null;
+      }
+    }
+
+    void addUnique(String? url) {
+      if (url != null && url.isNotEmpty && !candidateUrls.contains(url)) {
+        candidateUrls.add(url);
+      }
+    }
+
     if (preferCompactAudio) {
       final audioOnly = cands.where(_isAudioOnlyUrl).toList();
       final muxed = cands.where((u) => !_isAudioOnlyUrl(u)).toList();
 
-      for (final u in audioOnly) {
-        candidateUrls.add(u);
-      }
       if (!forPreCache && audioOnly.isNotEmpty) {
-        try {
-          final proxied = await LocalAudioProxy().registerDirect(audioOnly.first);
-          if (!candidateUrls.contains(proxied)) candidateUrls.add(proxied);
-        } catch (_) {}
+        addUnique(await registerProxyForUrl(audioOnly.first));
+      }
+      for (final u in audioOnly) {
+        addUnique(u);
       }
 
-      // If no un-ranged audio-only stream passed, try bounded compact audio
-      // (e.g. itag=139/140) BEFORE falling back to heavy muxed video+audio.
       if (audioOnly.isEmpty) {
         final bounded = await _yt
             .resolveBoundedAudioCandidate(track.cleanId, quality: quality)
             .timeout(const Duration(seconds: 4), onTimeout: () => null);
         if (bounded != null && bounded.url.isNotEmpty) {
           try {
-            final pUrl = await LocalAudioProxy().registerBounded(
-              url: bounded.url,
-              totalBytes: bounded.totalBytes,
-              contentType: bounded.contentType,
+            addUnique(
+              await LocalAudioProxy().registerBounded(
+                url: bounded.url,
+                totalBytes: bounded.totalBytes,
+                contentType: bounded.contentType,
+              ),
             );
-            candidateUrls.add(pUrl);
           } catch (_) {}
         }
       }
 
-      candidateUrls.addAll(muxed);
+      for (final u in muxed) {
+        addUnique(u);
+      }
     } else {
-      candidateUrls.addAll(cands);
       if (!forPreCache && cands.isNotEmpty) {
-        try {
-          final proxied = await LocalAudioProxy().registerDirect(cands.first);
-          if (!candidateUrls.contains(proxied)) candidateUrls.add(proxied);
-        } catch (_) {}
+        addUnique(await registerProxyForUrl(cands.first));
+      }
+      for (final u in cands) {
+        addUnique(u);
       }
       if (candidateUrls.isEmpty) {
         final bounded = await _yt
@@ -1428,28 +1465,32 @@ class AudioPlayerService {
             .timeout(const Duration(seconds: 4), onTimeout: () => null);
         if (bounded != null && bounded.url.isNotEmpty) {
           try {
-            final pUrl = await LocalAudioProxy().registerBounded(
-              url: bounded.url,
-              totalBytes: bounded.totalBytes,
-              contentType: bounded.contentType,
+            addUnique(
+              await LocalAudioProxy().registerBounded(
+                url: bounded.url,
+                totalBytes: bounded.totalBytes,
+                contentType: bounded.contentType,
+              ),
             );
-            candidateUrls.add(pUrl);
           } catch (_) {}
         }
       }
     }
 
     if (candidateUrls.isEmpty) {
-      final saavn = await _saavn
-          .resolveStream(
-            track.title,
-            track.artist,
-            expectedDurationSec: track.durationSec,
-            quality: quality,
-          )
-          .timeout(const Duration(milliseconds: 2200), onTimeout: () => null);
+      final saavn = saavnFuture != null
+          ? await saavnFuture
+          : await _saavn
+              .resolveStream(
+                track.title,
+                track.artist,
+                expectedDurationSec: track.durationSec,
+                quality: quality,
+              )
+              .timeout(const Duration(milliseconds: 3500), onTimeout: () => null)
+              .catchError((_) => null);
       if (saavn != null && saavn.url.isNotEmpty) {
-        candidateUrls.add(saavn.url);
+        addUnique(saavn.url);
       }
     }
     return candidateUrls;
@@ -2562,7 +2603,9 @@ class AudioPlayerService {
 
       if (reqId != _playRequestId) return;
 
-      await NetworkQualityService.instance.refreshNetworkProfile();
+      await NetworkQualityService.instance
+          .refreshNetworkProfile()
+          .timeout(const Duration(milliseconds: 800), onTimeout: () {});
       if (reqId != _playRequestId) return;
       final activeQuality = NetworkQualityService.instance.effectiveTier;
 
@@ -2609,6 +2652,36 @@ class AudioPlayerService {
         }
       }
 
+      // Backup JioSaavn stream if YouTube candidates failed during playback start.
+      if (reqId != _playRequestId) return;
+      if (!track.id.startsWith('saavn:')) {
+        final backupSaavn = await _saavn
+            .resolveStream(
+              track.title,
+              track.artist,
+              expectedDurationSec: track.durationSec,
+              quality: activeQuality,
+            )
+            .timeout(const Duration(milliseconds: 3500), onTimeout: () => null)
+            .catchError((_) => null);
+        if (reqId != _playRequestId) return;
+        if (backupSaavn != null &&
+            backupSaavn.url.isNotEmpty &&
+            !tried.contains(backupSaavn.url)) {
+          tried.add(backupSaavn.url);
+          if (await _tryStartCandidate(
+            track,
+            backupSaavn.url,
+            mediaItem,
+            fadeIn,
+            reqId,
+            initialPosition: initialPosition,
+          )) {
+            return;
+          }
+        }
+      }
+
       // Strictly verified alternate YouTube video retry only (never play an unrelated track)
       if (reqId != _playRequestId) return;
       final primaryArtist = track.artist.split(RegExp(r'[,&]|feat\.|ft\.', caseSensitive: false)).first.trim();
@@ -2616,7 +2689,7 @@ class AudioPlayerService {
           .search('${track.title} $primaryArtist', limit: 5)
           .timeout(const Duration(seconds: 5), onTimeout: () => const <Track>[]);
 
-      for (final sc in searchCandidates) {
+      for (final sc in searchCandidates.take(2)) {
         if (reqId != _playRequestId) return;
         if (sc.cleanId == track.cleanId) continue;
         if (!YoutubeService.isCandidateMatch(sc, track)) continue;

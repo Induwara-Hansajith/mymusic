@@ -595,6 +595,12 @@ void main() {
       )['User-Agent'],
       YoutubeService.androidClientUserAgent,
     );
+    expect(
+      YoutubeService.headersForStreamUrl(
+        'https://rr2---sn-foo.googlevideo.com/videoplayback?c=IOS&itag=140',
+      )['User-Agent'],
+      YoutubeService.iosClientUserAgent,
+    );
 
     const target = Track(
       id: 'kIft-LUHHVA',

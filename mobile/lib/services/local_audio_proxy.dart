@@ -20,6 +20,8 @@ class LocalAudioProxy {
   static const int _directBoundedSlice = 1024 * 1024;
   static const String _androidYtUa =
       'com.google.android.youtube/20.10.38 (Linux; U; Android 11) gzip';
+  static const String _iosYtUa =
+      'com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)';
   static const String _safariYtUa =
       'Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15';
 
@@ -66,7 +68,10 @@ class LocalAudioProxy {
   }
 
   static String _userAgentForUrl(String rawUrl) {
-    if (RegExp(r'[?&]c=(?:VISIONOS|WEB|IOS|TVHTML5)', caseSensitive: false)
+    if (RegExp(r'[?&]c=IOS(?:&|$)', caseSensitive: false).hasMatch(rawUrl)) {
+      return _iosYtUa;
+    }
+    if (RegExp(r'[?&]c=(?:VISIONOS|WEB|TVHTML5)(?:&|$)', caseSensitive: false)
         .hasMatch(rawUrl)) {
       return _safariYtUa;
     }
