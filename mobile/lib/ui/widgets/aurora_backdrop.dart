@@ -45,13 +45,14 @@ class _AuroraBackdropState extends State<AuroraBackdrop>
     final lowRes = context.select<LibraryProvider, bool>((l) => l.lowResourceMode);
     final isPlaying = context.select<PlayerProvider, bool>((p) => p.isPlaying);
 
-    if (lowRes && _ctrl.isAnimating) {
+    final animateAmbient = !lowRes && isPlaying;
+    if (!animateAmbient && _ctrl.isAnimating) {
       _ctrl.stop();
-    } else if (!lowRes && !_ctrl.isAnimating) {
+    } else if (animateAmbient && !_ctrl.isAnimating) {
       _ctrl.repeat();
     }
 
-    final brightness = (1.0 - (wallpaperDim / 100.0)).clamp(0.05, 1.0);
+    final dimAlpha = (wallpaperDim / 100.0).clamp(0.0, 0.95);
     final pulse = isPlaying ? 0.22 : 0.14;
     final c1 = accent.withValues(alpha: pulse);
     final c2 = accent2.withValues(alpha: pulse * 0.85);
@@ -67,16 +68,17 @@ class _AuroraBackdropState extends State<AuroraBackdrop>
               children: [
                 AnimatedContainer(duration: AppTheme.themeTransitionDuration, curve: Curves.easeOutCubic, color: AppTheme.canvasBg(isLight)),
                 if (wallpaper.isNotEmpty)
-                  Opacity(
-                    opacity: brightness,
-                    child: CachedNetworkImage(
-                      imageUrl: wallpaper,
-                      cacheManager: ThumbCacheManager(),
-                      fit: BoxFit.cover,
-                      filterQuality: FilterQuality.low,
-                      placeholder: (_, _) => const SizedBox.shrink(),
-                      errorWidget: (_, _, _) => const SizedBox.shrink(),
-                    ),
+                  CachedNetworkImage(
+                    imageUrl: wallpaper,
+                    cacheManager: ThumbCacheManager(),
+                    fit: BoxFit.cover,
+                    filterQuality: FilterQuality.low,
+                    placeholder: (_, _) => const SizedBox.shrink(),
+                    errorWidget: (_, _, _) => const SizedBox.shrink(),
+                  ),
+                if (wallpaper.isNotEmpty && dimAlpha > 0)
+                  ColoredBox(
+                    color: Colors.black.withValues(alpha: dimAlpha),
                   ),
                 if (!lowRes)
                   IgnorePointer(

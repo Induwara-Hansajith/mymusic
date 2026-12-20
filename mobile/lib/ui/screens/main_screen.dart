@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
@@ -451,8 +450,7 @@ class _MainScreenState extends State<MainScreen> {
   Widget build(BuildContext context) {
     final accent = context.select<ThemeProvider, Color>((t) => t.accent);
     final isLight = context.select<ThemeProvider, bool>((t) => t.isLightMode);
-    final legacy = context.select<ThemeProvider, bool>((t) => t.legacyMode);
-    final lowRes = context.select<LibraryProvider, bool>((l) => l.lowResourceMode);
+
     final overlay = _currentOverlay;
 
     return PopScope(
@@ -503,16 +501,18 @@ class _MainScreenState extends State<MainScreen> {
               ),
 
               Positioned.fill(
-                child: AnimatedSwitcher(
-                  duration: const Duration(milliseconds: 220),
-                  switchInCurve: Curves.easeOutCubic,
-                  switchOutCurve: Curves.easeInCubic,
-                  child: overlay != null
-                      ? KeyedSubtree(
-                          key: ValueKey('ov_${overlay.view}_${overlay.id ?? ''}'),
-                          child: _buildOverlayView(overlay),
-                        )
-                      : const SizedBox.shrink(key: ValueKey('ov_none')),
+                child: RepaintBoundary(
+                  child: AnimatedSwitcher(
+                    duration: const Duration(milliseconds: 220),
+                    switchInCurve: Curves.easeOutCubic,
+                    switchOutCurve: Curves.easeInCubic,
+                    child: overlay != null
+                        ? KeyedSubtree(
+                            key: ValueKey('ov_${overlay.view}_${overlay.id ?? ''}'),
+                            child: _buildOverlayView(overlay),
+                          )
+                        : const SizedBox.shrink(key: ValueKey('ov_none')),
+                  ),
                 ),
               ),
 
@@ -529,8 +529,6 @@ class _MainScreenState extends State<MainScreen> {
                     _buildBottomAppleBar(
                       accent: accent,
                       isLight: isLight,
-                      legacy: legacy,
-                      lowRes: lowRes,
                       hasOverlay: overlay != null,
                     ),
                   ],
@@ -549,7 +547,6 @@ class _MainScreenState extends State<MainScreen> {
                           child: _buildFullScreenSearchOverlay(
                             accent: accent,
                             isLight: isLight,
-                            lowRes: lowRes,
                           ),
                         )
                       : const SizedBox.shrink(key: ValueKey('search_ov_closed')),
@@ -565,8 +562,6 @@ class _MainScreenState extends State<MainScreen> {
   Widget _buildBottomAppleBar({
     required Color accent,
     required bool isLight,
-    required bool legacy,
-    required bool lowRes,
     required bool hasOverlay,
   }) {
     final contrastInk = AppTheme.contrastInkFor(accent);
@@ -634,13 +629,12 @@ class _MainScreenState extends State<MainScreen> {
         borderRadius: 999,
         isLight: isLight,
         tint: isLight
-            ? AppTheme.lightPlayerbarBg
-            : AppTheme.playerbarBg.withValues(alpha: 0.86),
+            ? AppTheme.lightPlayerbarBg.withValues(alpha: 0.94)
+            : AppTheme.playerbarBg.withValues(alpha: 0.92),
         glowColor: accent,
         strong: true,
         elevated: true,
-        enableBlur: !lowRes,
-        blurSigma: 12,
+        enableBlur: false,
         child: SizedBox(
           width: 58,
           height: 58,
@@ -653,30 +647,31 @@ class _MainScreenState extends State<MainScreen> {
       ),
     );
 
-    return SafeArea(
-      top: false,
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
-        child: Row(
-          children: [
-            Expanded(
-              child: AppTheme.liquidGlassSurface(
-                borderRadius: 999,
-                isLight: isLight,
-                tint: isLight
-                    ? AppTheme.lightPlayerbarBg
-                    : AppTheme.playerbarBg.withValues(alpha: 0.86),
-                glowColor: accent,
-                strong: true,
-                elevated: true,
-                enableBlur: !lowRes,
-                blurSigma: 12,
-                child: navRow,
+    return RepaintBoundary(
+      child: SafeArea(
+        top: false,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
+          child: Row(
+            children: [
+              Expanded(
+                child: AppTheme.liquidGlassSurface(
+                  borderRadius: 999,
+                  isLight: isLight,
+                  tint: isLight
+                      ? AppTheme.lightPlayerbarBg.withValues(alpha: 0.94)
+                      : AppTheme.playerbarBg.withValues(alpha: 0.92),
+                  glowColor: accent,
+                  strong: true,
+                  elevated: true,
+                  enableBlur: false,
+                  child: navRow,
+                ),
               ),
-            ),
-            const SizedBox(width: 10),
-            searchCircle,
-          ],
+              const SizedBox(width: 10),
+              searchCircle,
+            ],
+          ),
         ),
       ),
     );
@@ -685,7 +680,6 @@ class _MainScreenState extends State<MainScreen> {
   Widget _buildFullScreenSearchOverlay({
     required Color accent,
     required bool isLight,
-    required bool lowRes,
   }) {
     final search = context.watch<SearchProvider>();
     final library = context.watch<LibraryProvider>();
@@ -700,7 +694,7 @@ class _MainScreenState extends State<MainScreen> {
         .toList();
 
     Widget content = Material(
-      color: (isLight ? AppTheme.lightBg : AppTheme.bg).withValues(alpha: 0.86),
+      color: (isLight ? AppTheme.lightBg : AppTheme.bg).withValues(alpha: 0.95),
       child: SafeArea(
         child: Column(
           children: [
@@ -892,10 +886,6 @@ class _MainScreenState extends State<MainScreen> {
       ),
     );
 
-    if (lowRes) return content;
-    return BackdropFilter(
-      filter: ui.ImageFilter.blur(sigmaX: 12, sigmaY: 12),
-      child: content,
-    );
+    return RepaintBoundary(child: content);
   }
 }

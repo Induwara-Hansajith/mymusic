@@ -7,9 +7,11 @@ import 'package:mymusic_mobile/models/lyrics.dart';
 import 'package:mymusic_mobile/models/track.dart';
 import 'package:mymusic_mobile/providers/library_provider.dart';
 import 'package:mymusic_mobile/providers/player_provider.dart';
+import 'package:mymusic_mobile/providers/search_provider.dart';
 import 'package:mymusic_mobile/providers/theme_provider.dart';
 import 'package:mymusic_mobile/services/dynamic_lyrics_config.dart';
 import 'package:mymusic_mobile/services/storage_service.dart';
+import 'package:mymusic_mobile/ui/screens/main_screen.dart';
 import 'package:mymusic_mobile/ui/widgets/aurora_backdrop.dart';
 import 'package:mymusic_mobile/ui/widgets/desktop_widgets.dart';
 import 'package:mymusic_mobile/ui/widgets/dynamic_lyrics_studio_v5.dart';
@@ -161,5 +163,83 @@ void main() {
     expect(hostBuilds, equals(baselineHostBuilds));
     expect(find.textContaining('Sunlight', findRichText: true), findsWidgets);
     expect(sw.elapsedMilliseconds / 60.0, lessThan(16.6));
+  });
+
+  testWidgets('MainScreen floating dock and search overlay avoid live BackdropFilter blurs', (
+    WidgetTester tester,
+  ) async {
+    await tester.pumpWidget(
+      MultiProvider(
+        providers: [
+          ChangeNotifierProvider(create: (_) => LibraryProvider()),
+          ChangeNotifierProvider(create: (_) => ThemeProvider()),
+          ChangeNotifierProvider(create: (_) => PlayerProvider()),
+          ChangeNotifierProvider(create: (_) => SearchProvider()),
+        ],
+        child: const MaterialApp(home: MainScreen()),
+      ),
+    );
+    await tester.pump(const Duration(milliseconds: 250));
+
+    expect(find.byType(BackdropFilter), findsNothing);
+
+    await tester.tap(find.byKey(const Key('detached_search_button')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 250));
+
+    expect(find.byType(BackdropFilter), findsNothing);
+  });
+
+  testWidgets('Paused DynamicLyricsStageV5 still updates lyrics when scrubbed via positionListenable', (
+    WidgetTester tester,
+  ) async {
+    final posNotifier = ValueNotifier<Duration>(const Duration(milliseconds: 500));
+    addTearDown(posNotifier.dispose);
+
+    const track = Track(
+      id: 'yt:perf_paused',
+      title: 'Calm Echo',
+      artist: 'Nocturne',
+      durationSec: 180,
+      thumb: '',
+    );
+    const lyrics = LyricsData(
+      synced: [
+        LyricLine(timeSec: 0, text: 'Opening quiet verse'),
+        LyricLine(timeSec: 6, text: 'Chorus arrives cleanly'),
+      ],
+    );
+    final cfg = DynamicLyricsConfig.getPresetByStyleId('stl-spatial-roulette')!.config;
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: SizedBox(
+            width: 360,
+            height: 480,
+            child: DynamicLyricsStageV5(
+              track: track,
+              lyrics: lyrics,
+              position: posNotifier.value,
+              positionListenable: posNotifier,
+              isPlaying: false,
+              lyricOffsetMs: 0,
+              accentColor: const Color(0xFF38BDF8),
+              lowResourceMode: false,
+              config: cfg,
+              onSeek: (_) {},
+              onConfigChanged: (_, {styleId}) async {},
+              onOpenStudio: () {},
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    expect(find.textContaining('Opening', findRichText: true), findsWidgets);
+
+    posNotifier.value = const Duration(seconds: 7);
+    await tester.pump();
+    expect(find.textContaining('Chorus', findRichText: true), findsWidgets);
   });
 }

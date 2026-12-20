@@ -3305,23 +3305,18 @@ class _HomeScreenState extends State<HomeScreen> {
                 switchInCurve: Curves.easeOutQuart,
                 switchOutCurve: Curves.easeInQuart,
                 transitionBuilder: (child, animation) {
-                  final eased = CurvedAnimation(
-                    parent: animation,
-                    curve: Curves.easeOutQuart,
-                    reverseCurve: Curves.easeInQuart,
-                  );
                   return FadeTransition(
-                    opacity: eased,
+                    opacity: animation,
                     child: SlideTransition(
                       position: Tween<Offset>(
                         begin: Offset(_heroDirection * 0.035, 0.012),
                         end: Offset.zero,
-                      ).animate(eased),
+                      ).animate(animation),
                       child: ScaleTransition(
                         scale: Tween<double>(
                           begin: 1.035,
                           end: 1,
-                        ).animate(eased),
+                        ).animate(animation),
                         child: RepaintBoundary(child: child),
                       ),
                     ),

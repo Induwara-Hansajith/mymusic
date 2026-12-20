@@ -170,7 +170,7 @@ class AppTheme {
 
   static bool isLegacyMode(BuildContext context) {
     try {
-      return Provider.of<ThemeProvider>(context).legacyMode;
+      return context.select<ThemeProvider, bool>((t) => t.legacyMode);
     } catch (_) {
       return false;
     }
@@ -178,7 +178,7 @@ class AppTheme {
 
   static bool isLightMode(BuildContext context) {
     try {
-      return Provider.of<ThemeProvider>(context).isLightMode;
+      return context.select<ThemeProvider, bool>((t) => t.isLightMode);
     } catch (_) {
       return false;
     }
@@ -186,7 +186,7 @@ class AppTheme {
 
   static bool isLowResourceMode(BuildContext context) {
     try {
-      return Provider.of<LibraryProvider>(context).lowResourceMode;
+      return context.select<LibraryProvider, bool>((l) => l.lowResourceMode);
     } catch (_) {
       return false;
     }

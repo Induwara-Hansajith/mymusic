@@ -1331,4 +1331,143 @@ void main() {
       expect(overflows, isEmpty);
     },
   );
+
+  test(
+    'YtmInnertubeService extracts thumbnails from thumbnailRenderer on two-row home shelves',
+    () {
+      const playlistUrl =
+          'https://yt3.googleusercontent.com/tamil-hits-sample=w544-h544-l90-rj';
+      const albumUrl =
+          'https://yt3.googleusercontent.com/indian-album-sample=w544-h544-l90-rj';
+      const listThumbUrl =
+          'https://yt3.googleusercontent.com/list-song-sample=w120-h120-l90-rj';
+
+      final shelves = YtmInnertubeService().parseHomeSectionsForTest([
+        {
+          'musicCarouselShelfRenderer': {
+            'header': {
+              'musicCarouselShelfBasicHeaderRenderer': {
+                'title': {
+                  'runs': [
+                    {'text': 'Tamil Hits'},
+                  ],
+                },
+              },
+            },
+            'contents': [
+              {
+                'musicTwoRowItemRenderer': {
+                  'title': {
+                    'runs': [
+                      {'text': 'Tamil Hits 2026'},
+                    ],
+                  },
+                  'subtitle': {
+                    'runs': [
+                      {'text': 'YouTube Music'},
+                    ],
+                  },
+                  'navigationEndpoint': {
+                    'browseEndpoint': {
+                      'browseId': 'VLRDCLAK5uy_testtamil',
+                      'browseEndpointContextSupportedConfigs': {
+                        'browseEndpointContextMusicConfig': {
+                          'pageType': 'MUSIC_PAGE_TYPE_PLAYLIST',
+                        },
+                      },
+                    },
+                  },
+                  'thumbnailRenderer': {
+                    'musicThumbnailRenderer': {
+                      'thumbnail': {
+                        'thumbnails': [
+                          {'url': playlistUrl, 'width': 544, 'height': 544},
+                        ],
+                      },
+                    },
+                  },
+                },
+              },
+              {
+                'musicTwoRowItemRenderer': {
+                  'title': {
+                    'runs': [
+                      {'text': 'Indian Classic Album'},
+                    ],
+                  },
+                  'subtitle': {
+                    'runs': [
+                      {'text': 'Artist Name'},
+                    ],
+                  },
+                  'navigationEndpoint': {
+                    'browseEndpoint': {
+                      'browseId': 'MPREb_testindian',
+                      'browseEndpointContextSupportedConfigs': {
+                        'browseEndpointContextMusicConfig': {
+                          'pageType': 'MUSIC_PAGE_TYPE_ALBUM',
+                        },
+                      },
+                    },
+                  },
+                  'thumbnail': {},
+                  'thumbnailRenderer': {
+                    'musicThumbnailRenderer': {
+                      'thumbnail': {
+                        'thumbnails': [
+                          {'url': albumUrl, 'width': 544, 'height': 544},
+                        ],
+                      },
+                    },
+                  },
+                },
+              },
+              {
+                'musicResponsiveListItemRenderer': {
+                  'playlistItemData': {'videoId': 'abc123def45'},
+                  'flexColumns': [
+                    {
+                      'musicResponsiveListItemFlexColumnRenderer': {
+                        'text': {
+                          'runs': [
+                            {'text': 'Sample Track'},
+                          ],
+                        },
+                      },
+                    },
+                  ],
+                  'thumbnail': {
+                    'musicThumbnailRenderer': {
+                      'thumbnail': {
+                        'thumbnails': [
+                          {'url': listThumbUrl, 'width': 120, 'height': 120},
+                        ],
+                      },
+                    },
+                  },
+                },
+              },
+            ],
+          },
+        },
+      ]);
+
+      expect(shelves, hasLength(1));
+      expect(shelves.first.playlists, hasLength(1));
+      expect(
+        shelves.first.playlists.first.thumb,
+        'https://yt3.googleusercontent.com/tamil-hits-sample=w720-h720-l90-rj',
+      );
+      expect(shelves.first.albums, hasLength(1));
+      expect(
+        shelves.first.albums.first.thumb,
+        'https://yt3.googleusercontent.com/indian-album-sample=w720-h720-l90-rj',
+      );
+      expect(shelves.first.songs, hasLength(1));
+      expect(
+        shelves.first.songs.first.thumb,
+        'https://yt3.googleusercontent.com/list-song-sample=w720-h720-l90-rj',
+      );
+    },
+  );
 }

@@ -173,27 +173,29 @@ class YtmInnertubeService {
 
   static String _extractThumb(dynamic renderer) {
     if (renderer is! Map) return '';
-    final thumbObj = renderer['thumbnail'];
-    List? thumbs;
-    if (thumbObj is Map) {
-      if (thumbObj['musicThumbnailRenderer'] is Map) {
-        thumbs =
-            (thumbObj['musicThumbnailRenderer']['thumbnail']
-                    as Map?)?['thumbnails']
-                as List?;
-      } else if (thumbObj['croppedSquareThumbnailRenderer'] is Map) {
-        thumbs =
-            (thumbObj['croppedSquareThumbnailRenderer']['thumbnail']
-                    as Map?)?['thumbnails']
-                as List?;
-      } else if (thumbObj['thumbnails'] is List) {
-        thumbs = thumbObj['thumbnails'] as List?;
+    for (final key in const ['thumbnail', 'thumbnailRenderer']) {
+      final thumbObj = renderer[key];
+      List? thumbs;
+      if (thumbObj is Map) {
+        if (thumbObj['musicThumbnailRenderer'] is Map) {
+          thumbs =
+              (thumbObj['musicThumbnailRenderer']['thumbnail']
+                      as Map?)?['thumbnails']
+                  as List?;
+        } else if (thumbObj['croppedSquareThumbnailRenderer'] is Map) {
+          thumbs =
+              (thumbObj['croppedSquareThumbnailRenderer']['thumbnail']
+                      as Map?)?['thumbnails']
+                  as List?;
+        } else if (thumbObj['thumbnails'] is List) {
+          thumbs = thumbObj['thumbnails'] as List?;
+        }
       }
-    }
-    if (thumbs != null && thumbs.isNotEmpty) {
-      final last = thumbs.last;
-      if (last is Map && last['url'] is String) {
-        return upgradeThumbUrl(last['url'] as String);
+      if (thumbs != null && thumbs.isNotEmpty) {
+        final last = thumbs.last;
+        if (last is Map && last['url'] is String) {
+          return upgradeThumbUrl(last['url'] as String);
+        }
       }
     }
     return '';
@@ -593,6 +595,10 @@ class YtmInnertubeService {
     }
     return null;
   }
+
+  @visibleForTesting
+  List<YtmHomeShelf> parseHomeSectionsForTest(List sections) =>
+      _parseHomeSections(sections);
 
   List<YtmHomeShelf> _parseHomeSections(List sections) {
     final shelves = <YtmHomeShelf>[];

@@ -523,13 +523,15 @@ class _NowPlayingSheetState extends State<NowPlayingSheet>
                   ),
 
                 Expanded(
-                  child: AnimatedSwitcher(
-                    duration: const Duration(milliseconds: 220),
-                    switchInCurve: Curves.easeOutCubic,
-                    switchOutCurve: Curves.easeInCubic,
-                    child: KeyedSubtree(
-                      key: ValueKey('np_tab_$_tab'),
-                      child: _buildActiveBody(context, player, library, theme, track, upNextTrack, isFav, isDl),
+                  child: RepaintBoundary(
+                    child: AnimatedSwitcher(
+                      duration: const Duration(milliseconds: 220),
+                      switchInCurve: Curves.easeOutCubic,
+                      switchOutCurve: Curves.easeInCubic,
+                      child: KeyedSubtree(
+                        key: ValueKey('np_tab_$_tab'),
+                        child: _buildActiveBody(context, player, library, theme, track, upNextTrack, isFav, isDl),
+                      ),
                     ),
                   ),
                 ),

@@ -1,4 +1,3 @@
-import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../../models/track.dart';
@@ -303,7 +302,6 @@ Future<void> showTrackContextSheet(
   final library = context.read<LibraryProvider>();
   final accent = context.read<ThemeProvider>().accent;
   final legacy = context.read<ThemeProvider>().legacyMode;
-  final lowRes = library.lowResourceMode;
   final isFav = library.isFavorite(track.id);
   final isDl = library.isDownloaded(track.id);
 
@@ -324,7 +322,7 @@ Future<void> showTrackContextSheet(
                 border: Border(top: BorderSide(color: AppTheme.glassBorder)),
               )
             : BoxDecoration(
-                color: const Color(0xCC111626),
+                color: const Color(0xF0111626),
                 borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
                 gradient: LinearGradient(
                   begin: Alignment.topCenter,
@@ -501,16 +499,7 @@ Future<void> showTrackContextSheet(
         ),
       ),
       );
-      if (legacy || lowRes) return sheet;
-      return ClipRRect(
-        borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
-        child: RepaintBoundary(
-          child: BackdropFilter(
-            filter: ui.ImageFilter.blur(sigmaX: 12, sigmaY: 12),
-            child: sheet,
-          ),
-        ),
-      );
+      return RepaintBoundary(child: sheet);
     },
   );
 }

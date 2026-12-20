@@ -452,7 +452,7 @@ class _DynamicLyricsStageV5State extends State<DynamicLyricsStageV5>
       vsync: this,
       duration: const Duration(seconds: 60),
     )..addListener(_onTick);
-    if (!widget.lowResourceMode) {
+    if (!widget.lowResourceMode && widget.isPlaying) {
       _ticker.repeat();
     }
   }
@@ -497,7 +497,7 @@ class _DynamicLyricsStageV5State extends State<DynamicLyricsStageV5>
   }
 
   void _onExternalPosition() {
-    if (!mounted || !widget.lowResourceMode) return;
+    if (!mounted || (!widget.lowResourceMode && widget.isPlaying)) return;
     _stageTick.value++;
   }
 
@@ -508,9 +508,10 @@ class _DynamicLyricsStageV5State extends State<DynamicLyricsStageV5>
       oldWidget.positionListenable?.removeListener(_onExternalPosition);
       widget.positionListenable?.addListener(_onExternalPosition);
     }
-    if (widget.lowResourceMode && _ticker.isAnimating) {
+    final shouldTick = !widget.lowResourceMode && widget.isPlaying;
+    if (!shouldTick && _ticker.isAnimating) {
       _ticker.stop();
-    } else if (!widget.lowResourceMode && !_ticker.isAnimating) {
+    } else if (shouldTick && !_ticker.isAnimating) {
       _ticker.repeat();
     }
     if (oldWidget.track.id != widget.track.id ||

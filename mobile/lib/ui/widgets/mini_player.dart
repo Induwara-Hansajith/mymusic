@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../../providers/player_provider.dart';
-import '../../providers/library_provider.dart';
 import '../../providers/theme_provider.dart';
 import '../theme.dart';
 import 'now_playing_sheet.dart';
@@ -22,7 +21,7 @@ class MiniPlayer extends StatelessWidget {
     final accent = context.select<ThemeProvider, Color>((t) => t.accent);
     final isLight = context.select<ThemeProvider, bool>((t) => t.isLightMode);
     final legacy = context.select<ThemeProvider, bool>((t) => t.legacyMode);
-    final lowRes = context.select<LibraryProvider, bool>((l) => l.lowResourceMode);
+
 
     final playerReader = context.read<PlayerProvider>();
     final contrastInk = AppTheme.contrastInkFor(accent);
@@ -169,13 +168,12 @@ class MiniPlayer extends StatelessWidget {
                 borderRadius: 999,
                 isLight: isLight,
                 tint: isLight
-                    ? AppTheme.lightPlayerbarBg
-                    : AppTheme.playerbarBg.withValues(alpha: 0.84),
+                    ? AppTheme.lightPlayerbarBg.withValues(alpha: 0.94)
+                    : AppTheme.playerbarBg.withValues(alpha: 0.92),
                 glowColor: accent,
                 strong: true,
                 elevated: true,
-                enableBlur: !lowRes,
-                blurSigma: 12,
+                enableBlur: false,
                 child: capsule,
               ),
             ),
