@@ -336,7 +336,9 @@ Future<void> showTrackContextSheet(
                   top: BorderSide(color: Colors.white.withValues(alpha: 0.28)),
                 ),
               ),
-        child: SingleChildScrollView(
+        child: Material(
+          type: MaterialType.transparency,
+          child: SingleChildScrollView(
         child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -498,6 +500,7 @@ Future<void> showTrackContextSheet(
           ],
         ),
       ),
+        ),
       );
       return RepaintBoundary(child: sheet);
     },

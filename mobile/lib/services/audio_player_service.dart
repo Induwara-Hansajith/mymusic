@@ -85,13 +85,16 @@ class AudioPlayerService {
     return outDeckEnded && !standbyReady;
   }
 
-  /// A failed recovery must not advance the queue past the current song.
+  /// A failed recovery, manually queued "Play Next" song, or AutoMix fallback
+  /// must not silently skip past the requested song.
   @visibleForTesting
   static bool shouldAutoSkipFailedPlayback({
     required bool isAutoAdvance,
     required bool isRecovery,
+    bool isManuallyQueued = false,
+    bool fromMixFallback = false,
   }) {
-    return isAutoAdvance && !isRecovery;
+    return isAutoAdvance && !isRecovery && !isManuallyQueued && !fromMixFallback;
   }
 
   /// Returns true when a dual-deck mix should abort back to the currently playing
@@ -106,11 +109,22 @@ class AudioPlayerService {
     required Duration? outDuration,
     required Duration outPosition,
   }) {
-    final unhealthyInDeck =
-        inDeckFailed || inDeckIdle || (!inDeckReady && progress >= 0.5);
+    final unhealthyInDeck = inDeckFailed || inDeckIdle || !inDeckReady;
     if (!unhealthyInDeck || !outDeckActive) return false;
     if (outDuration == null || outDuration <= Duration.zero) return true;
     return (outDuration - outPosition) > const Duration(milliseconds: 1000);
+  }
+
+  /// Computes where to insert a manually queued "Play Next" song without
+  /// clobbering an active AutoMix target slot.
+  @visibleForTesting
+  static int computePlayNextInsertIndex({
+    required int currentIndex,
+    required int queueLength,
+    required bool isMixing,
+  }) {
+    final offset = isMixing ? 2 : 1;
+    return (currentIndex + offset).clamp(0, queueLength);
   }
 
   final AndroidEqualizer _equalizerA = AndroidEqualizer();
@@ -235,6 +249,7 @@ class AudioPlayerService {
   bool _radioEnabled = true;
   bool _shuffleEnabled = false;
   int _pinnedPlayNextCount = 0;
+  int _pinnedPlayNextCountAfterMix = 0;
   Future<bool>? _radioFetchFuture;
   String _lastRadioFetchKey = '';
   DateTime _lastRadioFetchAt = DateTime.fromMillisecondsSinceEpoch(0);
@@ -1191,9 +1206,8 @@ class AudioPlayerService {
           _standbyTrack!.id == targetNext.id &&
           _standbyPlayer.audioSource != null;
       final standbyState = _standbyPlayer.processingState;
-      final standbyReady = standbyMatches &&
-          (standbyState == ProcessingState.ready ||
-              standbyState == ProcessingState.buffering);
+      final standbyReady =
+          standbyMatches && standbyState == ProcessingState.ready;
 
       final retryCooldownOk =
           DateTime.now().difference(_lastStandbyAttemptAt).inMilliseconds >= 3500;
@@ -1214,7 +1228,7 @@ class AudioPlayerService {
       if (!_isMixing && !_autoMixTriggeredForTrack && targetNext != null && standbyReady) {
         final rawMixSec = _effectiveMixDurationSec(dur.inSeconds);
         final mixSec = math.min(rawMixSec, math.max(2, (dur.inSeconds * 0.22).floor()));
-        if (remaining > 1000 && remaining <= mixSec * 1000) {
+        if (remaining > 2000 && remaining <= mixSec * 1000) {
           _autoMixTriggeredForTrack = true;
           unawaited(_performDualDeckMix(mixSec, nextIdx, targetNext));
         }
@@ -1550,6 +1564,7 @@ class AudioPlayerService {
       final mediaItem = MediaNotificationBridge.toMediaItem(nextTrack, contextTitle: _contextTitle);
       final candidateUrls = <String>[];
       final offlinePath = nextTrack.localPath ?? _storage.getDownloadedPath(nextTrack.id);
+      String? preCachedPath;
       if (offlinePath != null && offlinePath.isNotEmpty && File(offlinePath).existsSync()) {
         candidateUrls.add(offlinePath);
       } else {
@@ -1559,6 +1574,7 @@ class AudioPlayerService {
           allowAnyCachedTier: NetworkQualityService.instance.preference == 'auto',
         );
         if (preCached != null) {
+          preCachedPath = preCached.path;
           candidateUrls.add(preCached.path);
         } else {
           candidateUrls.addAll(
@@ -1570,7 +1586,11 @@ class AudioPlayerService {
         _standbyTrack = null;
         return;
       }
-      for (final url in candidateUrls) {
+      final tried = <String>{};
+      var loadedRemoteFallback = preCachedPath == null;
+      for (var i = 0; i < candidateUrls.length; i++) {
+        final url = candidateUrls[i];
+        if (!tried.add(url)) continue;
         if (_isMixing) return;
         try {
           await _standbyPlayer.stop();
@@ -1585,14 +1605,34 @@ class AudioPlayerService {
           final st = _standbyPlayer.processingState;
           if (st == ProcessingState.idle || st == ProcessingState.completed) {
             debugPrint('[AudioPlayerService] Standby source ended idle for ${nextTrack.title}');
+            if (url == preCachedPath) {
+              unawaited(AudioPreCacheService.instance.evictTrack(nextTrack.id));
+              if (!loadedRemoteFallback) {
+                loadedRemoteFallback = true;
+                candidateUrls.addAll(
+                  await _resolveRemoteUrlsForTrack(nextTrack, quality: quality),
+                );
+              }
+            }
             continue;
           }
           _standbyTrack = nextTrack;
           return;
         } catch (e) {
           debugPrint('[AudioPlayerService] Standby candidate failed: $e');
+          if (url == preCachedPath) {
+            unawaited(AudioPreCacheService.instance.evictTrack(nextTrack.id));
+            if (!loadedRemoteFallback) {
+              loadedRemoteFallback = true;
+              candidateUrls.addAll(
+                await _resolveRemoteUrlsForTrack(nextTrack, quality: quality),
+              );
+            }
+          }
         }
       }
+      // Clear any failed background preload URLs/cooldowns so real playback gets fresh links.
+      _yt.invalidateStream(nextTrack.id);
       _standbyTrack = null;
     } catch (e) {
       debugPrint('[AudioPlayerService] Standby preload skipped: $e');
@@ -1650,6 +1690,9 @@ class AudioPlayerService {
     final inDeck = _standbyPlayer;
     bool swappedMeta = false;
     bool inDeckFailed = false;
+    final bool targetWasPinned = _pinnedPlayNextCount > 0 &&
+        nextIdx > _currentIndex &&
+        nextIdx <= _currentIndex + _pinnedPlayNextCount;
     StreamSubscription<PlaybackEvent>? inDeckErrSub;
 
     Future<void> abortMixAndKeepCurrent() async {
@@ -1661,6 +1704,8 @@ class AudioPlayerService {
       _autoMixTriggeredForTrack = false;
       _autoMixFailedForTrackId = outTrack?.id;
       _standbyTrack = null;
+      _yt.invalidateStream(nextTrack.id);
+      unawaited(AudioPreCacheService.instance.evictTrack(nextTrack.id));
       try {
         await inDeck.stop();
         await inDeck.setVolume(0.0);
@@ -1673,10 +1718,16 @@ class AudioPlayerService {
         _usingDeckA = !_usingDeckA;
         if (outTrack != null) {
           _currentTrack = outTrack;
-          _currentIndex = _queue.indexOf(outTrack);
-          if (_currentIndex < 0) _currentIndex = 0;
+          final liveOutIdx = _queue.indexWhere((t) => identical(t, outTrack));
+          _currentIndex = liveOutIdx >= 0
+              ? liveOutIdx
+              : math.max(0, _queue.indexOf(outTrack));
           _trackChangeController.add(_currentTrack);
         }
+      }
+      if (_pinnedPlayNextCountAfterMix > 0) {
+        _pinnedPlayNextCount += _pinnedPlayNextCountAfterMix;
+        _pinnedPlayNextCountAfterMix = 0;
       }
       try {
         await outDeck.setVolume(_volume);
@@ -1713,6 +1764,8 @@ class AudioPlayerService {
       _mixProgressNotifier.value = 0.0;
       _autoAdvancePending = true;
       _standbyTrack = null;
+      _yt.invalidateStream(nextTrack.id);
+      unawaited(AudioPreCacheService.instance.evictTrack(nextTrack.id));
       try {
         await inDeck.stop();
         await inDeck.setVolume(0.0);
@@ -1723,13 +1776,25 @@ class AudioPlayerService {
           ((outDeck == _playerA && !_usingDeckA) ||
               (outDeck == _playerB && _usingDeckA))) {
         _usingDeckA = !_usingDeckA;
+        if (outTrack != null) {
+          final liveOutIdx = _queue.indexWhere((t) => identical(t, outTrack));
+          _currentIndex = liveOutIdx >= 0
+              ? liveOutIdx
+              : math.max(0, _queue.indexOf(outTrack));
+        }
       }
+      final liveNextIdx = _queue.indexWhere((t) => identical(t, nextTrack));
+      final int resolvedNextIdx = liveNextIdx >= 0
+          ? liveNextIdx
+          : (_queue.isEmpty ? 0 : nextIdx.clamp(0, _queue.length - 1));
       _syncNotificationState();
       await playTrack(
         nextTrack,
-        index: nextIdx,
+        index: resolvedNextIdx,
         fadeIn: true,
         isAutoAdvance: true,
+        isManuallyQueued: targetWasPinned,
+        fromMixFallback: true,
       );
     }
 
@@ -1867,9 +1932,17 @@ class AudioPlayerService {
           swappedMeta = true;
           _midpointHandoffCount++;
           final prevIdx = _currentIndex;
+          final liveNextIdx = _queue.indexWhere((t) => identical(t, nextTrack));
+          final int resolvedNextIdx = liveNextIdx >= 0
+              ? liveNextIdx
+              : (_queue.isEmpty ? 0 : nextIdx.clamp(0, _queue.length - 1));
           _usingDeckA = !_usingDeckA;
-          _advancePinnedWindow(prevIdx, nextIdx);
-          _currentIndex = nextIdx;
+          _advancePinnedWindow(prevIdx, resolvedNextIdx);
+          if (_pinnedPlayNextCountAfterMix > 0) {
+            _pinnedPlayNextCount += _pinnedPlayNextCountAfterMix;
+            _pinnedPlayNextCountAfterMix = 0;
+          }
+          _currentIndex = resolvedNextIdx;
           _currentTrack = nextTrack;
           _lastNotifiedDuration = null;
           _statsRecordedForTrackId = null;
@@ -2473,6 +2546,8 @@ class AudioPlayerService {
     bool fadeIn = false,
     bool isAutoAdvance = false,
     bool isRecovery = false,
+    bool isManuallyQueued = false,
+    bool fromMixFallback = false,
     Duration? initialPosition,
   }) async {
     final reqId = ++_playRequestId;
@@ -2519,6 +2594,7 @@ class AudioPlayerService {
 
     if (newQueue != null && newQueue.isNotEmpty) {
       _pinnedPlayNextCount = 0;
+      _pinnedPlayNextCountAfterMix = 0;
       if (_shuffleEnabled && !isAutoAdvance && !isRecovery && newQueue.length > 2) {
         final chosenIdx = index != null && index >= 0 && index < newQueue.length
             ? index
@@ -2544,12 +2620,17 @@ class AudioPlayerService {
       _emitQueueChanged();
     } else if (!_queue.contains(track)) {
       _pinnedPlayNextCount = 0;
+      _pinnedPlayNextCountAfterMix = 0;
       _queue.add(track);
       _currentIndex = _queue.length - 1;
       _emitQueueChanged();
     } else {
       final targetIdx = index ?? _queue.indexOf(track);
       _advancePinnedWindow(_currentIndex, targetIdx);
+      if (_pinnedPlayNextCountAfterMix > 0) {
+        _pinnedPlayNextCount += _pinnedPlayNextCountAfterMix;
+        _pinnedPlayNextCountAfterMix = 0;
+      }
       _currentIndex = targetIdx;
     }
 
@@ -2627,6 +2708,11 @@ class AudioPlayerService {
         )) {
           return;
         }
+        unawaited(AudioPreCacheService.instance.evictTrack(track.id));
+      }
+
+      if (!isAutoAdvance || isManuallyQueued || fromMixFallback) {
+        _yt.clearMissCooldown(track.id);
       }
 
       final tried = <String>{};
@@ -2740,6 +2826,7 @@ class AudioPlayerService {
       if (reqId != _playRequestId) return;
       debugPrint('[AudioPlayerService] Play error: $e');
       _yt.invalidateStream(track.id);
+      unawaited(AudioPreCacheService.instance.evictTrack(track.id));
       try {
         await _player.stop();
       } catch (_) {}
@@ -2752,6 +2839,8 @@ class AudioPlayerService {
       final canAutoSkip = shouldAutoSkipFailedPlayback(
             isAutoAdvance: isAutoAdvance,
             isRecovery: isRecovery,
+            isManuallyQueued: isManuallyQueued,
+            fromMixFallback: fromMixFallback,
           ) &&
           _consecutiveErrors < 3 &&
           (_currentIndex + 1 < _queue.length ||
@@ -2892,18 +2981,72 @@ class AudioPlayerService {
   }
 
   void playNextInQueue(Track track) {
+    if (track.id.trim().isEmpty) return;
+    _yt.clearMissCooldown(track.id);
     if (_queue.isEmpty) {
       _pinnedPlayNextCount = 0;
       _queue = [track];
       _currentIndex = 0;
       _emitQueueChanged();
-      playTrack(track);
+      playTrack(track, isManuallyQueued: true);
       return;
     }
-    final insertAt = (_currentIndex + 1).clamp(0, _queue.length);
+    final insertAt = computePlayNextInsertIndex(
+      currentIndex: _currentIndex,
+      queueLength: _queue.length,
+      isMixing: _isMixing,
+    );
+    if (insertAt < _queue.length && _queue[insertAt].id == track.id) {
+      _pinnedPlayNextCount = math.max(_pinnedPlayNextCount, 1);
+      if (!_isMixing) _resetStandbyRetries();
+      _emitQueueChanged();
+      _scheduleQueuePreCache();
+      return;
+    }
     _queue.insert(insertAt, track);
-    _pinnedPlayNextCount++;
-    if (!_isMixing) {
+    if (_isMixing) {
+      _pinnedPlayNextCountAfterMix++;
+    } else {
+      _pinnedPlayNextCount++;
+      _resetStandbyRetries();
+    }
+    _emitQueueChanged();
+    _scheduleQueuePreCache();
+    if (_currentTrack != null) {
+      MediaNotificationBridge.updateNowPlaying(
+        track: _currentTrack!,
+        contextTitle: _contextTitle,
+        queue: _queue,
+        currentIndex: _currentIndex >= 0 ? _currentIndex : 0,
+        duration: _player.duration,
+      );
+    }
+  }
+
+  void playNextTracksInQueue(List<Track> tracks) {
+    final valid = tracks.where((t) => t.id.trim().isNotEmpty).toList();
+    if (valid.isEmpty) return;
+    for (final t in valid) {
+      _yt.clearMissCooldown(t.id);
+    }
+    if (_queue.isEmpty) {
+      _pinnedPlayNextCount = math.max(0, valid.length - 1);
+      _queue = List<Track>.from(valid);
+      _currentIndex = 0;
+      _emitQueueChanged();
+      playTrack(valid.first, isManuallyQueued: true);
+      return;
+    }
+    final insertAt = computePlayNextInsertIndex(
+      currentIndex: _currentIndex,
+      queueLength: _queue.length,
+      isMixing: _isMixing,
+    );
+    _queue.insertAll(insertAt, valid);
+    if (_isMixing) {
+      _pinnedPlayNextCountAfterMix += valid.length;
+    } else {
+      _pinnedPlayNextCount += valid.length;
       _resetStandbyRetries();
     }
     _emitQueueChanged();
@@ -3103,11 +3246,15 @@ class AudioPlayerService {
         nextIdx = 0;
       }
     }
+    final isPinned = _pinnedPlayNextCount > 0 &&
+        nextIdx > _currentIndex &&
+        nextIdx <= _currentIndex + _pinnedPlayNextCount;
     await playTrack(
       _queue[nextIdx],
       index: nextIdx,
       fadeIn: fadeInAfter,
       isAutoAdvance: auto,
+      isManuallyQueued: isPinned,
     );
   }
 
@@ -3161,6 +3308,7 @@ class AudioPlayerService {
     _preCacheDebounce?.cancel();
     AudioPreCacheService.instance.cancelScheduled();
     _pinnedPlayNextCount = 0;
+    _pinnedPlayNextCountAfterMix = 0;
     _queue.clear();
     _currentIndex = -1;
     _resetStandbyRetries();

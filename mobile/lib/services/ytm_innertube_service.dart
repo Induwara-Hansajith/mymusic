@@ -5,6 +5,7 @@ import 'package:http/http.dart' as http;
 
 import '../models/track.dart';
 import '../models/ytm_models.dart';
+import 'region_service.dart';
 
 class YtmInnertubeService {
   static final YtmInnertubeService _instance = YtmInnertubeService._internal();
@@ -12,14 +13,32 @@ class YtmInnertubeService {
   YtmInnertubeService._internal();
 
   static const _endpoint = 'https://music.youtube.com/youtubei/v1';
-  static const _context = {
-    'client': {
-      'clientName': 'WEB_REMIX',
-      'clientVersion': '1.20241106.01.00',
-      'hl': 'en',
-      'gl': 'US',
-    },
-  };
+  String _regionSetting = 'auto';
+
+  void setRegionSetting(String setting) {
+    _regionSetting = RegionService.normalizeSetting(setting);
+  }
+
+  MusicRegion resolveActiveRegion([String? regionCode]) {
+    final effective = (regionCode != null && regionCode.trim().isNotEmpty)
+        ? regionCode
+        : _regionSetting;
+    return RegionService.resolveRegion(effective);
+  }
+
+  Map<String, dynamic> _buildContext({String? gl}) {
+    final activeGl = (gl != null && gl.trim().isNotEmpty)
+        ? gl.trim().toUpperCase()
+        : resolveActiveRegion().gl;
+    return {
+      'client': {
+        'clientName': 'WEB_REMIX',
+        'clientVersion': '1.20241106.01.00',
+        'hl': 'en',
+        'gl': activeGl,
+      },
+    };
+  }
 
   static const Map<String, String> _searchParams = {
     'songs': 'EgWKAQIIAWoMEAMQBBAJEAoQBRAV',
@@ -36,8 +55,9 @@ class YtmInnertubeService {
 
   Future<Map<String, dynamic>?> _post(
     String path,
-    Map<String, dynamic> body,
-  ) async {
+    Map<String, dynamic> body, {
+    String? gl,
+  }) async {
     try {
       final resp = await _http
           .post(
@@ -46,7 +66,7 @@ class YtmInnertubeService {
               'Content-Type': 'application/json',
               'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36',
             },
-            body: jsonEncode({'context': _context, ...body}),
+            body: jsonEncode({'context': _buildContext(gl: gl), ...body}),
           )
           .timeout(const Duration(seconds: 5));
       if (resp.statusCode == 200) {
@@ -619,6 +639,7 @@ class YtmInnertubeService {
                 : _runsText(
                     gridShelf?['header']?['gridHeaderRenderer']?['title'],
                   ));
+      if (RegionService.isBlockedHomeShelfTitle(title)) continue;
       final strapline = _runsText(headerRenderer?['strapline']);
       final moreBrowse =
           (headerRenderer?['moreContentButton']?['buttonRenderer']?['navigationEndpoint']?['browseEndpoint']
@@ -800,29 +821,74 @@ class YtmInnertubeService {
     return {'shelves': extraShelves, 'moodTiles': moodTiles};
   }
 
-  Future<YtmHomePage> getRichHome({String? moodParams}) async {
+  Future<YtmHomeShelf?> getRegionalSuggestionsShelf({
+    String? regionCode,
+    int page = 0,
+    int limit = 18,
+  }) async {
+    final region = resolveActiveRegion(regionCode);
+    final query = region.queries[page % region.queries.length];
+    final res = await search(query, 'songs', gl: region.gl);
+    final songs = res.songs
+        .where((t) => t.id.isNotEmpty && t.durationSec <= 900)
+        .take(limit)
+        .toList();
+    if (songs.isEmpty) return null;
+    return YtmHomeShelf(
+      id: 'region:${region.code.toLowerCase()}',
+      title: RegionService.shelfTitleFor(region),
+      strapline: region.code == 'GLOBAL' ? 'Region · Global' : 'Region · ${region.code}',
+      shelfKind: 'carousel',
+      songs: songs,
+    );
+  }
+
+  Future<YtmHomePage> getRichHome({
+    String? moodParams,
+    String? regionCode,
+  }) async {
     if (moodParams != null && moodParams.isNotEmpty) {
       return getHomePage(browseParams: moodParams);
     }
-    final futures = await Future.wait([getHomePage(), getExploreAndCharts()]);
+    final futures = await Future.wait([
+      getHomePage(),
+      getExploreAndCharts(),
+      getRegionalSuggestionsShelf(regionCode: regionCode),
+    ]);
     final home = futures[0] as YtmHomePage;
     final exploreMap = futures[1] as Map<String, dynamic>;
+    final regionShelf = futures[2] as YtmHomeShelf?;
     final extraShelves =
         (exploreMap['shelves'] as List<YtmHomeShelf>?) ?? const [];
     final moodTiles =
         (exploreMap['moodTiles'] as List<YtmMoodTile>?) ?? const [];
 
-    final merged = <YtmHomeShelf>[...home.shelves];
-    final seenTitles = merged.map((s) => s.title.toLowerCase()).toSet();
-    for (final sh in extraShelves) {
+    final merged = <YtmHomeShelf>[];
+    final seenTitles = <String>{};
+    void addShelf(YtmHomeShelf sh) {
+      if (RegionService.isBlockedHomeShelfTitle(sh.title)) return;
       if (seenTitles.add(sh.title.toLowerCase())) {
         merged.add(sh);
       }
     }
 
+    for (final sh in home.shelves) {
+      addShelf(sh);
+    }
+    if (regionShelf != null && !regionShelf.isEmpty) {
+      final qpIdx = merged.indexWhere((s) => s.shelfKind == 'quick_picks');
+      final insertAt = qpIdx >= 0 ? qpIdx + 1 : 0;
+      if (seenTitles.add(regionShelf.title.toLowerCase())) {
+        merged.insert(insertAt, regionShelf);
+      }
+    }
+    for (final sh in extraShelves) {
+      addShelf(sh);
+    }
+
     return YtmHomePage(
       chips: home.chips,
-      shelves: merged.take(14).toList(),
+      shelves: merged.take(15).toList(),
       moodTiles: moodTiles,
       continuation: home.continuation,
     );
@@ -1113,6 +1179,7 @@ class YtmInnertubeService {
     String query,
     String filter, {
     String? continuation,
+    String? gl,
   }) async {
     final q = query.trim();
     if (q.isEmpty) return const YtmSearchResult();
@@ -1126,7 +1193,7 @@ class YtmInnertubeService {
     String? nextContinuation;
 
     if (continuation != null && continuation.isNotEmpty) {
-      final data = await _post('search', {'continuation': continuation});
+      final data = await _post('search', {'continuation': continuation}, gl: gl);
       if (data == null) return const YtmSearchResult();
       final contShelf =
           (data['continuationContents']?['musicShelfContinuation'] as Map?) ??
@@ -1158,7 +1225,7 @@ class YtmInnertubeService {
     final body = <String, dynamic>{'query': q};
     if (params != null) body['params'] = params;
 
-    final data = await _post('search', body);
+    final data = await _post('search', body, gl: gl);
     if (data == null) return const YtmSearchResult();
 
     final tabs =

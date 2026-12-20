@@ -362,6 +362,11 @@ class PlayerProvider extends ChangeNotifier {
     notifyListeners();
   }
 
+  void playNextTracksInQueue(List<Track> tracks) {
+    _playerService.playNextTracksInQueue(tracks);
+    notifyListeners();
+  }
+
   void shuffleRemaining() {
     _playerService.shuffleRemaining();
     notifyListeners();

@@ -35,6 +35,46 @@ class ThumbImage extends StatefulWidget {
     this.cropLetterbox = false,
   });
 
+  /// Warms the exact resized cache entry that [ThumbImage] renders so
+  /// hero/carousel slides appear on frame 0 without a blank flash.
+  static Future<void> precache(
+    BuildContext context,
+    String url, {
+    required double width,
+    bool preferMaxRes = true,
+    bool cropLetterbox = false,
+  }) async {
+    if (url.trim().isEmpty || !width.isFinite || width <= 0) return;
+    final dpr = MediaQuery.devicePixelRatioOf(context).clamp(1.0, 2.5);
+    final requestedPx = width * dpr;
+    final preferHighRes = preferMaxRes && requestedPx >= 480;
+    final candidates = YtmInnertubeService.hdThumbCandidates(
+      url,
+      preferMaxRes: preferHighRes,
+    );
+    if (candidates.isEmpty) return;
+    final currentUrl = candidates.first;
+    final currentZoom =
+        cropLetterbox && YtmInnertubeService.isLetterboxYtThumb(currentUrl);
+    final cachePx = (requestedPx * (currentZoom ? 1.34 : 1.0))
+        .round()
+        .clamp(96, 720);
+    try {
+      await precacheImage(
+        ResizeImage.resizeIfNeeded(
+          cachePx,
+          null,
+          CachedNetworkImageProvider(
+            currentUrl,
+            cacheManager: ThumbCacheManager(),
+          ),
+        ),
+        context,
+        onError: (_, _) {},
+      );
+    } catch (_) {}
+  }
+
   @override
   State<ThumbImage> createState() => _ThumbImageState();
 }

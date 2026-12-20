@@ -11,9 +11,12 @@ import '../../providers/library_provider.dart';
 import '../../providers/player_provider.dart';
 import '../../providers/theme_provider.dart';
 import '../../services/download_service.dart';
+import '../../services/region_service.dart';
 import '../../services/storage_service.dart';
 import '../../services/youtube_service.dart';
 import '../theme.dart';
+import '../widgets/desktop_widgets.dart';
+import '../widgets/region_picker_sheet.dart';
 import '../widgets/thumb_image.dart';
 
 class _HeroShowcaseItem {
@@ -58,6 +61,68 @@ class HomeScreen extends StatefulWidget {
 
   @override
   State<HomeScreen> createState() => _HomeScreenState();
+
+  /// Picks up to [maxCount] unique hero items at random, preferring entries
+  /// with non-empty thumbnails and avoiding [previousIds] when enough fresh
+  /// candidates exist so refreshes show new artwork.
+  @visibleForTesting
+  static List<T> pickRandomHeroItems<T>({
+    required List<T> candidates,
+    required String Function(T) idOf,
+    required String Function(T) thumbOf,
+    Set<String> hiddenIds = const {},
+    String excludeId = '',
+    Set<String> previousIds = const {},
+    int maxCount = 8,
+    math.Random? random,
+  }) {
+    if (candidates.isEmpty || maxCount <= 0) return const [];
+    final rng = random ?? math.Random();
+    final withThumb = <T>[];
+    final withoutThumb = <T>[];
+    final seenIds = <String>{};
+    final seenThumbs = <String>{};
+
+    for (final item in candidates) {
+      final id = idOf(item);
+      if (id.isEmpty || hiddenIds.contains(id) || id == excludeId) continue;
+      final thumb = thumbOf(item).trim();
+      if (thumb.isNotEmpty) {
+        if (seenIds.contains(id) || !seenThumbs.add(thumb)) continue;
+        seenIds.add(id);
+        withThumb.add(item);
+      } else {
+        if (!seenIds.add(id)) continue;
+        withoutThumb.add(item);
+      }
+    }
+
+    if (withThumb.isEmpty && withoutThumb.isEmpty && excludeId.isNotEmpty) {
+      return pickRandomHeroItems<T>(
+        candidates: candidates,
+        idOf: idOf,
+        thumbOf: thumbOf,
+        hiddenIds: hiddenIds,
+        previousIds: previousIds,
+        maxCount: maxCount,
+        random: rng,
+      );
+    }
+
+    final pool = withThumb.isNotEmpty ? withThumb : withoutThumb;
+    final fresh = <T>[];
+    final recycled = <T>[];
+    for (final item in pool) {
+      if (previousIds.contains(idOf(item))) {
+        recycled.add(item);
+      } else {
+        fresh.add(item);
+      }
+    }
+    fresh.shuffle(rng);
+    recycled.shuffle(rng);
+    return [...fresh, ...recycled].take(maxCount).toList();
+  }
 }
 
 class _HomeScreenState extends State<HomeScreen> {
@@ -69,6 +134,14 @@ class _HomeScreenState extends State<HomeScreen> {
   int _heroDirection = 1;
   List<_HeroShowcaseItem> _heroSnapshot = const [];
   String _heroSnapshotKey = '';
+  PageController? _heroPageCtrl;
+  int _heroPageLen = 0;
+  int _heroPageBase = 0;
+  int _heroVirtualPage = 0;
+  bool _heroPageResetPending = false;
+  bool _heroAnimating = false;
+  Timer? _accentSyncTimer;
+  final Set<String> _precachedHeroUrls = <String>{};
 
   List<YtmHomeChip> _ytmChips = [];
   List<YtmHomeShelf> _ytmShelves = [];
@@ -90,6 +163,7 @@ class _HomeScreenState extends State<HomeScreen> {
   DateTime _autoScrollPausedUntil = DateTime.fromMillisecondsSinceEpoch(0);
   bool _userInteracting = false;
   String _dailyDateKey = '';
+  String _loadedRegionSetting = '';
 
   static const List<YtmHomeChip> _defaultMoodChips = [
     YtmHomeChip(id: 'all', label: 'All'),
@@ -194,16 +268,20 @@ class _HomeScreenState extends State<HomeScreen> {
         unawaited(_loadOnlineSuggestions());
       }
       if (_heroSnapshot.length <= 1) return;
-      final nextIdx = (_carouselIndex + 1) % _heroSnapshot.length;
-      setState(() {
-        _heroDirection = 1;
-        _carouselIndex = nextIdx;
-      });
-      final player = context.read<PlayerProvider>();
-      final theme = context.read<ThemeProvider>();
-      if (player.currentTrack == null) {
-        unawaited(theme.applyAccentFromThumb(_heroSnapshot[nextIdx].thumb));
-      }
+      final activeId = context.read<PlayerProvider>().currentTrack?.id ?? '';
+      final visibleItems = _heroSnapshot
+          .where((it) => it.id != activeId)
+          .toList();
+      final items = visibleItems.isNotEmpty ? visibleItems : _heroSnapshot;
+      if (items.length <= 1) return;
+      final basePage = _heroPageCtrl?.hasClients == true
+          ? (_heroPageCtrl!.page?.round() ?? _heroVirtualPage)
+          : _heroVirtualPage;
+      _animateHeroToPage(
+        basePage + 1,
+        items,
+        duration: const Duration(milliseconds: 650),
+      );
     });
   }
 
@@ -229,14 +307,34 @@ class _HomeScreenState extends State<HomeScreen> {
     } else if (_ytmShelves.every((s) => s.songs.isEmpty && s.videos.isEmpty)) {
       _songFeed = YoutubeService.getInstantHomeFeed();
     }
+    _ytmShelves = _ytmShelves
+        .where((s) => !RegionService.isBlockedHomeShelfTitle(s.title))
+        .toList();
     _reshuffleMoodTiles();
     _startAutoScrollTimer();
     unawaited(_loadOnlineSuggestions());
   }
 
+  void _syncRegionIfChanged(String regionSetting) {
+    if (_loadedRegionSetting.isEmpty) {
+      _loadedRegionSetting = regionSetting;
+      return;
+    }
+    if (_loadedRegionSetting != regionSetting) {
+      _loadedRegionSetting = regionSetting;
+      _heroSnapshotKey = '';
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        unawaited(_loadOnlineSuggestions(reshuffleMoods: false, showSkeleton: true));
+      });
+    }
+  }
+
   @override
   void dispose() {
     _autoScrollTimer?.cancel();
+    _accentSyncTimer?.cancel();
+    _heroPageCtrl?.dispose();
     _scrollCtrl.removeListener(_onHomeScroll);
     _scrollCtrl.dispose();
     super.dispose();
@@ -349,14 +447,21 @@ class _HomeScreenState extends State<HomeScreen> {
     }
     try {
       final taste = _collectTasteSeeds();
+      final regionSetting = context.read<LibraryProvider>().contentRegion;
+      _loadedRegionSetting = regionSetting;
       final moodKey = _moodQueryKey(_activeMoodLabel);
       final results = await Future.wait([
-        _yt.getRichHomePage(moodParams: _activeMoodParams),
+        _yt.getRichHomePage(
+          moodParams: _activeMoodParams,
+          regionCode: regionSetting,
+        ),
         _yt.getHomeSuggestions(
           seeds: taste.seeds,
           artists: taste.artists,
           mood: moodKey,
           page: 0,
+          regionCode: regionSetting,
+          includeRegion: false,
         ),
       ]);
       if (!mounted || tok != _loadToken) return;
@@ -372,7 +477,9 @@ class _HomeScreenState extends State<HomeScreen> {
           _ytmChips = homeRes.chips;
         }
         if (homeRes.shelves.isNotEmpty) {
-          _ytmShelves = homeRes.shelves;
+          _ytmShelves = homeRes.shelves
+              .where((s) => !RegionService.isBlockedHomeShelfTitle(s.title))
+              .toList();
           _heroSnapshotKey = '';
         }
         if (homeRes.moodTiles.isNotEmpty) {
@@ -442,6 +549,7 @@ class _HomeScreenState extends State<HomeScreen> {
         artists: taste.artists,
         mood: 'all',
         page: _homeFeedPage++,
+        regionCode: library.contentRegion,
       );
       for (final list in moreSugg.values) {
         nextBatch.addAll(list);
@@ -554,31 +662,23 @@ class _HomeScreenState extends State<HomeScreen> {
     final activeId = player.currentTrack?.id ?? '';
     final isOffline = library.isOfflineFilter;
     final dayKey = _todayKey();
-    final bundleSig = _ytmShelves
-        .map(
-          (s) =>
-              '${s.playlists.isNotEmpty ? s.playlists.first.id : ''}:${s.albums.isNotEmpty ? s.albums.first.id : ''}',
-        )
-        .where((x) => x != ':')
-        .join(',');
     final key = isOffline
         ? '$dayKey:offline:${allTracks.length}'
-        : '$dayKey:music:${_activeMoodLabel.toLowerCase()}:$bundleSig:${allTracks.isEmpty ? 0 : 1}';
+        : '$dayKey:music:${_activeMoodLabel.toLowerCase()}:$_loadedRegionSetting:${_ytmShelves.length}:${_suggestedTracks.isNotEmpty ? 1 : 0}:${allTracks.isEmpty ? 0 : 1}';
 
     if (_heroSnapshotKey == key && _heroSnapshot.isNotEmpty) {
       final filtered = _heroSnapshot.where((it) => it.id != activeId).toList();
       if (filtered.isNotEmpty) return filtered;
-    }
-    if (_heroSnapshotKey != key) {
-      _carouselIndex = 0;
+      return _heroSnapshot;
     }
 
+    final previousIds = _heroSnapshot.map((it) => it.id).toSet();
+    final hidden = library.homeHiddenIds;
+    _carouselIndex = 0;
+    _heroPageResetPending = true;
+
     if (isOffline) {
-      final offlinePool = (activeId.isNotEmpty && allTracks.length > 1)
-          ? allTracks.where((t) => t.id != activeId).toList()
-          : allTracks;
-      final items = offlinePool
-          .take(8)
+      final candidates = allTracks
           .map(
             (t) => _HeroShowcaseItem(
               id: t.id,
@@ -592,24 +692,87 @@ class _HomeScreenState extends State<HomeScreen> {
             ),
           )
           .toList();
+      final items = HomeScreen.pickRandomHeroItems<_HeroShowcaseItem>(
+        candidates: candidates,
+        idOf: (it) => it.id,
+        thumbOf: (it) => it.thumb,
+        hiddenIds: hidden,
+        excludeId: activeId,
+        previousIds: previousIds,
+      );
       _heroSnapshotKey = key;
       _heroSnapshot = items;
       return items;
     }
 
-    final hidden = library.homeHiddenIds;
-    final seen = <String>{};
-    final collectionPicks = <_HeroShowcaseItem>[];
-    final trackPicks = <_HeroShowcaseItem>[];
+    final candidates = <_HeroShowcaseItem>[];
+    final topArtist = _topActivityArtist(library);
+    final defaultTag = (topArtist != null && topArtist.isNotEmpty)
+        ? 'DAILY MIX · INSPIRED BY ${topArtist.toUpperCase()}'
+        : 'YOUTUBE MUSIC · FEATURED';
+
+    for (final t in allTracks) {
+      candidates.add(
+        _HeroShowcaseItem(
+          id: t.id,
+          kind: t.type == 'video' ? 'video' : 'song',
+          tagline: defaultTag,
+          title: t.title,
+          subtitle:
+              '${t.artist}${(t.album?.isNotEmpty ?? false) ? ' · ${t.album}' : ''}',
+          thumb: t.thumb,
+          track: t,
+        ),
+      );
+    }
 
     for (final sh in _ytmShelves) {
       final shTag = sh.strapline.isNotEmpty
           ? sh.strapline.toUpperCase()
           : sh.title.toUpperCase();
-      for (final pl in sh.playlists.take(2)) {
-        if (pl.id.isEmpty || hidden.contains(pl.id) || !seen.add(pl.id))
-          continue;
-        collectionPicks.add(
+      for (final s in sh.songs) {
+        candidates.add(
+          _HeroShowcaseItem(
+            id: s.id,
+            kind: s.type == 'video' ? 'video' : 'song',
+            tagline: 'YOUTUBE MUSIC · $shTag',
+            title: s.title,
+            subtitle:
+                '${s.artist}${(s.album?.isNotEmpty ?? false) ? ' · ${s.album}' : ''}',
+            thumb: s.thumb,
+            track: s,
+          ),
+        );
+      }
+      for (final v in sh.videos) {
+        candidates.add(
+          _HeroShowcaseItem(
+            id: v.id,
+            kind: 'video',
+            tagline: 'YOUTUBE MUSIC · $shTag',
+            title: v.title,
+            subtitle: v.artist,
+            thumb: v.thumb,
+            track: v,
+          ),
+        );
+      }
+      for (final al in sh.albums) {
+        candidates.add(
+          _HeroShowcaseItem(
+            id: al.id,
+            kind: 'album',
+            tagline: 'YOUTUBE MUSIC · ${sh.title.toUpperCase()}',
+            title: al.title,
+            subtitle:
+                '${al.artist}${al.year.isNotEmpty ? ' · ${al.year}' : ' · Album'}',
+            thumb: al.thumb,
+            album: al,
+          ),
+        );
+      }
+      for (final pl in sh.playlists) {
+        candidates.add(
           _HeroShowcaseItem(
             id: pl.id,
             kind: 'playlist',
@@ -623,60 +786,131 @@ class _HomeScreenState extends State<HomeScreen> {
           ),
         );
       }
-      for (final al in sh.albums.take(2)) {
-        if (al.id.isEmpty || hidden.contains(al.id) || !seen.add(al.id))
-          continue;
-        collectionPicks.add(
-          _HeroShowcaseItem(
-            id: al.id,
-            kind: 'album',
-            tagline: 'YOUTUBE MUSIC · ${sh.title.toUpperCase()}',
-            title: al.title,
-            subtitle:
-                '${al.artist}${al.year.isNotEmpty ? ' · ${al.year}' : ' · Album'}',
-            thumb: al.thumb,
-            album: al,
-          ),
-        );
-      }
-      if (collectionPicks.length >= 5) break;
     }
 
-    final topArtist = _topActivityArtist(library);
-    final defaultTag = (topArtist != null && topArtist.isNotEmpty)
-        ? 'DAILY MIX · INSPIRED BY ${topArtist.toUpperCase()}'
-        : 'YOUTUBE MUSIC · QUICK PICK';
-
-    for (final t in allTracks) {
-      if (t.id.isEmpty ||
-          t.id == activeId ||
-          hidden.contains(t.id) ||
-          !seen.add(t.id))
-        continue;
-      trackPicks.add(
-        _HeroShowcaseItem(
-          id: t.id,
-          kind: t.type == 'video' ? 'video' : 'song',
-          tagline: defaultTag,
-          title: t.title,
-          subtitle:
-              '${t.artist}${(t.album?.isNotEmpty ?? false) ? ' · ${t.album}' : ''}',
-          thumb: t.thumb,
-          track: t,
-        ),
-      );
-      if (trackPicks.length >= 8) break;
-    }
-
-    final out = <_HeroShowcaseItem>[];
-    final maxLen = math.max(collectionPicks.length, trackPicks.length);
-    for (var i = 0; i < maxLen && out.length < 8; i++) {
-      if (i < collectionPicks.length) out.add(collectionPicks[i]);
-      if (out.length < 8 && i < trackPicks.length) out.add(trackPicks[i]);
-    }
+    final out = HomeScreen.pickRandomHeroItems<_HeroShowcaseItem>(
+      candidates: candidates,
+      idOf: (it) => it.id,
+      thumbOf: (it) => it.thumb,
+      hiddenIds: hidden,
+      excludeId: activeId,
+      previousIds: previousIds,
+    );
     _heroSnapshotKey = key;
     _heroSnapshot = out;
     return out;
+  }
+
+  void _ensureHeroPageController(int len) {
+    if (len <= 1) return;
+    if (_heroPageCtrl == null) {
+      _heroPageLen = len;
+      _heroPageBase = len * 500;
+      _carouselIndex = _carouselIndex.clamp(0, len - 1);
+      _heroVirtualPage = _heroPageBase + _carouselIndex;
+      _heroPageCtrl = PageController(initialPage: _heroVirtualPage);
+      _heroPageResetPending = false;
+      return;
+    }
+    if (len != _heroPageLen || _heroPageResetPending) {
+      _heroPageLen = len;
+      _heroPageBase = len * 500;
+      _carouselIndex = _carouselIndex.clamp(0, len - 1);
+      _heroVirtualPage = _heroPageBase + _carouselIndex;
+      _heroPageResetPending = false;
+      _heroAnimating = false;
+      final target = _heroVirtualPage;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        final ctrl = _heroPageCtrl;
+        if (ctrl != null && ctrl.hasClients && ctrl.page?.round() != target) {
+          ctrl.jumpToPage(target);
+        }
+      });
+    }
+  }
+
+  void _scheduleHeroAccentSync(List<_HeroShowcaseItem> items, int idx) {
+    _accentSyncTimer?.cancel();
+    if (items.isEmpty || idx < 0 || idx >= items.length) return;
+    final thumb = items[idx].thumb;
+    _accentSyncTimer = Timer(const Duration(milliseconds: 180), () {
+      if (!mounted) return;
+      final player = context.read<PlayerProvider>();
+      final theme = context.read<ThemeProvider>();
+      if (player.currentTrack == null) {
+        unawaited(theme.applyAccentFromThumb(thumb));
+      }
+    });
+  }
+
+  void _precacheHeroNeighbors(List<_HeroShowcaseItem> items, int currentIdx) {
+    if (items.isEmpty || !mounted) return;
+    if (_precachedHeroUrls.length > 48) {
+      _precachedHeroUrls.clear();
+    }
+    final len = items.length;
+    final indices = <int>{
+      currentIdx,
+      (currentIdx + 1) % len,
+      (currentIdx + 2) % len,
+      (currentIdx - 1 + len) % len,
+    };
+    final toWarm = <String>[];
+    for (final idx in indices) {
+      final url = items[idx].thumb.trim();
+      if (url.isNotEmpty && _precachedHeroUrls.add(url)) {
+        toWarm.add(url);
+      }
+    }
+    if (toWarm.isEmpty) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final heroWidth = MediaQuery.sizeOf(context).width;
+      for (final url in toWarm) {
+        unawaited(ThumbImage.precache(context, url, width: heroWidth));
+      }
+    });
+  }
+
+  void _animateHeroToPage(
+    int targetVirtualPage,
+    List<_HeroShowcaseItem> items, {
+    Duration? duration,
+  }) {
+    final len = items.length;
+    if (len <= 1) return;
+    final nextIdx = ((targetVirtualPage % len) + len) % len;
+    final dir = targetVirtualPage >= _heroVirtualPage ? 1 : -1;
+    _heroVirtualPage = targetVirtualPage;
+    if (mounted && (nextIdx != _carouselIndex || dir != _heroDirection)) {
+      setState(() {
+        _heroDirection = dir;
+        _carouselIndex = nextIdx;
+      });
+    }
+    _precacheHeroNeighbors(items, nextIdx);
+    final ctrl = _heroPageCtrl;
+    if (ctrl == null || !ctrl.hasClients) {
+      _scheduleHeroAccentSync(items, nextIdx);
+      return;
+    }
+    _accentSyncTimer?.cancel();
+    _heroAnimating = true;
+    unawaited(
+      ctrl
+          .animateToPage(
+            targetVirtualPage,
+            duration: duration ?? const Duration(milliseconds: 620),
+            curve: Curves.easeInOutCubic,
+          )
+          .whenComplete(() {
+            _heroAnimating = false;
+            if (mounted) {
+              _scheduleHeroAccentSync(items, _carouselIndex);
+            }
+          }),
+    );
   }
 
   void _stepHeroShowcase(
@@ -685,16 +919,16 @@ class _HomeScreenState extends State<HomeScreen> {
     ThemeProvider theme,
     PlayerProvider player,
   ) {
-    if (items.isEmpty) return;
+    if (items.length <= 1) return;
     _pauseAutoScroll();
-    final next = (_carouselIndex + delta + items.length) % items.length;
-    setState(() {
-      _heroDirection = delta < 0 ? -1 : 1;
-      _carouselIndex = next;
-    });
-    if (player.currentTrack == null) {
-      unawaited(theme.applyAccentFromThumb(items[next].thumb));
-    }
+    final basePage = _heroPageCtrl?.hasClients == true
+        ? (_heroPageCtrl!.page?.round() ?? _heroVirtualPage)
+        : _heroVirtualPage;
+    _animateHeroToPage(
+      basePage + delta,
+      items,
+      duration: const Duration(milliseconds: 520),
+    );
   }
 
   void _selectHeroShowcaseIndex(
@@ -703,15 +937,19 @@ class _HomeScreenState extends State<HomeScreen> {
     ThemeProvider theme,
     PlayerProvider player,
   ) {
-    if (idx < 0 || idx >= items.length) return;
+    if (idx < 0 || idx >= items.length || idx == _carouselIndex) return;
     _pauseAutoScroll();
-    setState(() {
-      _heroDirection = idx < _carouselIndex ? -1 : 1;
-      _carouselIndex = idx;
-    });
-    if (player.currentTrack == null) {
-      unawaited(theme.applyAccentFromThumb(items[idx].thumb));
-    }
+    final len = items.length;
+    var delta = (idx - _carouselIndex) % len;
+    if (delta > len / 2) delta -= len;
+    if (delta < -len / 2) delta += len;
+    final basePage = _heroPageCtrl?.hasClients == true
+        ? (_heroPageCtrl!.page?.round() ?? _heroVirtualPage)
+        : _heroVirtualPage;
+    final dur = Duration(
+      milliseconds: 460 + math.min(delta.abs() - 1, 3) * 60,
+    );
+    _animateHeroToPage(basePage + delta, items, duration: dur);
   }
 
   Future<void> _playHeroShowcaseItem(
@@ -781,6 +1019,7 @@ class _HomeScreenState extends State<HomeScreen> {
     context.select<PlayerProvider, String?>((p) => p.currentTrack?.id);
     final player = context.read<PlayerProvider>();
     final library = context.watch<LibraryProvider>();
+    _syncRegionIfChanged(library.contentRegion);
     final downloadSvc = DownloadService();
 
     final tracks = _buildTracksList(library);
@@ -1212,7 +1451,9 @@ class _HomeScreenState extends State<HomeScreen> {
     final isOffline = library.isOfflineFilter;
     final activeShelves = isOffline
         ? _buildOfflineShelves(library)
-        : _ytmShelves;
+        : _ytmShelves
+            .where((s) => !RegionService.isBlockedHomeShelfTitle(s.title))
+            .toList();
 
     // Identify Quick Picks shelf vs Discovery Carousels
     YtmHomeShelf? qpShelf;
@@ -1531,10 +1772,55 @@ class _HomeScreenState extends State<HomeScreen> {
                     fontWeight: FontWeight.w600,
                   ),
                 ),
-                onTap: () {
+                onTap: () async {
                   Navigator.pop(ctx);
+                  final messenger = ScaffoldMessenger.of(context);
+                  if (item.kind == 'album') {
+                    final al = await _yt.getAlbum(item.id);
+                    if (al != null && al.tracks.isNotEmpty) {
+                      player.playNextTracksInQueue(al.tracks);
+                      if (mounted) {
+                        messenger.showSnackBar(
+                          SnackBar(
+                            content: Text('Playing next: ${item.title}'),
+                          ),
+                        );
+                      }
+                    } else if (mounted) {
+                      messenger.showSnackBar(
+                        SnackBar(
+                          content: Text(
+                            'Could not load tracks for ${item.title}',
+                          ),
+                        ),
+                      );
+                    }
+                    return;
+                  }
+                  if (item.kind == 'playlist') {
+                    final pl = await _yt.getYtPlaylist(item.id);
+                    if (pl != null && pl.tracks.isNotEmpty) {
+                      player.playNextTracksInQueue(pl.tracks);
+                      if (mounted) {
+                        messenger.showSnackBar(
+                          SnackBar(
+                            content: Text('Playing next: ${item.title}'),
+                          ),
+                        );
+                      }
+                    } else if (mounted) {
+                      messenger.showSnackBar(
+                        SnackBar(
+                          content: Text(
+                            'Could not load tracks for ${item.title}',
+                          ),
+                        ),
+                      );
+                    }
+                    return;
+                  }
                   player.playNextInQueue(item.toTrack());
-                  ScaffoldMessenger.of(context).showSnackBar(
+                  messenger.showSnackBar(
                     SnackBar(content: Text('Playing next: ${item.title}')),
                   );
                 },
@@ -2676,6 +2962,37 @@ class _HomeScreenState extends State<HomeScreen> {
                       ],
                     ),
                   ),
+                  if (shelf.id.startsWith('region:'))
+                    Padding(
+                      padding: const EdgeInsets.only(right: 6),
+                      child: OutlinedButton.icon(
+                        key: const ValueKey('home_region_chip'),
+                        style: OutlinedButton.styleFrom(
+                          foregroundColor: AppTheme.textPrimary(isLight),
+                          side: BorderSide(color: AppTheme.borderSubtle(isLight)),
+                          padding: const EdgeInsets.symmetric(horizontal: 9),
+                          minimumSize: const Size(0, 28),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(999),
+                          ),
+                        ),
+                        onPressed: () => showRegionPickerSheet(
+                          context,
+                          accent: accent,
+                          isLight: isLight,
+                        ),
+                        icon: const Icon(Icons.public_rounded, size: 13),
+                        label: Text(
+                          library.resolvedRegion.code == 'GLOBAL'
+                              ? 'Global'
+                              : library.resolvedRegion.code,
+                          style: const TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      ),
+                    ),
                   if (playable.isNotEmpty)
                     OutlinedButton(
                       style: OutlinedButton.styleFrom(
@@ -2959,6 +3276,15 @@ class _HomeScreenState extends State<HomeScreen> {
                             ? 'Offline · Music/My Music'
                             : 'You may also like',
                       ),
+                      onLongPress: () {
+                        HapticFeedback.lightImpact();
+                        showTrackContextSheet(
+                          context,
+                          t,
+                          onOpenAlbum: widget.onOpenAlbum,
+                          onOpenArtist: widget.onOpenArtist,
+                        );
+                      },
                       child: Container(
                         padding: const EdgeInsets.all(10),
                         decoration: BoxDecoration(
@@ -3256,6 +3582,28 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
+  Widget _buildHeroArtSlide(_HeroShowcaseItem? item, Color accent) {
+    if (item != null && item.thumb.isNotEmpty) {
+      return ThumbImage(
+        key: ValueKey('hero_art_${item.id}_${item.thumb}'),
+        url: item.thumb,
+        size: 512,
+        preferMaxRes: true,
+        cropLetterbox: false,
+      );
+    }
+    return Container(
+      key: const ValueKey('hero_art_fallback'),
+      decoration: BoxDecoration(
+        gradient: LinearGradient(
+          colors: [accent.withValues(alpha: 0.45), AppTheme.bg],
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+        ),
+      ),
+    );
+  }
+
   Widget _buildHeroBanner({
     required BuildContext context,
     required ThemeProvider theme,
@@ -3267,8 +3615,9 @@ class _HomeScreenState extends State<HomeScreen> {
     required Color contrastInk,
     required double topPad,
   }) {
-    final heroHeight =
-        math.max(368.0, MediaQuery.sizeOf(context).height * 0.44) + topPad;
+    final screenSize = MediaQuery.sizeOf(context);
+    final heroHeight = math.max(368.0, screenSize.height * 0.44) + topPad;
+    final heroWidth = screenSize.width;
     final tagline =
         item?.tagline ??
         (library.isOfflineFilter
@@ -3279,78 +3628,106 @@ class _HomeScreenState extends State<HomeScreen> {
         : (item?.kind == 'album' ? 'PLAY ALBUM' : 'PLAY NOW');
     final isCollection = item?.kind == 'playlist' || item?.kind == 'album';
 
+    _ensureHeroPageController(items.length);
+    if (items.isNotEmpty) {
+      _precacheHeroNeighbors(items, _carouselIndex);
+    }
+
     return RepaintBoundary(
-      child: GestureDetector(
-        behavior: HitTestBehavior.translucent,
-        onHorizontalDragStart: (_) {
-          _userInteracting = true;
-          _pauseAutoScroll();
-        },
-        onHorizontalDragEnd: (details) {
-          _userInteracting = false;
-          final vx = details.primaryVelocity ?? 0;
-          if (vx.abs() >= 180 && items.length > 1) {
-            _stepHeroShowcase(vx < 0 ? 1 : -1, items, theme, player);
-          }
-        },
-        child: SizedBox(
-          key: const Key('home_hero_banner'),
-          width: double.infinity,
-          height: heroHeight,
-          child: Stack(
-            fit: StackFit.expand,
-            children: [
-              AnimatedSwitcher(
-                duration: const Duration(milliseconds: 360),
-                switchInCurve: Curves.easeOutQuart,
-                switchOutCurve: Curves.easeInQuart,
-                transitionBuilder: (child, animation) {
-                  return FadeTransition(
-                    opacity: animation,
-                    child: SlideTransition(
-                      position: Tween<Offset>(
-                        begin: Offset(_heroDirection * 0.035, 0.012),
-                        end: Offset.zero,
-                      ).animate(animation),
-                      child: ScaleTransition(
-                        scale: Tween<double>(
-                          begin: 1.035,
-                          end: 1,
-                        ).animate(animation),
-                        child: RepaintBoundary(child: child),
-                      ),
-                    ),
-                  );
+      child: SizedBox(
+        key: const Key('home_hero_banner'),
+        width: double.infinity,
+        height: heroHeight,
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            if (items.length <= 1)
+              _buildHeroArtSlide(item, accent)
+            else
+              NotificationListener<ScrollNotification>(
+                onNotification: (n) {
+                  if (n is ScrollStartNotification && n.dragDetails != null) {
+                    _heroAnimating = false;
+                    _userInteracting = true;
+                    _pauseAutoScroll();
+                    _accentSyncTimer?.cancel();
+                  } else if (n is ScrollEndNotification) {
+                    _userInteracting = false;
+                    final ctrl = _heroPageCtrl;
+                    if (ctrl != null && ctrl.hasClients && items.length > 1) {
+                      final settled = ctrl.page?.round() ?? _heroVirtualPage;
+                      final len = items.length;
+                      if (settled < len * 20 || settled > len * 980) {
+                        final recentered = _heroPageBase + _carouselIndex;
+                        _heroVirtualPage = recentered;
+                        WidgetsBinding.instance.addPostFrameCallback((_) {
+                          if (mounted && ctrl.hasClients) {
+                            ctrl.jumpToPage(recentered);
+                          }
+                        });
+                      } else {
+                        _heroVirtualPage = settled;
+                      }
+                    }
+                    _scheduleHeroAccentSync(items, _carouselIndex);
+                  }
+                  return false;
                 },
-                layoutBuilder: (currentChild, previousChildren) => Stack(
-                  fit: StackFit.expand,
-                  children: [...previousChildren, ?currentChild],
-                ),
-                child: (item != null && item.thumb.isNotEmpty)
-                    ? ThumbImage(
-                        key: ValueKey('hero_art_${item.id}_${item.thumb}'),
-                        url: item.thumb,
-                        size: 512,
-                        preferMaxRes: true,
-                        cropLetterbox: false,
-                      )
-                    : Container(
-                        key: const ValueKey('hero_art_fallback'),
-                        decoration: BoxDecoration(
-                          gradient: LinearGradient(
-                            colors: [
-                              accent.withValues(alpha: 0.45),
-                              AppTheme.bg,
-                            ],
-                            begin: Alignment.topCenter,
-                            end: Alignment.bottomCenter,
-                          ),
+                child: PageView.builder(
+                  controller: _heroPageCtrl,
+                  allowImplicitScrolling: true,
+                  physics: const BouncingScrollPhysics(
+                    parent: PageScrollPhysics(),
+                  ),
+                  onPageChanged: (page) {
+                    if (_heroAnimating || items.length <= 1) return;
+                    final len = items.length;
+                    final nextIdx = ((page % len) + len) % len;
+                    final dir = page >= _heroVirtualPage ? 1 : -1;
+                    _heroVirtualPage = page;
+                    if (nextIdx != _carouselIndex && mounted) {
+                      setState(() {
+                        _heroDirection = dir;
+                        _carouselIndex = nextIdx;
+                      });
+                    }
+                    _precacheHeroNeighbors(items, nextIdx);
+                  },
+                  itemBuilder: (_, page) {
+                    final len = items.length;
+                    final slideIdx = ((page % len) + len) % len;
+                    final slideItem = items[slideIdx];
+                    final ctrl = _heroPageCtrl!;
+                    return ClipRect(
+                      child: RepaintBoundary(
+                        child: AnimatedBuilder(
+                          animation: ctrl,
+                          builder: (_, child) {
+                            double delta = 0;
+                            if (ctrl.position.haveDimensions) {
+                              final current =
+                                  ctrl.page ?? _heroVirtualPage.toDouble();
+                              delta = (current - page).clamp(-1.0, 1.0);
+                            }
+                            return Transform.translate(
+                              offset: Offset(delta * heroWidth * 0.25, 0),
+                              child: Transform.scale(
+                                scale: 1.0 + delta.abs() * 0.035,
+                                child: child,
+                              ),
+                            );
+                          },
+                          child: _buildHeroArtSlide(slideItem, accent),
                         ),
                       ),
+                    );
+                  },
+                ),
               ),
 
-              // Smooth bottom darkened scrim + showcase glow
-              AnimatedContainer(
+            // Smooth bottom darkened scrim + showcase glow (let drags pass through to PageView)
+            IgnorePointer(
+              child: AnimatedContainer(
                 duration: AppTheme.themeTransitionDuration,
                 curve: Curves.easeOutCubic,
                 decoration: BoxDecoration(
@@ -3367,6 +3744,7 @@ class _HomeScreenState extends State<HomeScreen> {
                   ),
                 ),
               ),
+            ),
 
               // Top Overlaid Header: My Music wordmark + Music/Offline pills | Dark/Light + Settings
               Positioned(
@@ -3488,22 +3866,23 @@ class _HomeScreenState extends State<HomeScreen> {
                   mainAxisSize: MainAxisSize.min,
                   children: [
                     AnimatedSwitcher(
-                      duration: const Duration(milliseconds: 260),
-                      switchInCurve: Curves.easeOutQuart,
-                      switchOutCurve: Curves.easeInQuart,
+                      duration: const Duration(milliseconds: 340),
+                      switchInCurve: Curves.easeOutCubic,
+                      switchOutCurve: Curves.easeInCubic,
                       transitionBuilder: (child, animation) {
-                        final eased = CurvedAnimation(
-                          parent: animation,
-                          curve: Curves.easeOutQuart,
-                          reverseCurve: Curves.easeInQuart,
-                        );
+                        final isIncoming =
+                            child.key ==
+                            ValueKey('hero_meta_${item?.id ?? 'default'}');
+                        final offsetBegin = isIncoming
+                            ? Offset(_heroDirection * 0.04, 0)
+                            : Offset(-_heroDirection * 0.04, 0);
                         return FadeTransition(
-                          opacity: eased,
+                          opacity: animation,
                           child: SlideTransition(
                             position: Tween<Offset>(
-                              begin: Offset(_heroDirection * 0.035, 0),
+                              begin: offsetBegin,
                               end: Offset.zero,
-                            ).animate(eased),
+                            ).animate(animation),
                             child: child,
                           ),
                         );
@@ -3713,8 +4092,9 @@ class _HomeScreenState extends State<HomeScreen> {
                                         ),
                                         child: AnimatedContainer(
                                           duration: const Duration(
-                                            milliseconds: 240,
+                                            milliseconds: 260,
                                           ),
+                                          curve: Curves.easeOutCubic,
                                           margin: const EdgeInsets.symmetric(
                                             horizontal: 1.5,
                                           ),
@@ -3777,8 +4157,7 @@ class _HomeScreenState extends State<HomeScreen> {
             ],
           ),
         ),
-      ),
-    );
+      );
   }
 
   Widget _topFilterPill({

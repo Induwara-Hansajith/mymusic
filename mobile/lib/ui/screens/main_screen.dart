@@ -279,6 +279,7 @@ class _MainScreenState extends State<MainScreen> {
     final trimmed = q.trim();
     if (trimmed.isEmpty) return;
     _searchCtrl.text = trimmed;
+    _searchFocus.unfocus();
     context.read<SearchProvider>().executeSearch(trimmed);
   }
 
@@ -516,26 +517,7 @@ class _MainScreenState extends State<MainScreen> {
                 ),
               ),
 
-              // Floating Bottom Overlays: MiniPlayer Capsule + 3-Tab Bar + Detached Search Circle
-              Positioned(
-                left: 0,
-                right: 0,
-                bottom: 0,
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    const MiniPlayer(includeBottomSafeArea: false),
-                    const SizedBox(height: 6),
-                    _buildBottomAppleBar(
-                      accent: accent,
-                      isLight: isLight,
-                      hasOverlay: overlay != null,
-                    ),
-                  ],
-                ),
-              ),
-
-              // Full-Screen Frosted Search Overlay
+              // Full-Screen Frosted Search Overlay (below MiniPlayer & bottom dock)
               Positioned.fill(
                 child: AnimatedSwitcher(
                   duration: const Duration(milliseconds: 220),
@@ -550,6 +532,25 @@ class _MainScreenState extends State<MainScreen> {
                           ),
                         )
                       : const SizedBox.shrink(key: ValueKey('search_ov_closed')),
+                ),
+              ),
+
+              // Floating Bottom Overlays: MiniPlayer Capsule + 3-Tab Bar + Detached Search Circle
+              Positioned(
+                left: 0,
+                right: 0,
+                bottom: 0,
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const MiniPlayer(includeBottomSafeArea: false),
+                    const SizedBox(height: 6),
+                    _buildBottomAppleBar(
+                      accent: accent,
+                      isLight: isLight,
+                      hasOverlay: overlay != null || _searchOverlayOpen,
+                    ),
+                  ],
                 ),
               ),
             ],
@@ -625,26 +626,47 @@ class _MainScreenState extends State<MainScreen> {
     final searchCircle = GestureDetector(
       key: const Key('detached_search_button'),
       onTap: _openSearchOverlay,
-      child: AppTheme.liquidGlassSurface(
-        borderRadius: 999,
-        isLight: isLight,
-        tint: isLight
-            ? AppTheme.lightPlayerbarBg.withValues(alpha: 0.94)
-            : AppTheme.playerbarBg.withValues(alpha: 0.92),
-        glowColor: accent,
-        strong: true,
-        elevated: true,
-        enableBlur: false,
-        child: SizedBox(
-          width: 58,
-          height: 58,
-          child: Icon(
-            Icons.search_rounded,
-            color: _searchOverlayOpen ? contrastInk : AppTheme.textPrimary(isLight),
-            size: 24,
-          ),
-        ),
-      ),
+      child: _searchOverlayOpen
+          ? Container(
+              width: 58,
+              height: 58,
+              decoration: BoxDecoration(
+                color: accent,
+                shape: BoxShape.circle,
+                boxShadow: [
+                  BoxShadow(
+                    color: accent.withValues(alpha: isLight ? 0.30 : 0.42),
+                    blurRadius: 18,
+                    offset: const Offset(0, 6),
+                  ),
+                ],
+              ),
+              child: Icon(
+                Icons.search_rounded,
+                color: contrastInk,
+                size: 24,
+              ),
+            )
+          : AppTheme.liquidGlassSurface(
+              borderRadius: 999,
+              isLight: isLight,
+              tint: isLight
+                  ? AppTheme.lightPlayerbarBg.withValues(alpha: 0.94)
+                  : AppTheme.playerbarBg.withValues(alpha: 0.92),
+              glowColor: accent,
+              strong: true,
+              elevated: true,
+              enableBlur: false,
+              child: SizedBox(
+                width: 58,
+                height: 58,
+                child: Icon(
+                  Icons.search_rounded,
+                  color: AppTheme.textPrimary(isLight),
+                  size: 24,
+                ),
+              ),
+            ),
     );
 
     return RepaintBoundary(
@@ -693,9 +715,15 @@ class _MainScreenState extends State<MainScreen> {
         .take(4)
         .toList();
 
+    final bottomPad = MediaQuery.paddingOf(context).bottom;
+    final keyboardInset = MediaQuery.viewInsetsOf(context).bottom;
+    final searchBottomPad =
+        keyboardInset > 0 ? keyboardInset + 24 : 148 + bottomPad;
+
     Widget content = Material(
       color: (isLight ? AppTheme.lightBg : AppTheme.bg).withValues(alpha: 0.95),
       child: SafeArea(
+        bottom: false,
         child: Column(
           children: [
             Padding(
@@ -879,6 +907,7 @@ class _MainScreenState extends State<MainScreen> {
                 onOpenAlbum: (id) => _go('album', id: id),
                 onOpenArtist: (id, name) => _go('artist', id: id, extra: name),
                 onOpenYtPlaylist: (id) => _go('ytplaylist', id: id),
+                bottomPadding: searchBottomPad,
               ),
             ),
           ],

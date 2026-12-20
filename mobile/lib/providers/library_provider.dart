@@ -6,6 +6,8 @@ import '../models/ytm_models.dart';
 import '../services/storage_service.dart';
 import '../services/auth_sync_service.dart';
 import '../services/audio_player_service.dart';
+import '../services/region_service.dart';
+import '../services/youtube_service.dart';
 
 class LibraryProvider extends ChangeNotifier {
   final StorageService _storage = StorageService();
@@ -22,6 +24,7 @@ class LibraryProvider extends ChangeNotifier {
   Map<String, dynamic> _playStats = {};
   bool _lowResourceMode = false;
   String _contentFilter = 'music';
+  String _contentRegion = 'auto';
 
   LibraryProvider() {
     load();
@@ -41,6 +44,8 @@ class LibraryProvider extends ChangeNotifier {
   bool get lowResourceMode => _lowResourceMode;
   String get contentFilter => _contentFilter;
   bool get isOfflineFilter => _contentFilter == 'offline';
+  String get contentRegion => _contentRegion;
+  MusicRegion get resolvedRegion => RegionService.resolveRegion(_contentRegion);
 
   int get totalOfflineBytes {
     int sum = 0;
@@ -67,6 +72,8 @@ class LibraryProvider extends ChangeNotifier {
     final settings = _storage.getSettingsMap();
     final cf = settings['contentFilter'];
     _contentFilter = cf == 'offline' ? 'offline' : 'music';
+    _contentRegion = RegionService.normalizeSetting(settings['contentRegion']);
+    YoutubeService().setRegionSetting(_contentRegion);
     _speedDialPins = (settings['speedDialPins'] as List? ?? [])
         .whereType<Map>()
         .map((m) => SpeedDialItem.fromJson(Map<String, dynamic>.from(m)))
@@ -225,6 +232,16 @@ class LibraryProvider extends ChangeNotifier {
     _contentFilter = next;
     await _storage.patchSettings({'contentFilter': next});
     notifyListeners();
+  }
+
+  Future<void> setContentRegion(String region) async {
+    final next = RegionService.normalizeSetting(region);
+    if (_contentRegion == next) return;
+    _contentRegion = next;
+    YoutubeService().setRegionSetting(next);
+    await _storage.patchSettings({'contentRegion': next});
+    notifyListeners();
+    AuthSyncService().scheduleAutoPush();
   }
 
   Future<void> setLowResourceMode(bool value) async {

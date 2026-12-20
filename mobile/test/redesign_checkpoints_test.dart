@@ -72,13 +72,21 @@ void main() {
       expect(heroFinder, findsOneWidget);
       final heroRect = tester.getRect(heroFinder);
       expect(heroRect.height, greaterThanOrEqualTo(360.0));
-      expect(
-        find.descendant(
-          of: find.byType(HomeScreen),
-          matching: find.byType(PageView),
-        ),
-        findsNothing,
+      final allHomePageViews = find.descendant(
+        of: find.byType(HomeScreen),
+        matching: find.byType(PageView),
       );
+      final heroPageViews = find.descendant(
+        of: heroFinder,
+        matching: find.byType(PageView),
+      );
+      expect(allHomePageViews.evaluate().length, heroPageViews.evaluate().length);
+      for (final el in heroPageViews.evaluate()) {
+        expect(
+          tester.getRect(find.byElementPredicate((e) => e == el)).top,
+          lessThan(heroRect.bottom),
+        );
+      }
       expect(find.byKey(const Key('hero_inline_nav')), findsOneWidget);
       expect(find.byKey(const Key('hero_play_button')), findsOneWidget);
       expect(
@@ -465,17 +473,24 @@ void main() {
       );
 
       // Enlarged hero banner height >= 360px with no scroll strip underneath
-      final heroRect = tester.getRect(
-        find.byKey(const Key('home_hero_banner')),
-      );
+      final heroFinder = find.byKey(const Key('home_hero_banner'));
+      final heroRect = tester.getRect(heroFinder);
       expect(heroRect.height, greaterThanOrEqualTo(360.0));
-      expect(
-        find.descendant(
-          of: find.byType(HomeScreen),
-          matching: find.byType(PageView),
-        ),
-        findsNothing,
+      final allHomePageViews = find.descendant(
+        of: find.byType(HomeScreen),
+        matching: find.byType(PageView),
       );
+      final heroPageViews = find.descendant(
+        of: heroFinder,
+        matching: find.byType(PageView),
+      );
+      expect(allHomePageViews.evaluate().length, heroPageViews.evaluate().length);
+      for (final el in heroPageViews.evaluate()) {
+        expect(
+          tester.getRect(find.byElementPredicate((e) => e == el)).top,
+          lessThan(heroRect.bottom),
+        );
+      }
 
       // Settings icon button on Home opens SettingsScreen cleanly
       final settingsBtn = find.byKey(const Key('home_settings_button'));

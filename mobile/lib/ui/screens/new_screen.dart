@@ -8,6 +8,7 @@ import '../../models/ytm_models.dart';
 import '../../providers/library_provider.dart';
 import '../../providers/player_provider.dart';
 import '../../providers/theme_provider.dart';
+import '../../services/region_service.dart';
 import '../../services/storage_service.dart';
 import '../../services/youtube_service.dart';
 import '../theme.dart';
@@ -46,6 +47,7 @@ class _NewScreenState extends State<NewScreen> {
   List<Track> _personalizedTracks = [];
   final Set<String> _seenContinuations = {};
   Map<String, List<Track>> _moodFeed = {};
+  String _loadedRegionSetting = '';
 
   static const List<(String, String)> _moods = [
     ('all', 'For You'),
@@ -60,9 +62,25 @@ class _NewScreenState extends State<NewScreen> {
   void initState() {
     super.initState();
     _scrollCtrl.addListener(_onScroll);
-    _shelves = _storage.getCachedHomeShelves();
+    _shelves = _storage.getCachedHomeShelves()
+        .where((s) => !RegionService.isBlockedHomeShelfTitle(s.title))
+        .toList();
     _moodFeed = YoutubeService.getInstantHomeFeed();
     unawaited(_load());
+  }
+
+  void _syncRegionIfChanged(String regionSetting) {
+    if (_loadedRegionSetting.isEmpty) {
+      _loadedRegionSetting = regionSetting;
+      return;
+    }
+    if (_loadedRegionSetting != regionSetting) {
+      _loadedRegionSetting = regionSetting;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        unawaited(_load());
+      });
+    }
   }
 
   @override
@@ -116,6 +134,7 @@ class _NewScreenState extends State<NewScreen> {
     final out = <YtmHomeShelf>[];
 
     for (final shelf in incoming) {
+      if (RegionService.isBlockedHomeShelfTitle(shelf.title)) continue;
       final titleKey = shelf.title.trim().toLowerCase();
       final titleCount = (titleCounts[titleKey] ?? 0) + 1;
       titleCounts[titleKey] = titleCount;
@@ -227,7 +246,10 @@ class _NewScreenState extends State<NewScreen> {
   Future<void> _load() async {
     final generation = ++_loadGeneration;
     final mood = _selectedMood;
-    final taste = _tasteSeeds(context.read<LibraryProvider>());
+    final library = context.read<LibraryProvider>();
+    final regionSetting = library.contentRegion;
+    _loadedRegionSetting = regionSetting;
+    final taste = _tasteSeeds(library);
     setState(() {
       _loading = true;
       _hasMore = true;
@@ -240,14 +262,23 @@ class _NewScreenState extends State<NewScreen> {
     unawaited(_loadPersonalized(generation, taste));
     try {
       if (mood == 'all') {
-        final page = await _yt.getYtmHomePage();
+        final results = await Future.wait([
+          _yt.getYtmHomePage(),
+          _yt.getRegionalSuggestionsShelf(regionCode: regionSetting),
+        ]);
         if (!mounted || generation != _loadGeneration) return;
-        var shelves = page.shelves;
+        final page = results[0] as YtmHomePage;
+        final regionShelf = results[1] as YtmHomeShelf?;
+        var shelves = <YtmHomeShelf>[
+          if (regionShelf != null && !regionShelf.isEmpty) regionShelf,
+          ...page.shelves,
+        ];
         if (shelves.isEmpty) {
           final fallback = await _yt.getHomeSuggestions(
             seeds: taste,
             mood: 'all',
             page: 0,
+            regionCode: regionSetting,
           );
           if (!mounted || generation != _loadGeneration) return;
           shelves = fallback.entries
@@ -272,6 +303,7 @@ class _NewScreenState extends State<NewScreen> {
           seeds: taste,
           mood: mood,
           page: 0,
+          regionCode: regionSetting,
         );
         if (!mounted || generation != _loadGeneration) return;
         final personalIds = _personalizedTracks
@@ -334,6 +366,7 @@ class _NewScreenState extends State<NewScreen> {
             artists: recentArtists,
             mood: 'all',
             page: _page++,
+            regionCode: library.contentRegion,
           );
           if (!mounted || generation != _loadGeneration) return;
           final shelves = res.entries
@@ -353,6 +386,7 @@ class _NewScreenState extends State<NewScreen> {
           artists: recentArtists,
           mood: mood,
           page: _page++,
+          regionCode: library.contentRegion,
         );
         if (!mounted || generation != _loadGeneration) return;
         final seen = _shownTrackIds();
@@ -525,6 +559,7 @@ class _NewScreenState extends State<NewScreen> {
   Widget build(BuildContext context) {
     final theme = context.watch<ThemeProvider>();
     final library = context.watch<LibraryProvider>();
+    _syncRegionIfChanged(library.contentRegion);
     final player = context.read<PlayerProvider>();
     final isLight = theme.isLightMode;
     final accent = theme.accent;

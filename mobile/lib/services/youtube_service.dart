@@ -432,8 +432,18 @@ class YoutubeService {
     continuation: continuation,
     browseParams: browseParams,
   );
-  Future<YtmHomePage> getRichHomePage({String? moodParams}) =>
-      _innertube.getRichHome(moodParams: moodParams);
+  void setRegionSetting(String setting) => _innertube.setRegionSetting(setting);
+  Future<YtmHomeShelf?> getRegionalSuggestionsShelf({
+    String? regionCode,
+    int page = 0,
+    int limit = 18,
+  }) => _innertube.getRegionalSuggestionsShelf(
+    regionCode: regionCode,
+    page: page,
+    limit: limit,
+  );
+  Future<YtmHomePage> getRichHomePage({String? moodParams, String? regionCode}) =>
+      _innertube.getRichHome(moodParams: moodParams, regionCode: regionCode);
   Future<YtmHomeShelf?> browseHomeShelfMore({
     required String browseId,
     String? params,
@@ -485,6 +495,8 @@ class YoutubeService {
     List<String> artists = const [],
     String mood = 'all',
     int page = 0,
+    String? regionCode,
+    bool includeRegion = true,
   }) async {
     final out = <String, List<Track>>{};
     final saavn = SaavnService();
@@ -507,6 +519,18 @@ class YoutubeService {
           if (rel.isNotEmpty) {
             out['Similar to ${seed.title}'] = rel.take(10).toList();
           }
+        }
+      }
+
+      if (cleanMood == 'all' && includeRegion) {
+        final regionShelf = await _innertube
+            .getRegionalSuggestionsShelf(regionCode: regionCode, page: page, limit: 12)
+            .timeout(
+              const Duration(seconds: 5),
+              onTimeout: () => null,
+            );
+        if (regionShelf != null && regionShelf.songs.isNotEmpty) {
+          out[regionShelf.title] = regionShelf.songs;
         }
       }
 
@@ -1464,6 +1488,11 @@ class YoutubeService {
     } catch (_) {
       return false;
     }
+  }
+
+  void clearMissCooldown(String trackId) {
+    final cleanId = trackId.replaceFirst('yt:', '');
+    _formatMissUntil.remove(cleanId);
   }
 
   void invalidateStream(String trackId) {

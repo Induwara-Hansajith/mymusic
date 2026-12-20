@@ -18,6 +18,7 @@ import '../theme.dart';
 import '../widgets/auth_modal.dart';
 import '../widgets/desktop_widgets.dart';
 import '../widgets/dynamic_lyrics_studio_v5.dart';
+import '../widgets/region_picker_sheet.dart';
 import 'equalizer_screen.dart';
 
 class SettingsScreen extends StatefulWidget {
@@ -641,6 +642,25 @@ class _SettingsScreenState extends State<SettingsScreen> with WidgetsBindingObse
                 activeThumbColor: Colors.white,
                 activeTrackColor: theme.accent,
                 onChanged: (v) => library.setLowResourceMode(v),
+              ),
+              const Divider(color: AppTheme.line, height: 22),
+              ListTile(
+                key: const ValueKey('settings_music_region_tile'),
+                contentPadding: EdgeInsets.zero,
+                leading: Icon(Icons.public_rounded, color: theme.accentLight, size: 22),
+                title: const Text('Music Region', style: TextStyle(color: AppTheme.text, fontSize: 14, fontWeight: FontWeight.w600)),
+                subtitle: Text(
+                  library.contentRegion == 'auto'
+                      ? 'Auto · ${library.resolvedRegion.displayLabel}'
+                      : library.resolvedRegion.displayLabel,
+                  style: const TextStyle(color: AppTheme.muted, fontSize: 12),
+                ),
+                trailing: const Icon(Icons.chevron_right_rounded, color: AppTheme.muted),
+                onTap: () => showRegionPickerSheet(
+                  context,
+                  accent: theme.accent,
+                  isLight: theme.isLightMode,
+                ),
               ),
             ],
           ),

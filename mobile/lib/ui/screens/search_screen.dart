@@ -12,12 +12,14 @@ class SearchScreen extends StatefulWidget {
   final void Function(String albumId) onOpenAlbum;
   final void Function(String artistId, String artistName) onOpenArtist;
   final void Function(String playlistId) onOpenYtPlaylist;
+  final double bottomPadding;
 
   const SearchScreen({
     super.key,
     required this.onOpenAlbum,
     required this.onOpenArtist,
     required this.onOpenYtPlaylist,
+    this.bottomPadding = 28,
   });
 
   @override
@@ -167,7 +169,7 @@ class _SearchScreenState extends State<SearchScreen> {
 
         if (q.isEmpty)
           SliverPadding(
-            padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
+            padding: EdgeInsets.fromLTRB(16, 0, 16, widget.bottomPadding),
             sliver: SliverToBoxAdapter(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -214,7 +216,7 @@ class _SearchScreenState extends State<SearchScreen> {
           )
         else if (activeCount == 0)
           SliverPadding(
-            padding: const EdgeInsets.fromLTRB(16, 20, 16, 24),
+            padding: EdgeInsets.fromLTRB(16, 20, 16, widget.bottomPadding),
             sliver: SliverToBoxAdapter(
               child: Text(
                 switch (filter) {
@@ -248,11 +250,14 @@ class _SearchScreenState extends State<SearchScreen> {
                       index: i,
                       onOpenAlbum: widget.onOpenAlbum,
                       onOpenArtist: widget.onOpenArtist,
-                      onTap: () => player.playFromSearch(
-                        t,
-                        searchPool: list,
-                        contextTitle: 'Search: $q',
-                      ),
+                      onTap: () {
+                        FocusManager.instance.primaryFocus?.unfocus();
+                        player.playFromSearch(
+                          t,
+                          searchPool: list,
+                          contextTitle: 'Search: $q',
+                        );
+                      },
                     );
                   },
                   childCount: activeCount,
@@ -334,7 +339,7 @@ class _SearchScreenState extends State<SearchScreen> {
             ),
 
           SliverPadding(
-            padding: const EdgeInsets.fromLTRB(16, 16, 16, 28),
+            padding: EdgeInsets.fromLTRB(16, 16, 16, widget.bottomPadding),
             sliver: SliverToBoxAdapter(
               child: Center(
                 child: search.isLoadingMore

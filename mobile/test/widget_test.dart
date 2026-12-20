@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 
 import 'dart:async';
 import 'dart:io';
+import 'dart:math' as math;
 
 import 'package:http/http.dart' as http;
 import 'package:mymusic_mobile/services/auth_sync_service.dart';
@@ -20,9 +21,11 @@ import 'package:mymusic_mobile/services/dynamic_lyrics_config.dart';
 import 'package:audio_service/audio_service.dart';
 import 'package:mymusic_mobile/services/audio_player_service.dart';
 import 'package:mymusic_mobile/services/media_handler.dart';
+import 'package:mymusic_mobile/services/region_service.dart';
 import 'package:mymusic_mobile/services/storage_service.dart';
 import 'package:mymusic_mobile/services/youtube_service.dart';
 import 'package:mymusic_mobile/services/ytm_innertube_service.dart';
+import 'package:mymusic_mobile/ui/screens/home_screen.dart';
 import 'package:mymusic_mobile/ui/screens/settings_screen.dart';
 import 'package:mymusic_mobile/ui/widgets/dynamic_lyrics_studio_v5.dart';
 import 'package:mymusic_mobile/ui/widgets/loading_splash_overlay.dart';
@@ -1349,7 +1352,7 @@ void main() {
               'musicCarouselShelfBasicHeaderRenderer': {
                 'title': {
                   'runs': [
-                    {'text': 'Tamil Hits'},
+                    {'text': 'Take it easy'},
                   ],
                 },
               },
@@ -1468,6 +1471,307 @@ void main() {
         shelves.first.songs.first.thumb,
         'https://yt3.googleusercontent.com/list-song-sample=w720-h720-l90-rj',
       );
+    },
+  );
+
+  test(
+    'Removes Tamil Hits and Indian Music shelves and resolves music regions',
+    () async {
+      expect(RegionService.isBlockedHomeShelfTitle('Tamil Hits'), isTrue);
+      expect(RegionService.isBlockedHomeShelfTitle('indian music'), isTrue);
+      expect(
+        RegionService.isBlockedHomeShelfTitle('Tamil Hits · Mix 2'),
+        isTrue,
+      );
+      expect(
+        RegionService.isBlockedHomeShelfTitle('Top songs in Sri Lanka'),
+        isFalse,
+      );
+      expect(
+        RegionService.isBlockedHomeShelfTitle('Top songs in India'),
+        isFalse,
+      );
+
+      final lk = RegionService.resolveRegion('auto', localeCountryCode: 'lk');
+      expect(lk.code, 'LK');
+      expect(lk.name, 'Sri Lanka');
+      expect(RegionService.shelfTitleFor(lk), 'Top songs in Sri Lanka');
+
+      final fallbackUs = RegionService.resolveRegion(
+        'auto',
+        localeCountryCode: '',
+      );
+      expect(fallbackUs.code, 'US');
+
+      final global = RegionService.resolveRegion('GLOBAL');
+      expect(global.code, 'GLOBAL');
+      expect(RegionService.shelfTitleFor(global), 'Global top songs');
+
+      final custom = RegionService.resolveRegion('nz');
+      expect(custom.code, 'NZ');
+      expect(custom.gl, 'NZ');
+
+      final parsed = YtmInnertubeService().parseHomeSectionsForTest([
+        {
+          'musicCarouselShelfRenderer': {
+            'header': {
+              'musicCarouselShelfBasicHeaderRenderer': {
+                'title': {
+                  'runs': [
+                    {'text': 'Tamil Hits'},
+                  ],
+                },
+              },
+            },
+            'contents': [
+              {
+                'musicResponsiveListItemRenderer': {
+                  'playlistItemData': {'videoId': 'vidtamil001'},
+                  'flexColumns': [
+                    {
+                      'musicResponsiveListItemFlexColumnRenderer': {
+                        'text': {
+                          'runs': [
+                            {'text': 'Tamil Track'},
+                          ],
+                        },
+                      },
+                    },
+                  ],
+                },
+              },
+            ],
+          },
+        },
+        {
+          'musicCarouselShelfRenderer': {
+            'header': {
+              'musicCarouselShelfBasicHeaderRenderer': {
+                'title': {
+                  'runs': [
+                    {'text': 'Indian Music'},
+                  ],
+                },
+              },
+            },
+            'contents': [
+              {
+                'musicResponsiveListItemRenderer': {
+                  'playlistItemData': {'videoId': 'vidindian01'},
+                  'flexColumns': [
+                    {
+                      'musicResponsiveListItemFlexColumnRenderer': {
+                        'text': {
+                          'runs': [
+                            {'text': 'Indian Track'},
+                          ],
+                        },
+                      },
+                    },
+                  ],
+                },
+              },
+            ],
+          },
+        },
+        {
+          'musicCarouselShelfRenderer': {
+            'header': {
+              'musicCarouselShelfBasicHeaderRenderer': {
+                'title': {
+                  'runs': [
+                    {'text': 'Top songs in Sri Lanka'},
+                  ],
+                },
+              },
+            },
+            'contents': [
+              {
+                'musicResponsiveListItemRenderer': {
+                  'playlistItemData': {'videoId': 'vidsltrack1'},
+                  'flexColumns': [
+                    {
+                      'musicResponsiveListItemFlexColumnRenderer': {
+                        'text': {
+                          'runs': [
+                            {'text': 'Colombo Nights'},
+                          ],
+                        },
+                      },
+                    },
+                  ],
+                },
+              },
+            ],
+          },
+        },
+      ]);
+
+      expect(parsed.map((s) => s.title).toList(), ['Top songs in Sri Lanka']);
+
+      final storage = StorageService();
+      await storage.patchSettings({'contentRegion': 'lk'});
+      expect(storage.getSettingsMap()['contentRegion'], 'LK');
+      await storage.patchSettings({'contentRegion': 'invalid-123'});
+      expect(storage.getSettingsMap()['contentRegion'], 'auto');
+
+      // Simulate stale on-device cache containing removed shelves.
+      await storage.prefs.setString(
+        'mymusic_home_rich_cache_v2',
+        '{"shelves":['
+            '{"title":"Tamil Hits","songs":[{"id":"a1","title":"T1","artist":"A1"}]},'
+            '{"title":"Indian Music","songs":[{"id":"a2","title":"T2","artist":"A2"}]},'
+            '{"title":"Top songs in Sri Lanka","songs":[{"id":"a3","title":"T3","artist":"A3"}]}'
+            ']}',
+      );
+      final cached = storage.getCachedRichHome();
+      expect(cached, isNotNull);
+      expect(
+        cached!.shelves.map((s) => s.title).toList(),
+        ['Top songs in Sri Lanka'],
+      );
+    },
+  );
+
+  test(
+    'HomeScreen.pickRandomHeroItems picks varied unique thumbnails and avoids previous batch',
+    () {
+      final pool = [
+        for (var i = 0; i < 20; i++)
+          Track(
+            id: 'yt:track_$i',
+            title: 'Track $i',
+            artist: 'Artist $i',
+            durationSec: 180,
+            thumb: 'https://example.com/art_$i.jpg',
+          ),
+        // Duplicate thumbnail URL should be skipped.
+        const Track(
+          id: 'yt:dup_thumb',
+          title: 'Dup Thumb',
+          artist: 'Artist',
+          durationSec: 180,
+          thumb: 'https://example.com/art_0.jpg',
+        ),
+        // Empty thumbnail should be skipped when real thumbnails exist.
+        const Track(
+          id: 'yt:no_thumb',
+          title: 'No Thumb',
+          artist: 'Artist',
+          durationSec: 180,
+          thumb: '',
+        ),
+      ];
+
+      final first = HomeScreen.pickRandomHeroItems<Track>(
+        candidates: pool,
+        idOf: (t) => t.id,
+        thumbOf: (t) => t.thumb,
+        hiddenIds: const {'yt:track_1'},
+        excludeId: 'yt:track_2',
+        maxCount: 8,
+        random: math.Random(7),
+      );
+      expect(first, hasLength(8));
+      expect(first.every((t) => t.thumb.isNotEmpty), isTrue);
+      expect(first.map((t) => t.id).toSet(), hasLength(8));
+      expect(first.map((t) => t.thumb).toSet(), hasLength(8));
+      expect(first.any((t) => t.id == 'yt:track_1'), isFalse);
+      expect(first.any((t) => t.id == 'yt:track_2'), isFalse);
+
+      final second = HomeScreen.pickRandomHeroItems<Track>(
+        candidates: pool,
+        idOf: (t) => t.id,
+        thumbOf: (t) => t.thumb,
+        hiddenIds: const {'yt:track_1'},
+        excludeId: 'yt:track_2',
+        previousIds: first.map((t) => t.id).toSet(),
+        maxCount: 8,
+        random: math.Random(99),
+      );
+      expect(second, hasLength(8));
+      // 18 eligible items (20 - hidden - excluded) leaves 10 fresh items,
+      // so the second draw must contain zero repeats from the first batch.
+      expect(
+        second.map((t) => t.id).toSet().intersection(
+          first.map((t) => t.id).toSet(),
+        ),
+        isEmpty,
+      );
+
+      final differentSeed = HomeScreen.pickRandomHeroItems<Track>(
+        candidates: pool,
+        idOf: (t) => t.id,
+        thumbOf: (t) => t.thumb,
+        maxCount: 8,
+        random: math.Random(1234),
+      );
+      expect(
+        differentSeed.map((t) => t.id).toList(),
+        isNot(equals(first.map((t) => t.id).toList())),
+      );
+
+      // Falls back to empty-thumb items only when no thumbnails exist.
+      const fallbackOnly = [
+        Track(
+          id: 'yt:only_1',
+          title: 'Only 1',
+          artist: 'Artist',
+          durationSec: 120,
+          thumb: '',
+        ),
+      ];
+      final fallbackPick = HomeScreen.pickRandomHeroItems<Track>(
+        candidates: fallbackOnly,
+        idOf: (t) => t.id,
+        thumbOf: (t) => t.thumb,
+        excludeId: 'yt:only_1',
+        random: math.Random(1),
+      );
+      expect(fallbackPick.map((t) => t.id).toList(), ['yt:only_1']);
+    },
+  );
+
+  testWidgets(
+    'Hero banner uses smooth PageView slideshow and You may also like long-press opens track menu',
+    (WidgetTester tester) async {
+      await tester.pumpWidget(const MyMusicApp());
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 250));
+
+      final heroBanner = find.byKey(const Key('home_hero_banner'));
+      expect(heroBanner, findsOneWidget);
+      expect(
+        find.descendant(of: heroBanner, matching: find.byType(PageView)),
+        findsOneWidget,
+      );
+
+      // Step hero forward and pump smooth animation frames.
+      await tester.tap(find.byKey(const Key('hero_next_button')));
+      for (var i = 0; i < 40; i++) {
+        await tester.pump(const Duration(milliseconds: 16));
+      }
+      await tester.pump(const Duration(milliseconds: 250));
+
+      // Long-press a song card in "You may also like" and verify full actions.
+      final ymlRow = find.widgetWithText(InkWell, 'AUTOMIX').first;
+      await tester.ensureVisible(ymlRow);
+      await tester.pump();
+      await tester.longPress(ymlRow);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 350));
+
+      expect(find.text('Play'), findsOneWidget);
+      expect(find.text('Play next'), findsOneWidget);
+      expect(find.text('Add to Liked'), findsOneWidget);
+
+      await tester.tap(find.text('Add to Liked'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(StorageService().getFavorites(), isNotEmpty);
+
+      // Drain any pending hero accent sync timer cleanly.
+      await tester.pump(const Duration(milliseconds: 300));
     },
   );
 }

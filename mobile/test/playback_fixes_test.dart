@@ -173,5 +173,89 @@ void main() {
       ),
       isTrue,
     );
+    expect(
+      AudioPlayerService.shouldAutoSkipFailedPlayback(
+        isAutoAdvance: true,
+        isRecovery: false,
+        isManuallyQueued: true,
+      ),
+      isFalse,
+    );
+    expect(
+      AudioPlayerService.shouldAutoSkipFailedPlayback(
+        isAutoAdvance: true,
+        isRecovery: false,
+        fromMixFallback: true,
+      ),
+      isFalse,
+    );
+  });
+
+  test('AutoMix aborts back to playing track even when inDeck is unready before midpoint', () {
+    expect(
+      AudioPlayerService.shouldAbortMixToCurrentTrack(
+        inDeckFailed: false,
+        inDeckIdle: false,
+        inDeckReady: false,
+        progress: 0.0,
+        outDeckActive: true,
+        outDuration: const Duration(seconds: 200),
+        outPosition: const Duration(seconds: 194),
+      ),
+      isTrue,
+    );
+    expect(
+      AudioPlayerService.shouldAbortMixToCurrentTrack(
+        inDeckFailed: false,
+        inDeckIdle: false,
+        inDeckReady: true,
+        progress: 0.25,
+        outDeckActive: true,
+        outDuration: const Duration(seconds: 200),
+        outPosition: const Duration(seconds: 194),
+      ),
+      isFalse,
+    );
+  });
+
+  test('playNextInQueue preserves order, avoids duplicate immediate copies, and respects active mix slot', () {
+    expect(
+      AudioPlayerService.computePlayNextInsertIndex(
+        currentIndex: 0,
+        queueLength: 3,
+        isMixing: false,
+      ),
+      1,
+    );
+    expect(
+      AudioPlayerService.computePlayNextInsertIndex(
+        currentIndex: 0,
+        queueLength: 3,
+        isMixing: true,
+      ),
+      2,
+    );
+
+    const t1 = Track(id: 'yt:pn1', title: 'One', artist: 'A', durationSec: 180, thumb: '');
+    const t2 = Track(id: 'yt:pn2', title: 'Two', artist: 'B', durationSec: 180, thumb: '');
+    const t3 = Track(id: 'yt:pn3', title: 'Three', artist: 'C', durationSec: 180, thumb: '');
+    const t4 = Track(id: 'yt:pn4', title: 'Four', artist: 'D', durationSec: 180, thumb: '');
+    final svc = AudioPlayerService();
+    svc.setInitialTrack(t1, [t1, t2], context: 'Play Next Test');
+
+    // Empty ID must be ignored.
+    svc.playNextInQueue(const Track(id: '  ', title: 'Bad', artist: 'X', durationSec: 60, thumb: ''));
+    expect(svc.queue.map((t) => t.id).toList(), ['yt:pn1', 'yt:pn2']);
+
+    svc.playNextInQueue(t3);
+    svc.playNextInQueue(t3); // duplicate right after current is ignored
+    expect(svc.queue.map((t) => t.id).toList(), ['yt:pn1', 'yt:pn3', 'yt:pn2']);
+
+    // Queueing a collection of tracks preserves their order right after current.
+    svc.playNextTracksInQueue([t4, const Track(id: 'yt:pn5', title: 'Five', artist: 'E', durationSec: 180, thumb: '')]);
+    expect(
+      svc.queue.map((t) => t.id).toList(),
+      ['yt:pn1', 'yt:pn4', 'yt:pn5', 'yt:pn3', 'yt:pn2'],
+    );
   });
 }

@@ -5,6 +5,7 @@ import '../models/track.dart';
 import '../models/playlist.dart';
 import '../models/ytm_models.dart';
 import 'dynamic_lyrics_config.dart';
+import 'region_service.dart';
 
 class PlaybackSession {
   final Track track;
@@ -484,6 +485,7 @@ class StorageService {
       'discordShowWhenPaused': map['discordShowWhenPaused'] as bool? ?? false,
       'discordShowButtons': map['discordShowButtons'] as bool? ?? true,
       'autoUpdate': map['autoUpdate'] as bool? ?? true,
+      'contentRegion': RegionService.normalizeSetting(map['contentRegion']),
       'updateDeferredVersion': map['updateDeferredVersion'] as String? ?? '',
       'outputDeviceName':
           map['outputDeviceName'] as String? ?? 'Default output · Auto-route',
@@ -518,6 +520,9 @@ class StorageService {
     final safePatch = Map<String, dynamic>.from(patch);
     if (safePatch.containsKey('legacyMode')) {
       safePatch['legacyMode'] = safePatch['legacyMode'] == true;
+    }
+    if (safePatch.containsKey('contentRegion')) {
+      safePatch['contentRegion'] = RegionService.normalizeSetting(safePatch['contentRegion']);
     }
     if (safePatch.containsKey('lyricsStyle')) {
       final st = safePatch['lyricsStyle']?.toString() ?? '';
@@ -677,7 +682,7 @@ class StorageService {
         return list
             .whereType<Map>()
             .map((m) => YtmHomeShelf.fromJson(Map<String, dynamic>.from(m)))
-            .where((s) => !s.isEmpty)
+            .where((s) => !s.isEmpty && !RegionService.isBlockedHomeShelfTitle(s.title))
             .toList();
       }
     } catch (_) {}
@@ -692,7 +697,17 @@ class StorageService {
       final decoded = jsonDecode(raw);
       if (decoded is Map) {
         final page = YtmHomePage.fromJson(Map<String, dynamic>.from(decoded));
-        if (page.shelves.isNotEmpty) return page;
+        final cleanShelves = page.shelves
+            .where((s) => !RegionService.isBlockedHomeShelfTitle(s.title))
+            .toList();
+        if (cleanShelves.isNotEmpty) {
+          return YtmHomePage(
+            chips: page.chips,
+            shelves: cleanShelves,
+            moodTiles: page.moodTiles,
+            continuation: page.continuation,
+          );
+        }
       }
     } catch (_) {}
     return null;
@@ -700,17 +715,31 @@ class StorageService {
 
   Future<void> saveCachedRichHome(YtmHomePage page) async {
     if (_prefs == null || page.shelves.isEmpty) return;
+    final cleanShelves = page.shelves
+        .where((s) => !RegionService.isBlockedHomeShelfTitle(s.title))
+        .toList();
+    if (cleanShelves.isEmpty) return;
+    final cleanPage = YtmHomePage(
+      chips: page.chips,
+      shelves: cleanShelves,
+      moodTiles: page.moodTiles,
+      continuation: page.continuation,
+    );
     try {
-      await prefs.setString('mymusic_home_rich_cache_v2', jsonEncode(page.toJson()));
+      await prefs.setString('mymusic_home_rich_cache_v2', jsonEncode(cleanPage.toJson()));
     } catch (_) {}
   }
 
   Future<void> saveCachedHomeShelves(List<YtmHomeShelf> shelves) async {
     if (_prefs == null || shelves.isEmpty) return;
+    final cleanShelves = shelves
+        .where((s) => !RegionService.isBlockedHomeShelfTitle(s.title))
+        .toList();
+    if (cleanShelves.isEmpty) return;
     try {
       await prefs.setString(
         'mymusic_home_shelves_cache',
-        jsonEncode(shelves.map((s) => s.toJson()).toList()),
+        jsonEncode(cleanShelves.map((s) => s.toJson()).toList()),
       );
     } catch (_) {}
   }
