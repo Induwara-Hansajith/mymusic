@@ -157,4 +157,21 @@ void main() {
       isFalse,
     );
   });
+
+  test('Failed mid-song recovery never auto-skips the current queue item', () {
+    expect(
+      AudioPlayerService.shouldAutoSkipFailedPlayback(
+        isAutoAdvance: true,
+        isRecovery: true,
+      ),
+      isFalse,
+    );
+    expect(
+      AudioPlayerService.shouldAutoSkipFailedPlayback(
+        isAutoAdvance: true,
+        isRecovery: false,
+      ),
+      isTrue,
+    );
+  });
 }

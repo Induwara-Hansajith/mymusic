@@ -263,6 +263,19 @@ void main() {
         'https://i.ytimg.com/vi/4NRXx6U8ABQ/maxresdefault.jpg',
         'https://i.ytimg.com/vi/4NRXx6U8ABQ/sddefault.jpg',
         'https://i.ytimg.com/vi/4NRXx6U8ABQ/hqdefault.jpg',
+        'https://i.ytimg.com/vi/4NRXx6U8ABQ/mqdefault.jpg',
+        'https://i.ytimg.com/vi/4NRXx6U8ABQ/default.jpg',
+      ],
+    );
+    expect(
+      YtmInnertubeService.hdThumbCandidates(
+        'https://i.ytimg.com/vi_webp/4NRXx6U8ABQ/hqdefault.webp',
+        preferMaxRes: false,
+      ),
+      [
+        'https://i.ytimg.com/vi/4NRXx6U8ABQ/hqdefault.jpg',
+        'https://i.ytimg.com/vi/4NRXx6U8ABQ/mqdefault.jpg',
+        'https://i.ytimg.com/vi/4NRXx6U8ABQ/default.jpg',
       ],
     );
   });

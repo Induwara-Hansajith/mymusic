@@ -700,6 +700,42 @@ void main() {
     expect(NetworkQualityService.normalizePreCacheCount(null), 5);
     expect(NetworkQualityService.normalizePreCacheCount(10), 10);
     expect(NetworkQualityService.normalizePreCacheCount(0), 0);
+    expect(
+      NetworkQualityService.effectivePreCacheCount(
+        requested: 10,
+        isConnected: true,
+        isMetered: false,
+        isCellular: false,
+        qualityTier: 'high',
+        recentStalls: 0,
+        playbackBuffering: false,
+      ),
+      3,
+    );
+    expect(
+      NetworkQualityService.effectivePreCacheCount(
+        requested: 10,
+        isConnected: true,
+        isMetered: false,
+        isCellular: true,
+        qualityTier: 'high',
+        recentStalls: 0,
+        playbackBuffering: false,
+      ),
+      1,
+    );
+    expect(
+      NetworkQualityService.effectivePreCacheCount(
+        requested: 5,
+        isConnected: true,
+        isMetered: false,
+        isCellular: false,
+        qualityTier: 'high',
+        recentStalls: 0,
+        playbackBuffering: true,
+      ),
+      0,
+    );
   });
 
   test('YoutubeService quality sorting and Saavn bitrate variants obey low, medium, and high tiers', () {

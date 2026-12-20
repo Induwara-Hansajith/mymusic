@@ -85,6 +85,15 @@ class AudioPlayerService {
     return outDeckEnded && !standbyReady;
   }
 
+  /// A failed recovery must not advance the queue past the current song.
+  @visibleForTesting
+  static bool shouldAutoSkipFailedPlayback({
+    required bool isAutoAdvance,
+    required bool isRecovery,
+  }) {
+    return isAutoAdvance && !isRecovery;
+  }
+
   /// Returns true when a dual-deck mix should abort back to the currently playing
   /// track (keeping it uninterrupted until natural EOF) instead of skipping.
   @visibleForTesting
@@ -520,6 +529,8 @@ class AudioPlayerService {
           if (!_wasBuffering) {
             _wasBuffering = true;
             _bufferingStartedAt = DateTime.now();
+            _preCacheDebounce?.cancel();
+            AudioPreCacheService.instance.cancelScheduled();
           }
           if (!_tryingPlaybackCandidates &&
               _bufferingStallWatch == null &&
@@ -555,6 +566,7 @@ class AudioPlayerService {
             }
             _wasBuffering = false;
             _bufferingStartedAt = null;
+            _scheduleQueuePreCache();
           }
         } else if (state.processingState == ProcessingState.idle) {
           _bufferingStallWatch?.cancel();
@@ -1453,12 +1465,23 @@ class AudioPlayerService {
     final snapIdx = _currentIndex;
     _preCacheDebounce = Timer(const Duration(milliseconds: 1400), () async {
       await NetworkQualityService.instance.refreshNetworkProfile();
-      final tier = NetworkQualityService.instance.effectiveTier;
+      final network = NetworkQualityService.instance;
+      final tier = network.effectiveTier;
+      final count = NetworkQualityService.effectivePreCacheCount(
+        requested: _preCacheCount,
+        isConnected: network.isConnected,
+        isMetered: network.isMetered,
+        isCellular: network.isCellular,
+        qualityTier: tier,
+        recentStalls: network.recentStallCount,
+        playbackBuffering: _player.processingState == ProcessingState.buffering,
+      );
+      if (count == 0) return;
       final downloadedIds = _storage.getDownloaded().map((t) => t.id).toSet();
       await AudioPreCacheService.instance.scheduleQueuePreCache(
         queue: snapQueue,
         currentIndex: snapIdx,
-        count: _preCacheCount,
+        count: count,
         qualityTier: tier,
         downloadedIds: downloadedIds,
         resolveUrls: (t, q) => _resolveRemoteUrlsForTrack(
@@ -2653,7 +2676,10 @@ class AudioPlayerService {
       _consecutiveErrors++;
       _lastError = 'Could not play "${track.title}". Check network or try another track.';
       _errorController.add(_lastError);
-      final canAutoSkip = isAutoAdvance &&
+      final canAutoSkip = shouldAutoSkipFailedPlayback(
+            isAutoAdvance: isAutoAdvance,
+            isRecovery: isRecovery,
+          ) &&
           _consecutiveErrors < 3 &&
           (_currentIndex + 1 < _queue.length ||
               _radioEnabled ||

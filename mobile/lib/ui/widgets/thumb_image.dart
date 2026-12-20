@@ -39,7 +39,8 @@ class ThumbImage extends StatefulWidget {
 }
 
 class _ThumbImageState extends State<ThumbImage> {
-  late List<String> _candidates;
+  List<String> _candidates = const [];
+  String _candidateSignature = '';
   int _idx = 0;
 
   @override
@@ -58,10 +59,8 @@ class _ThumbImageState extends State<ThumbImage> {
   }
 
   void _syncCandidates() {
-    _candidates = YtmInnertubeService.hdThumbCandidates(
-      widget.url,
-      preferMaxRes: widget.preferMaxRes,
-    );
+    _candidates = const [];
+    _candidateSignature = '';
     _idx = 0;
   }
 
@@ -86,20 +85,30 @@ class _ThumbImageState extends State<ThumbImage> {
             widget.width ?? (hasBounded ? constraints.maxWidth : widget.size);
         final boxH =
             widget.height ?? (hasBounded ? constraints.maxHeight : widget.size);
-
+        final dpr = MediaQuery.devicePixelRatioOf(context).clamp(1.0, 2.5);
+        final requestedPx = boxW.isFinite && boxW > 0 ? boxW * dpr : 256.0;
+        final preferHighRes = widget.preferMaxRes && requestedPx >= 480;
+        final candidates = YtmInnertubeService.hdThumbCandidates(
+          widget.url,
+          preferMaxRes: preferHighRes,
+        );
+        final signature = candidates.join('|');
+        if (_candidateSignature != signature) {
+          _candidateSignature = signature;
+          _candidates = candidates;
+          _idx = 0;
+        }
         if (_candidates.isEmpty || _idx >= _candidates.length) {
           return _fallback(boxW, boxH);
         }
 
         final currentUrl = _candidates[_idx];
         final currentIdx = _idx;
-        final shouldZoomLetterbox =
+        final currentZoom =
             widget.cropLetterbox && YtmInnertubeService.isLetterboxYtThumb(currentUrl);
-        final dpr = MediaQuery.devicePixelRatioOf(context).clamp(1.0, 2.5);
-        final cachePx = boxW.isFinite && boxW > 0
-            ? (boxW * dpr * (shouldZoomLetterbox ? 1.34 : 1.0)).round().clamp(96, 720)
-            : 256;
-
+        final cachePx = (requestedPx * (currentZoom ? 1.34 : 1.0))
+            .round()
+            .clamp(96, 720);
         Widget img = CachedNetworkImage(
           key: ValueKey(currentUrl),
           imageUrl: currentUrl,
@@ -122,7 +131,7 @@ class _ThumbImageState extends State<ThumbImage> {
           },
         );
 
-        if (shouldZoomLetterbox) {
+        if (currentZoom) {
           img = Transform.scale(scale: 1.34, child: img);
         }
 

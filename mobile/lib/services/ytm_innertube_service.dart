@@ -100,19 +100,18 @@ class YtmInnertubeService {
     if (url.isEmpty) return const [];
     if (url.contains('ytimg.com') || url.contains('youtube.com/vi')) {
       final clean = url.split('?').first;
-      final match = RegExp(r'/vi/([A-Za-z0-9_-]{11})/').firstMatch(clean);
+      final match = RegExp(r'/vi(?:_webp)?/([A-Za-z0-9_-]{11})/').firstMatch(clean);
       if (match != null) {
         final vid = match.group(1)!;
-        return [
-          if (preferMaxRes) 'https://i.ytimg.com/vi/$vid/maxresdefault.jpg',
-          'https://i.ytimg.com/vi/$vid/sddefault.jpg',
-          'https://i.ytimg.com/vi/$vid/hqdefault.jpg',
-        ];
+        final base = 'https://i.ytimg.com/vi/$vid';
+        return preferMaxRes
+            ? ['$base/maxresdefault.jpg', '$base/sddefault.jpg', '$base/hqdefault.jpg', '$base/mqdefault.jpg', '$base/default.jpg']
+            : ['$base/hqdefault.jpg', '$base/mqdefault.jpg', '$base/default.jpg'];
       }
     }
     if (url.contains('googleusercontent.com') || url.contains('ggpht.com')) {
       final out = <String>[];
-      final primary = upgradeThumbUrl(url, highRes: true);
+      final primary = upgradeThumbUrl(url, highRes: preferMaxRes);
       if (preferMaxRes && RegExp(r'=w\d+-h\d+', caseSensitive: false).hasMatch(url)) {
         out.add(url.replaceAll(
           RegExp(r'=w\d+-h\d+[^?]*', caseSensitive: false),

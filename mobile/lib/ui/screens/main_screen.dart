@@ -894,7 +894,7 @@ class _MainScreenState extends State<MainScreen> {
 
     if (lowRes) return content;
     return BackdropFilter(
-      filter: ui.ImageFilter.blur(sigmaX: 22, sigmaY: 22),
+      filter: ui.ImageFilter.blur(sigmaX: 12, sigmaY: 12),
       child: content,
     );
   }

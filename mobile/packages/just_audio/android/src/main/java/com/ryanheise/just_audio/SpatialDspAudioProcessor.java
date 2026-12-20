@@ -18,12 +18,34 @@ import java.util.Arrays;
 public final class SpatialDspAudioProcessor extends BaseAudioProcessor {
     private static final float TWO_PI = (float) (Math.PI * 2.0);
     private static final float INV_32768 = 1.0f / 32768.0f;
+    private static final int PAN_TABLE_SIZE = 1024;
+    private static final float[] PAN_LEFT = new float[PAN_TABLE_SIZE + 1];
+    private static final float[] PAN_RIGHT = new float[PAN_TABLE_SIZE + 1];
+    private static final float[] PAN_LEFT_EAR = new float[PAN_TABLE_SIZE + 1];
+    private static final float[] PAN_RIGHT_EAR = new float[PAN_TABLE_SIZE + 1];
+    private static final int OCC_ALPHA_TABLE_SIZE = 64;
+
+    static {
+        for (int i = 0; i <= PAN_TABLE_SIZE; i++) {
+            double pan = (i * 2.0 / PAN_TABLE_SIZE) - 1.0;
+            float left = (float) Math.sqrt((1.0 - pan) * 0.5);
+            float right = (float) Math.sqrt((1.0 + pan) * 0.5);
+            PAN_LEFT[i] = left;
+            PAN_RIGHT[i] = right;
+            PAN_LEFT_EAR[i] = (float) Math.pow(left, 1.35);
+            PAN_RIGHT_EAR[i] = (float) Math.pow(right, 1.35);
+        }
+    }
 
     private volatile int audioSessionId = 0;
     private int sampleRate = 44100;
 
     // Smooth phase for 8D orbit (shared across buffers for sample accuracy)
     private double orbitPhase = 0.0;
+    private double orbitSin = 0.0;
+    private double orbitCos = 1.0;
+    private final float[] occAlphaTable = new float[OCC_ALPHA_TABLE_SIZE + 1];
+    private int occAlphaSampleRate = 0;
 
     // 1-pole crossover & side HPF states
     private float subLpL = 0f, subLpR = 0f;
@@ -128,6 +150,8 @@ public final class SpatialDspAudioProcessor extends BaseAudioProcessor {
     }
 
     private void clearFilterStates() {
+        orbitSin = Math.sin(orbitPhase);
+        orbitCos = Math.cos(orbitPhase);
         subLpL = 0f; subLpR = 0f;
         sideHpState = 0f; sidePrevIn = 0f;
         occLpL = 0f; occLpR = 0f;
@@ -212,7 +236,22 @@ public final class SpatialDspAudioProcessor extends BaseAudioProcessor {
         else if ("slow".equals(orbitMode)) omega = TWO_PI / (16.0 * sr);
         else if ("club".equals(orbitMode)) omega = TWO_PI / (10.0 * sr);
         else if ("fast".equals(orbitMode)) omega = TWO_PI / (5.0 * sr);
-        else if ("manual".equals(orbitMode)) orbitPhase = SpatialDspEngine.manualAngleRad;
+        else if ("manual".equals(orbitMode)) {
+            orbitPhase = SpatialDspEngine.manualAngleRad;
+            orbitSin = Math.sin(orbitPhase);
+            orbitCos = Math.cos(orbitPhase);
+        }
+        final double stepSin = omega > 0.0 ? Math.sin(omega) : 0.0;
+        final double stepCos = omega > 0.0 ? Math.cos(omega) : 1.0;
+        final float earIntensityScale = 2.55f * orbitIntensity;
+        final float maxItdSamples =
+            (isEar2Ear ? 0.00095f : 0.00065f) * Math.min(1.35f, orbitIntensity) * sr;
+        final float bleed = Math.max(
+            isEar2Ear ? 0.004f : 0.03f,
+            (isEar2Ear ? 0.008f : 0.14f) / Math.max(0.75f, orbitIntensity)
+        );
+        final float crossGlue = isEar2Ear ? 0.0f : 0.08f;
+        if (has8d) updateOcclusionAlphaTable((int) sr);
 
         // Reverb parameters (keep Ear-to-Ear crisp & intimate rather than hall-washed)
         float revFeedback = 0.72f;
@@ -298,14 +337,30 @@ public final class SpatialDspAudioProcessor extends BaseAudioProcessor {
             // 5. True Ear-to-Ear & Circular 8D Spatializer
             if (has8d) {
                 if (omega > 0.0) {
-                    orbitPhase = (orbitPhase + omega) % TWO_PI;
+                    double nextSin = orbitSin * stepCos + orbitCos * stepSin;
+                    double nextCos = orbitCos * stepCos - orbitSin * stepSin;
+                    orbitSin = nextSin;
+                    orbitCos = nextCos;
+                    if ((f & 255) == 255) {
+                        double norm = 1.0 / Math.sqrt(orbitSin * orbitSin + orbitCos * orbitCos);
+                        orbitSin *= norm;
+                        orbitCos *= norm;
+                    }
                 }
-                float angle = (float) orbitPhase;
-                float rawP = (float) Math.sin(angle);
-                float P = isEar2Ear
-                    ? clamp((float) (Math.tanh(rawP * 2.55f * orbitIntensity) / Math.tanh(2.55f)), -1f, 1f)
-                    : clamp(rawP * Math.min(1.25f, orbitIntensity), -1f, 1f);
-                float B = isEar2Ear ? 0f : Math.max(0f, -(float) Math.cos(angle));
+                float rawP = (float) orbitSin;
+                float rear = (float) orbitCos;
+                float P;
+                if (isEar2Ear) {
+                    // Rational tanh approximation preserves the original easing
+                    // without calling an expensive transcendental per sample.
+                    float x = rawP * earIntensityScale;
+                    float x2 = x * x;
+                    float tanhApprox = x * (27f + x2) / (27f + 9f * x2);
+                    P = clamp(tanhApprox / 0.9879f, -1f, 1f);
+                } else {
+                    P = clamp(rawP * Math.min(1.25f, orbitIntensity), -1f, 1f);
+                }
+                float B = isEar2Ear ? 0f : Math.max(0f, -rear);
 
                 // Split <120Hz mono sub-bass anchor vs spatial highs
                 subLpL += alphaSub * (l - subLpL);
@@ -317,16 +372,14 @@ public final class SpatialDspAudioProcessor extends BaseAudioProcessor {
                 // Dynamic ITD micro-delay (up to 0.95ms in ear2ear, 0.65ms in circular)
                 itdBufL[itdIdx] = hiL;
                 itdBufR[itdIdx] = hiR;
-                float maxItdSec = (isEar2Ear ? 0.00095f : 0.00065f) * Math.min(1.35f, orbitIntensity);
-                float delaySamplesL = P > 0f ? (P * maxItdSec * sr) : 0f;
-                float delaySamplesR = P < 0f ? (-P * maxItdSec * sr) : 0f;
+                float delaySamplesL = P > 0f ? (P * maxItdSamples) : 0f;
+                float delaySamplesR = P < 0f ? (-P * maxItdSamples) : 0f;
                 float dL = readFrac(itdBufL, itdIdx, delaySamplesL);
                 float dR = readFrac(itdBufR, itdIdx, delaySamplesR);
                 itdIdx = (itdIdx + 1) % ITD_CAP;
 
                 // Rear Head/Pinna Shadowing Occlusion LPF (circular only; ear2ear stays bright)
-                float occHz = B > 0.05f ? Math.max(4200f, 20000f - B * 15800f) : 20000f;
-                float alphaOcc = (float) (1.0 - Math.exp(-TWO_PI * occHz / sr));
+                float alphaOcc = occlusionAlpha(B);
                 occLpL += alphaOcc * (dL - occLpL);
                 occLpR += alphaOcc * (dR - occLpR);
 
@@ -342,22 +395,15 @@ public final class SpatialDspAudioProcessor extends BaseAudioProcessor {
                 }
 
                 // Dynamic ILD ear steering (ultra-tight opposite-ear cancellation in ear2ear)
-                float baseBleed = isEar2Ear ? 0.008f : 0.14f;
-                float minBleed = isEar2Ear ? 0.004f : 0.03f;
-                float bleed = Math.max(minBleed, baseBleed / Math.max(0.75f, orbitIntensity));
-                double theta = (P + 1.0f) * Math.PI * 0.25;
-                float cosPan = (float) Math.cos(theta);
-                float sinPan = (float) Math.sin(theta);
-                if (isEar2Ear) {
-                    cosPan = (float) Math.pow(Math.max(0f, cosPan), 1.35);
-                    sinPan = (float) Math.pow(Math.max(0f, sinPan), 1.35);
-                }
+                int panIndex = Math.max(0, Math.min(PAN_TABLE_SIZE,
+                    Math.round((P + 1f) * 0.5f * PAN_TABLE_SIZE)));
+                float cosPan = isEar2Ear ? PAN_LEFT_EAR[panIndex] : PAN_LEFT[panIndex];
+                float sinPan = isEar2Ear ? PAN_RIGHT_EAR[panIndex] : PAN_RIGHT[panIndex];
                 float gainL = bleed + (1.0f - bleed) * cosPan;
                 float gainR = bleed + (1.0f - bleed) * sinPan;
 
                 // Grounded sub-bass anchor drops slightly at extreme ear2ear hold to heighten lateral sensation
                 float subAnchor = isEar2Ear ? (subMono * (1.0f - 0.35f * Math.abs(P))) : subMono;
-                float crossGlue = isEar2Ear ? 0.0f : 0.08f;
                 l = subAnchor + srcL * gainL + srcR * (crossGlue * gainL);
                 r = subAnchor + srcR * gainR + srcL * (crossGlue * gainR);
             }
@@ -397,9 +443,28 @@ public final class SpatialDspAudioProcessor extends BaseAudioProcessor {
         }
 
         if (has8d && omega > 0.0) {
+            orbitPhase = (orbitPhase + omega * frames) % TWO_PI;
             SpatialDspEngine.currentAzimuthRad = (float) orbitPhase;
         }
         out.flip();
+    }
+
+    private void updateOcclusionAlphaTable(int sr) {
+        if (occAlphaSampleRate == sr) return;
+        for (int i = 0; i <= OCC_ALPHA_TABLE_SIZE; i++) {
+            float rear = i / (float) OCC_ALPHA_TABLE_SIZE;
+            float hz = Math.max(4200f, 20000f - rear * 15800f);
+            occAlphaTable[i] = (float) (1.0 - Math.exp(-TWO_PI * hz / sr));
+        }
+        occAlphaSampleRate = sr;
+    }
+
+    private float occlusionAlpha(float rear) {
+        float at = Math.max(0f, Math.min(1f, rear)) * OCC_ALPHA_TABLE_SIZE;
+        int index = Math.min(OCC_ALPHA_TABLE_SIZE - 1, (int) at);
+        float fraction = at - index;
+        return occAlphaTable[index] +
+            (occAlphaTable[index + 1] - occAlphaTable[index]) * fraction;
     }
 
     private float readFrac(float[] buf, int writeIdx, float delaySamples) {

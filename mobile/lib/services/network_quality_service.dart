@@ -66,6 +66,24 @@ class NetworkQualityService extends ChangeNotifier {
     return 5;
   }
 
+  /// Caps speculative full-track downloads to protect playback bandwidth.
+  static int effectivePreCacheCount({
+    required int requested,
+    required bool isConnected,
+    required bool isMetered,
+    required bool isCellular,
+    required String qualityTier,
+    required int recentStalls,
+    required bool playbackBuffering,
+  }) {
+    if (requested <= 0 || !isConnected || playbackBuffering) return 0;
+    if (isMetered || isCellular || recentStalls > 0 || qualityTier == 'low') {
+      return 1;
+    }
+    if (qualityTier == 'medium') return 2;
+    return 3;
+  }
+
   /// Computes the adaptive tier ('low', 'medium', or 'high') using bandwidth,
   /// metered state, and recent buffer stalls with hysteresis to prevent flapping.
   @visibleForTesting
