@@ -1,11 +1,12 @@
 import 'package:flutter/material.dart';
 import 'package:cached_network_image/cached_network_image.dart';
+
 import '../../services/thumb_cache_manager.dart';
 import '../../services/ytm_innertube_service.dart';
 import '../theme.dart';
 
 /// Drop-in high-resolution thumbnail widget.
-/// - Cascades automatically from HD (`maxresdefault` / `w1024`) to safe fallbacks (`sddefault` -> `hqdefault` / `w544`) on HTTP 404/403.
+/// - Starts with a widely available image size, then cascades through optional HD fallbacks on HTTP errors.
 /// - Uses [ThumbCacheManager] with browser User-Agent + Referer headers.
 /// - Cleanly zooms 4:3 YouTube thumbnails when [cropLetterbox] is true so square cards never display black bars.
 class ThumbImage extends StatefulWidget {
@@ -105,14 +106,15 @@ class _ThumbImageState extends State<ThumbImage> {
         final currentUrl = _candidates[_idx];
         final currentIdx = _idx;
         final currentZoom =
-            widget.cropLetterbox && YtmInnertubeService.isLetterboxYtThumb(currentUrl);
+            widget.cropLetterbox &&
+            YtmInnertubeService.isLetterboxYtThumb(currentUrl);
         final cachePx = (requestedPx * (currentZoom ? 1.34 : 1.0))
             .round()
             .clamp(96, 720);
         Widget img = CachedNetworkImage(
-          key: ValueKey(currentUrl),
           imageUrl: currentUrl,
           cacheManager: ThumbCacheManager(),
+          useOldImageOnUrlChange: true,
           width: boxW,
           height: boxH,
           memCacheWidth: cachePx,
@@ -145,17 +147,17 @@ class _ThumbImageState extends State<ThumbImage> {
   }
 
   Widget _fallback(double w, double h) => SizedBox(
-        width: w,
-        height: h,
-        child: ColoredBox(
-          color: AppTheme.bg3,
-          child: Center(
-            child: Icon(
-              widget.fallbackIcon,
-              color: AppTheme.muted,
-              size: (w * 0.44).clamp(16, 48),
-            ),
-          ),
+    width: w,
+    height: h,
+    child: ColoredBox(
+      color: AppTheme.bg3,
+      child: Center(
+        child: Icon(
+          widget.fallbackIcon,
+          color: AppTheme.muted,
+          size: (w * 0.44).clamp(16, 48),
         ),
-      );
+      ),
+    ),
+  );
 }

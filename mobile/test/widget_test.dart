@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+
 import 'dart:async';
 import 'dart:io';
 
@@ -20,6 +21,7 @@ import 'package:audio_service/audio_service.dart';
 import 'package:mymusic_mobile/services/audio_player_service.dart';
 import 'package:mymusic_mobile/services/media_handler.dart';
 import 'package:mymusic_mobile/services/storage_service.dart';
+import 'package:mymusic_mobile/services/youtube_service.dart';
 import 'package:mymusic_mobile/services/ytm_innertube_service.dart';
 import 'package:mymusic_mobile/ui/screens/settings_screen.dart';
 import 'package:mymusic_mobile/ui/widgets/dynamic_lyrics_studio_v5.dart';
@@ -94,7 +96,9 @@ void main() {
       const YtmHomeShelf(
         title: 'Quick Picks',
         songs: [track],
-        albums: [YtmAlbum(id: 'MPREb_1', title: 'Dawn FM', artist: 'The Weeknd')],
+        albums: [
+          YtmAlbum(id: 'MPREb_1', title: 'Dawn FM', artist: 'The Weeknd'),
+        ],
       ),
     ]);
     final cachedShelves = storage.getCachedHomeShelves();
@@ -168,7 +172,8 @@ void main() {
         'assets': [
           {
             'name': 'My.Music.Setup.1.2.0.exe',
-            'browser_download_url': 'https://example.com/My.Music.Setup.1.2.0.exe',
+            'browser_download_url':
+                'https://example.com/My.Music.Setup.1.2.0.exe',
             'size': 136040000,
           },
           {
@@ -178,7 +183,8 @@ void main() {
           },
           {
             'name': 'My.Music.Mobile.1.2.0.full.apk',
-            'browser_download_url': 'https://example.com/My.Music.Mobile.1.2.0.full.apk',
+            'browser_download_url':
+                'https://example.com/My.Music.Mobile.1.2.0.full.apk',
             'size': 67950000,
           },
         ],
@@ -196,7 +202,7 @@ void main() {
             'name': 'My.Music.Mobile.9.9.9.full.apk',
             'browser_download_url': 'https://example.com/draft.apk',
             'size': 70000000,
-          }
+          },
         ],
       },
       {
@@ -213,7 +219,8 @@ void main() {
           },
           {
             'name': 'My.Music.Mobile.1.1.9.full.apk',
-            'browser_download_url': 'https://example.com/My.Music.Mobile.1.1.9.full.apk',
+            'browser_download_url':
+                'https://example.com/My.Music.Mobile.1.1.9.full.apk',
             'size': 67521742,
           },
         ],
@@ -232,9 +239,10 @@ void main() {
         'assets': [
           {
             'name': 'My.Music.Mobile.1.1.9.1.full.apk',
-            'browser_download_url': 'https://example.com/My.Music.Mobile.1.1.9.1.full.apk',
+            'browser_download_url':
+                'https://example.com/My.Music.Mobile.1.1.9.1.full.apk',
             'size': 68000000,
-          }
+          },
         ],
       },
     ]);
@@ -242,43 +250,81 @@ void main() {
     expect(patchRelease?.assetName, 'My.Music.Mobile.1.1.9.1.full.apk');
   });
 
-  test('YouTube image normalization and HD cascade order thumbnails cleanly', () {
-    expect(
-      YtmInnertubeService.upgradeThumbUrl(
-        'https://i.ytimg.com/vi/abc123/maxresdefault.jpg?sqp=test',
-      ),
-      'https://i.ytimg.com/vi/abc123/hqdefault.jpg',
-    );
-    expect(
-      YtmInnertubeService.upgradeThumbUrl(
-        'https://yt3.googleusercontent.com/avatar=w1024-h1024-l90-rj',
-      ),
-      'https://yt3.googleusercontent.com/avatar=w720-h720-l90-rj',
-    );
-    expect(
-      YtmInnertubeService.hdThumbCandidates(
-        'https://i.ytimg.com/vi/4NRXx6U8ABQ/hqdefault.jpg',
-      ),
-      [
-        'https://i.ytimg.com/vi/4NRXx6U8ABQ/maxresdefault.jpg',
-        'https://i.ytimg.com/vi/4NRXx6U8ABQ/sddefault.jpg',
-        'https://i.ytimg.com/vi/4NRXx6U8ABQ/hqdefault.jpg',
-        'https://i.ytimg.com/vi/4NRXx6U8ABQ/mqdefault.jpg',
-        'https://i.ytimg.com/vi/4NRXx6U8ABQ/default.jpg',
-      ],
-    );
-    expect(
-      YtmInnertubeService.hdThumbCandidates(
-        'https://i.ytimg.com/vi_webp/4NRXx6U8ABQ/hqdefault.webp',
-        preferMaxRes: false,
-      ),
-      [
-        'https://i.ytimg.com/vi/4NRXx6U8ABQ/hqdefault.jpg',
-        'https://i.ytimg.com/vi/4NRXx6U8ABQ/mqdefault.jpg',
-        'https://i.ytimg.com/vi/4NRXx6U8ABQ/default.jpg',
-      ],
-    );
-  });
+  test(
+    'YouTube image normalization and HD cascade order thumbnails cleanly',
+    () {
+      expect(
+        YtmInnertubeService.upgradeThumbUrl(
+          'https://i.ytimg.com/vi/abc123/maxresdefault.jpg?sqp=test',
+        ),
+        'https://i.ytimg.com/vi/abc123/hqdefault.jpg',
+      );
+      expect(
+        YtmInnertubeService.upgradeThumbUrl(
+          'https://yt3.googleusercontent.com/avatar=w1024-h1024-l90-rj',
+        ),
+        'https://yt3.googleusercontent.com/avatar=w720-h720-l90-rj',
+      );
+      expect(
+        YtmInnertubeService.hdThumbCandidates(
+          'https://i.ytimg.com/vi/4NRXx6U8ABQ/hqdefault.jpg',
+        ),
+        [
+          'https://i.ytimg.com/vi/4NRXx6U8ABQ/sddefault.jpg',
+          'https://i.ytimg.com/vi/4NRXx6U8ABQ/maxresdefault.jpg',
+          'https://i.ytimg.com/vi/4NRXx6U8ABQ/hqdefault.jpg',
+          'https://i.ytimg.com/vi/4NRXx6U8ABQ/mqdefault.jpg',
+          'https://i.ytimg.com/vi/4NRXx6U8ABQ/default.jpg',
+        ],
+      );
+      expect(
+        YtmInnertubeService.hdThumbCandidates(
+          'https://i.ytimg.com/vi_webp/4NRXx6U8ABQ/hqdefault.webp',
+          preferMaxRes: false,
+        ),
+        [
+          'https://i.ytimg.com/vi/4NRXx6U8ABQ/hqdefault.jpg',
+          'https://i.ytimg.com/vi/4NRXx6U8ABQ/mqdefault.jpg',
+          'https://i.ytimg.com/vi/4NRXx6U8ABQ/default.jpg',
+        ],
+      );
+    },
+  );
+
+  test(
+    'Recommendation pages remove duplicate IDs across legacy yt prefixes',
+    () {
+      const recent = Track(
+        id: 'yt:abc123',
+        title: 'Recent Song',
+        artist: 'Artist',
+        durationSec: 180,
+        thumb: '',
+      );
+      const duplicate = Track(
+        id: 'abc123',
+        title: 'Same Song',
+        artist: 'Artist',
+        durationSec: 180,
+        thumb: '',
+      );
+      const fresh = Track(
+        id: 'def456',
+        title: 'Fresh Song',
+        artist: 'Artist',
+        durationSec: 180,
+        thumb: '',
+      );
+
+      expect(
+        YoutubeService.uniqueTracks(
+          [recent, duplicate, fresh],
+          excludingIds: const ['def456'],
+        ),
+        [recent],
+      );
+    },
+  );
 
   testWidgets('App smoke test', (WidgetTester tester) async {
     await tester.pumpWidget(const MyMusicApp());
@@ -286,46 +332,55 @@ void main() {
     expect(find.byType(MyMusicApp), findsOneWidget);
   });
 
-  testWidgets('Bottom navigation shows 3 tabs (Home, New, Library) + detached Search, and Library opens Settings', (WidgetTester tester) async {
-    await StorageService().patchSettings({'lyricsStyle': 'unsupported-desktop-style'});
+  testWidgets(
+    'Bottom navigation shows 3 tabs (Home, New, Library) + detached Search, and Library opens Settings',
+    (WidgetTester tester) async {
+      await StorageService().patchSettings({
+        'lyricsStyle': 'unsupported-desktop-style',
+      });
 
-    await tester.pumpWidget(const MyMusicApp());
-    await tester.pump();
+      await tester.pumpWidget(const MyMusicApp());
+      await tester.pump();
 
-    expect(find.text('Home'), findsWidgets);
-    expect(find.text('New'), findsOneWidget);
-    expect(find.text('Library'), findsOneWidget);
-    expect(find.byKey(const Key('detached_search_button')), findsOneWidget);
-    expect(find.text('Stats'), findsNothing);
-    expect(find.text('Settings'), findsNothing);
+      expect(find.text('Home'), findsWidgets);
+      expect(find.text('New'), findsOneWidget);
+      expect(find.text('Library'), findsOneWidget);
+      expect(find.byKey(const Key('detached_search_button')), findsOneWidget);
+      expect(find.text('Stats'), findsNothing);
+      expect(find.text('Settings'), findsNothing);
 
-    await tester.tap(find.text('Library'));
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 350));
-    expect(find.text('Liked Songs'), findsOneWidget);
-    expect(find.text('Recently Played'), findsOneWidget);
-    expect(find.text('Downloads'), findsWidgets);
-    expect(find.text('YOUR PLAYLISTS (0)'), findsOneWidget);
+      await tester.tap(find.text('Library'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 350));
+      expect(find.text('Liked Songs'), findsOneWidget);
+      expect(find.text('Recently Played'), findsOneWidget);
+      expect(find.text('Downloads'), findsWidgets);
+      expect(find.text('YOUR PLAYLISTS (0)'), findsOneWidget);
 
-    await tester.tap(find.byTooltip('Settings'));
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 350));
-    expect(find.byType(SettingsScreen), findsOneWidget);
-    expect(find.text('Account & Cloud Sync'), findsOneWidget);
+      await tester.tap(find.byTooltip('Settings'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 350));
+      expect(find.byType(SettingsScreen), findsOneWidget);
+      expect(find.text('Account & Cloud Sync'), findsOneWidget);
 
-    await tester.scrollUntilVisible(
-      find.text('Lyrics & Visual Animation'),
-      300,
-      scrollable: find.descendant(
-        of: find.byType(SettingsScreen),
-        matching: find.byType(Scrollable),
-      ).first,
-    );
-    await tester.pump();
-    expect(find.text('Lyrics & Visual Animation'), findsOneWidget);
-  });
+      await tester.scrollUntilVisible(
+        find.text('Lyrics & Visual Animation'),
+        300,
+        scrollable: find
+            .descendant(
+              of: find.byType(SettingsScreen),
+              matching: find.byType(Scrollable),
+            )
+            .first,
+      );
+      await tester.pump();
+      expect(find.text('Lyrics & Visual Animation'), findsOneWidget);
+    },
+  );
 
-  testWidgets('NowPlayingSheet Lyrics tab renders centered animated lyrics', (WidgetTester tester) async {
+  testWidgets('NowPlayingSheet Lyrics tab renders centered animated lyrics', (
+    WidgetTester tester,
+  ) async {
     await tester.pumpWidget(const MyMusicApp());
     await tester.pump();
 
@@ -343,94 +398,107 @@ void main() {
     expect(find.textContaining('SONARA'), findsNothing);
   });
 
-  testWidgets('NowPlayingSheet keeps screen awake only while Lyrics tab is open and uses Cosmic Engine branding',
-      (WidgetTester tester) async {
-    const channel = MethodChannel('com.induw.mymusic/native');
-    final keepAwakeCalls = <bool>[];
-    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
-        .setMockMethodCallHandler(channel, (MethodCall call) async {
-      if (call.method == 'setKeepScreenOn') {
-        final args = call.arguments as Map?;
-        keepAwakeCalls.add(args?['enable'] == true);
-        return true;
-      }
-      return null;
-    });
-    addTearDown(() {
+  testWidgets(
+    'NowPlayingSheet keeps screen awake only while Lyrics tab is open and uses Cosmic Engine branding',
+    (WidgetTester tester) async {
+      const channel = MethodChannel('com.induw.mymusic/native');
+      final keepAwakeCalls = <bool>[];
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
-          .setMockMethodCallHandler(channel, null);
-    });
+          .setMockMethodCallHandler(channel, (MethodCall call) async {
+            if (call.method == 'setKeepScreenOn') {
+              final args = call.arguments as Map?;
+              keepAwakeCalls.add(args?['enable'] == true);
+              return true;
+            }
+            return null;
+          });
+      addTearDown(() {
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(channel, null);
+      });
 
-    await StorageService().patchSettings({'lyricsStyle': 'cinematic', 'legacyMode': true});
-    await tester.pumpWidget(const MyMusicApp());
-    await tester.pump();
+      await StorageService().patchSettings({
+        'lyricsStyle': 'cinematic',
+        'legacyMode': true,
+      });
+      await tester.pumpWidget(const MyMusicApp());
+      await tester.pump();
 
-    await tester.tap(find.byType(MiniPlayer));
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 350));
-    expect(keepAwakeCalls, isEmpty);
+      await tester.tap(find.byType(MiniPlayer));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 350));
+      expect(keepAwakeCalls, isEmpty);
 
-    await tester.tap(find.text('Lyrics').first);
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 200));
-    expect(keepAwakeCalls, [true]);
-    expect(find.textContaining('My Music Cosmic Engine'), findsWidgets);
-    expect(find.textContaining('SONARA'), findsNothing);
+      await tester.tap(find.text('Lyrics').first);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 200));
+      expect(keepAwakeCalls, [true]);
+      expect(find.textContaining('My Music Cosmic Engine'), findsWidgets);
+      expect(find.textContaining('SONARA'), findsNothing);
 
-    await tester.tap(find.text('Up Next'));
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 200));
-    expect(keepAwakeCalls, [true, false]);
+      await tester.tap(find.text('Up Next'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 200));
+      expect(keepAwakeCalls, [true, false]);
 
-    await tester.tap(find.text('Lyrics').first);
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 200));
-    expect(keepAwakeCalls, [true, false, true]);
+      await tester.tap(find.text('Lyrics').first);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 200));
+      expect(keepAwakeCalls, [true, false, true]);
 
-    await tester.pumpWidget(const SizedBox.shrink());
-    await tester.pump();
-    expect(keepAwakeCalls.last, isFalse);
-  });
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump();
+      expect(keepAwakeCalls.last, isFalse);
+    },
+  );
 
-  testWidgets('Startup restores saved listening timestamp and shows Home discovery songs immediately', (WidgetTester tester) async {
-    const savedTrack = Track(
-      id: 'yt:resume_1',
-      title: 'Midnight Drive',
-      artist: 'Klang Artist',
-      durationSec: 200,
-      thumb: '',
-    );
-    await StorageService().savePlaybackSession(
-      const PlaybackSession(
-        track: savedTrack,
-        queue: [savedTrack],
-        currentIndex: 0,
-        contextTitle: 'Search: Midnight',
-        positionMs: 84000,
-        durationMs: 200000,
-      ),
-    );
+  testWidgets(
+    'Startup restores saved listening timestamp and shows Home discovery songs immediately',
+    (WidgetTester tester) async {
+      const savedTrack = Track(
+        id: 'yt:resume_1',
+        title: 'Midnight Drive',
+        artist: 'Klang Artist',
+        durationSec: 200,
+        thumb: '',
+      );
+      await StorageService().savePlaybackSession(
+        const PlaybackSession(
+          track: savedTrack,
+          queue: [savedTrack],
+          currentIndex: 0,
+          contextTitle: 'Search: Midnight',
+          positionMs: 84000,
+          durationMs: 200000,
+        ),
+      );
 
-    await tester.pumpWidget(const MyMusicApp());
-    await tester.pump();
+      await tester.pumpWidget(const MyMusicApp());
+      await tester.pump();
 
-    expect(AudioPlayerService().currentTrack?.id, 'yt:resume_1');
-    expect(AudioPlayerService().pendingResumePosition, const Duration(seconds: 84));
-    expect(
-      find.descendant(of: find.byType(MiniPlayer), matching: find.text('Midnight Drive')),
-      findsOneWidget,
-    );
-    expect(find.text('You may also like'), findsOneWidget);
+      expect(AudioPlayerService().currentTrack?.id, 'yt:resume_1');
+      expect(
+        AudioPlayerService().pendingResumePosition,
+        const Duration(seconds: 84),
+      );
+      expect(
+        find.descendant(
+          of: find.byType(MiniPlayer),
+          matching: find.text('Midnight Drive'),
+        ),
+        findsOneWidget,
+      );
+      expect(find.text('You may also like'), findsOneWidget);
 
-    await tester.tap(find.byType(MiniPlayer));
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 400));
-    expect(find.text('1:24'), findsOneWidget);
+      await tester.tap(find.byType(MiniPlayer));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(find.text('1:24'), findsOneWidget);
 
-    await StorageService().clearPlaybackSession();
-    await AudioPlayerService().seek(Duration.zero);
-  });
-
+      await StorageService().clearPlaybackSession();
+      await AudioPlayerService().seek(Duration.zero);
+    },
+  );
 
   test('AppUpdateService isNewerVersion detects 1.2.1 > 1.2.0', () {
     expect(AppUpdateService.isNewerVersion('1.2.1', '1.2.0'), isTrue);
@@ -438,29 +506,37 @@ void main() {
     expect(AppUpdateService.isNewerVersion('1.2.1', '1.2.1'), isFalse);
   });
 
-  testWidgets('TrackCard inside MyMusicApp shows no ParentDataWidget error when download triggers',
-      (WidgetTester tester) async {
-    final parentDataErrors = <String>[];
-    final originalOnError = FlutterError.onError;
-    FlutterError.onError = (details) {
-      final msg = details.exceptionAsString();
-      if (msg.contains('ParentDataWidget') || msg.contains('Incorrect use of ParentDataWidget')) {
-        parentDataErrors.add(msg);
-      } else {
-        originalOnError?.call(details);
-      }
-    };
-    addTearDown(() { FlutterError.onError = originalOnError; });
+  testWidgets(
+    'TrackCard inside MyMusicApp shows no ParentDataWidget error when download triggers',
+    (WidgetTester tester) async {
+      final parentDataErrors = <String>[];
+      final originalOnError = FlutterError.onError;
+      FlutterError.onError = (details) {
+        final msg = details.exceptionAsString();
+        if (msg.contains('ParentDataWidget') ||
+            msg.contains('Incorrect use of ParentDataWidget')) {
+          parentDataErrors.add(msg);
+        } else {
+          originalOnError?.call(details);
+        }
+      };
+      addTearDown(() {
+        FlutterError.onError = originalOnError;
+      });
 
-    await tester.pumpWidget(const MyMusicApp());
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 400));
-    // The home screen renders TrackCard widgets; trigger a download notification
-    DownloadService().notifyListeners();
-    await tester.pump();
-    expect(parentDataErrors, isEmpty,
-        reason: 'ParentDataWidget error: Positioned must be direct child of Stack, not inside ListenableBuilder');
-  });
+      await tester.pumpWidget(const MyMusicApp());
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      // The home screen renders TrackCard widgets; trigger a download notification
+      DownloadService().notifyListeners();
+      await tester.pump();
+      expect(
+        parentDataErrors,
+        isEmpty,
+        reason: 'ParentDataWidget error: Positioned must be direct child of Stack, not inside ListenableBuilder',
+      );
+    },
+  );
 
   test('ResilientDnsHttpClient parses DoH A records and formats DNS errors cleanly', () {
     final ips = ResilientDnsHttpClient.parseDohIpAddresses('''
@@ -474,12 +550,17 @@ void main() {
         ]
       }
     ''');
-    expect(ips.map((e) => e.address).toList(), ['104.18.38.10', '172.64.149.246']);
+    expect(ips.map((e) => e.address).toList(), [
+      '104.18.38.10',
+      '172.64.149.246',
+    ]);
 
     final dnsMsg = AuthSyncService.formatAuthError(
       http.ClientException(
         "SocketException: Failed host lookup: 'sjvnqqacnbnqdljuhpsh.supabase.co' (OS Error: No address associated with hostname, errno = 7)",
-        Uri.parse('https://sjvnqqacnbnqdljuhpsh.supabase.co/auth/v1/token?grant_type=pkce'),
+        Uri.parse(
+          'https://sjvnqqacnbnqdljuhpsh.supabase.co/auth/v1/token?grant_type=pkce',
+        ),
       ),
     );
     expect(dnsMsg, contains('DNS lookup failed'));
@@ -491,7 +572,9 @@ void main() {
       contains('timed out'),
     );
     expect(
-      AuthSyncService.formatAuthError(const AuthException('Invalid login credentials')),
+      AuthSyncService.formatAuthError(
+        const AuthException('Invalid login credentials'),
+      ),
       'Invalid login credentials',
     );
   });
@@ -533,7 +616,9 @@ void main() {
       addTearDown(client.close);
 
       final resp = await client.post(
-        Uri.parse('http://mock.supabase.co:${server.port}/auth/v1/token?grant_type=pkce'),
+        Uri.parse(
+          'http://mock.supabase.co:${server.port}/auth/v1/token?grant_type=pkce',
+        ),
         headers: {'Content-Type': 'application/json'},
         body: '{"auth_code":"abc123"}',
       );
@@ -546,202 +631,252 @@ void main() {
     }, _PassthroughHttpOverrides());
   });
 
-  testWidgets('Notification panel Like action stays synced with MiniPlayer favorite button',
-      (WidgetTester tester) async {
-    await tester.pumpWidget(const MyMusicApp());
-    await tester.pump();
+  testWidgets(
+    'Notification panel Like action stays synced with MiniPlayer favorite button',
+    (WidgetTester tester) async {
+      await tester.pumpWidget(const MyMusicApp());
+      await tester.pump();
 
-    final track = AudioPlayerService().currentTrack!;
-    expect(StorageService().isFavorite(track.id), isFalse);
-    expect(MediaNotificationBridge.debugLatestPlaybackState?.controls[3].action, MediaAction.custom);
-    expect(MediaNotificationBridge.debugLatestPlaybackState?.controls[3].label, 'Like');
-    expect(
-      MediaNotificationBridge.debugLatestPlaybackState?.controls[3].androidIcon,
-      'drawable/ic_action_favorite_border',
-    );
-    expect(find.byIcon(Icons.favorite_border_rounded), findsWidgets);
-
-    // Tapping Like from notification panel updates storage, notification icon, and in-app UI
-    await AudioPlayerService().toggleCurrentTrackFavorite();
-    await tester.pump(const Duration(milliseconds: 50));
-    expect(StorageService().isFavorite(track.id), isTrue);
-    expect(MediaNotificationBridge.debugLatestPlaybackState?.controls[3].label, 'Unlike');
-    expect(
-      MediaNotificationBridge.debugLatestPlaybackState?.controls[3].androidIcon,
-      'drawable/ic_action_favorite',
-    );
-
-    // Open NowPlayingSheet and tap Like back off -> updates notification button back to Like
-    await tester.tap(find.byType(MiniPlayer));
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 400));
-    await tester.tap(
-      find.descendant(
-        of: find.byType(NowPlayingSheet),
-        matching: find.byIcon(Icons.favorite_rounded),
-      ).first,
-    );
-    await tester.pump(const Duration(milliseconds: 50));
-    expect(StorageService().isFavorite(track.id), isFalse);
-    expect(MediaNotificationBridge.debugLatestPlaybackState?.controls[3].label, 'Like');
-    expect(
-      MediaNotificationBridge.debugLatestPlaybackState?.controls[3].androidIcon,
-      'drawable/ic_action_favorite_border',
-    );
-  });
-
-  testWidgets('AudioPlayerService syncs live lyrics to lock-screen MediaItem and Settings exposes notification controls',
-      (WidgetTester tester) async {
-    await tester.pumpWidget(const MyMusicApp());
-    await tester.pump();
-
-    await AudioPlayerService().seek(Duration.zero);
-    final track = AudioPlayerService().currentTrack!;
-    AudioPlayerService().setNotificationLyricsForTest(
-      track.id,
-      const LyricsData(
-        synced: [
-          LyricLine(timeSec: 0, text: 'Glow in the midnight'),
-          LyricLine(timeSec: 12, text: 'Shadows fade away'),
-        ],
-      ),
-    );
-    expect(MediaNotificationBridge.debugLatestMediaItem?.artist, '♪ Glow in the midnight');
-    expect(
-      MediaNotificationBridge.debugLatestMediaItem?.displayDescription,
-      '${track.artist} • ♪ Shadows fade away',
-    );
-
-    await tester.tap(find.text('Library'));
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 300));
-    await tester.tap(find.byTooltip('Settings'));
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 350));
-
-    await tester.scrollUntilVisible(
-      find.text('Lock-Screen Notification Lyrics'),
-      300,
-      scrollable: find.descendant(
-        of: find.byType(SettingsScreen),
-        matching: find.byType(Scrollable),
-      ).first,
-    );
-    await tester.pump();
-    expect(find.text('Lock-Screen Notification Lyrics'), findsOneWidget);
-    expect(find.text('Lock-Screen & Notification Visualizer'), findsOneWidget);
-
-    await tester.tap(find.text('Lock-Screen Notification Lyrics'));
-    await tester.pump();
-    expect(MediaNotificationBridge.debugLatestMediaItem?.artist, track.artist);
-  });
-
-  testWidgets('Settings renders Bandwidth, Quality & Pre-Cache controls and persists selections',
-      (WidgetTester tester) async {
-    await tester.pumpWidget(const MyMusicApp());
-    await tester.pump();
-
-    await tester.tap(find.text('Library'));
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 300));
-    await tester.tap(find.byTooltip('Settings'));
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 350));
-
-    await tester.scrollUntilVisible(
-      find.text('Bandwidth, Quality & Pre-Cache'),
-      300,
-      scrollable: find.descendant(
-        of: find.byType(SettingsScreen),
-        matching: find.byType(Scrollable),
-      ).first,
-    );
-    await tester.pump();
-
-    expect(find.text('Bandwidth, Quality & Pre-Cache'), findsOneWidget);
-    expect(find.text('Auto (Adaptive)'), findsOneWidget);
-    expect(find.text('Next 5'), findsOneWidget);
-    expect(find.text('Next 10'), findsOneWidget);
-
-    await tester.tap(find.text('Low (Data Saver)'));
-    await tester.pump();
-    await tester.tap(find.text('Next 10'));
-    await tester.pump();
-
-    final s = StorageService().getSettingsMap();
-    expect(s['audioQuality'], 'low');
-    expect(s['preCacheCount'], 10);
-  });
-
-  testWidgets('All 5 tabs render at 360x780 @ 1.25x scale with zero RenderFlex overflows',
-      (WidgetTester tester) async {
-    tester.view.physicalSize = const Size(360, 780);
-    tester.view.devicePixelRatio = 1.0;
-    addTearDown(() {
-      tester.view.resetPhysicalSize();
-      tester.view.resetDevicePixelRatio();
-    });
-
-    final overflows = <String>[];
-    final originalOnError = FlutterError.onError;
-    FlutterError.onError = (details) {
-      final msg = details.exceptionAsString();
-      if (msg.contains('overflowed') || msg.contains('RenderFlex')) {
-        overflows.add(details.toString());
-      } else {
-        originalOnError?.call(details);
-      }
-    };
-    try {
-      await tester.pumpWidget(
-        MediaQuery(
-          data: const MediaQueryData(
-            size: Size(360, 780),
-            textScaler: TextScaler.linear(1.25),
-          ),
-          child: const MyMusicApp(),
-        ),
+      final track = AudioPlayerService().currentTrack!;
+      expect(StorageService().isFavorite(track.id), isFalse);
+      expect(
+        MediaNotificationBridge.debugLatestPlaybackState?.controls[3].action,
+        MediaAction.custom,
       );
+      expect(
+        MediaNotificationBridge.debugLatestPlaybackState?.controls[3].label,
+        'Like',
+      );
+      expect(
+        MediaNotificationBridge
+            .debugLatestPlaybackState
+            ?.controls[3]
+            .androidIcon,
+        'drawable/ic_action_favorite_border',
+      );
+      expect(find.byIcon(Icons.favorite_border_rounded), findsWidgets);
+
+      // Tapping Like from notification panel updates storage, notification icon, and in-app UI
+      await AudioPlayerService().toggleCurrentTrackFavorite();
+      await tester.pump(const Duration(milliseconds: 50));
+      expect(StorageService().isFavorite(track.id), isTrue);
+      expect(
+        MediaNotificationBridge.debugLatestPlaybackState?.controls[3].label,
+        'Unlike',
+      );
+      expect(
+        MediaNotificationBridge
+            .debugLatestPlaybackState
+            ?.controls[3]
+            .androidIcon,
+        'drawable/ic_action_favorite',
+      );
+
+      // Open NowPlayingSheet and tap Like back off -> updates notification button back to Like
+      await tester.tap(find.byType(MiniPlayer));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 400));
+      await tester.tap(
+        find
+            .descendant(
+              of: find.byType(NowPlayingSheet),
+              matching: find.byIcon(Icons.favorite_rounded),
+            )
+            .first,
+      );
+      await tester.pump(const Duration(milliseconds: 50));
+      expect(StorageService().isFavorite(track.id), isFalse);
+      expect(
+        MediaNotificationBridge.debugLatestPlaybackState?.controls[3].label,
+        'Like',
+      );
+      expect(
+        MediaNotificationBridge
+            .debugLatestPlaybackState
+            ?.controls[3]
+            .androidIcon,
+        'drawable/ic_action_favorite_border',
+      );
+    },
+  );
 
-      for (final tab in ['New', 'Library']) {
-        await tester.tap(find.text(tab).first);
-        await tester.pump();
-        await tester.pump(const Duration(milliseconds: 350));
-      }
+  testWidgets(
+    'AudioPlayerService syncs live lyrics to lock-screen MediaItem and Settings exposes notification controls',
+    (WidgetTester tester) async {
+      await tester.pumpWidget(const MyMusicApp());
+      await tester.pump();
+
+      await AudioPlayerService().seek(Duration.zero);
+      final track = AudioPlayerService().currentTrack!;
+      AudioPlayerService().setNotificationLyricsForTest(
+        track.id,
+        const LyricsData(
+          synced: [
+            LyricLine(timeSec: 0, text: 'Glow in the midnight'),
+            LyricLine(timeSec: 12, text: 'Shadows fade away'),
+          ],
+        ),
+      );
+      expect(
+        MediaNotificationBridge.debugLatestMediaItem?.artist,
+        '♪ Glow in the midnight',
+      );
+      expect(
+        MediaNotificationBridge.debugLatestMediaItem?.displayDescription,
+        '${track.artist} • ♪ Shadows fade away',
+      );
+
+      await tester.tap(find.text('Library'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
       await tester.tap(find.byTooltip('Settings'));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 350));
-      await tester.tap(find.byKey(const Key('detached_search_button')));
+
+      await tester.scrollUntilVisible(
+        find.text('Lock-Screen Notification Lyrics'),
+        300,
+        scrollable: find
+            .descendant(
+              of: find.byType(SettingsScreen),
+              matching: find.byType(Scrollable),
+            )
+            .first,
+      );
+      await tester.pump();
+      expect(find.text('Lock-Screen Notification Lyrics'), findsOneWidget);
+      expect(
+        find.text('Lock-Screen & Notification Visualizer'),
+        findsOneWidget,
+      );
+
+      await tester.tap(find.text('Lock-Screen Notification Lyrics'));
+      await tester.pump();
+      expect(
+        MediaNotificationBridge.debugLatestMediaItem?.artist,
+        track.artist,
+      );
+    },
+  );
+
+  testWidgets(
+    'Settings renders Bandwidth, Quality & Pre-Cache controls and persists selections',
+    (WidgetTester tester) async {
+      await tester.pumpWidget(const MyMusicApp());
+      await tester.pump();
+
+      await tester.tap(find.text('Library'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.tap(find.byTooltip('Settings'));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 350));
-    } finally {
-      FlutterError.onError = originalOnError;
-    }
-    expect(overflows, isEmpty,
-        reason: 'RenderFlex overflows at 360x780 @ 1.25x: ${overflows.join(', ')}');
-  });
 
-  testWidgets('MyMusicApp shows Hidara-inspired LoadingSplashOverlay and dismisses cleanly',
-      (WidgetTester tester) async {
-    await tester.pumpWidget(const MyMusicApp(showSplash: true));
-    await tester.pump();
+      await tester.scrollUntilVisible(
+        find.text('Bandwidth, Quality & Pre-Cache'),
+        300,
+        scrollable: find
+            .descendant(
+              of: find.byType(SettingsScreen),
+              matching: find.byType(Scrollable),
+            )
+            .first,
+      );
+      await tester.pump();
 
-    expect(find.byType(LoadingSplashOverlay), findsOneWidget);
-    expect(find.text('Preparing audio engine...'), findsOneWidget);
+      expect(find.text('Bandwidth, Quality & Pre-Cache'), findsOneWidget);
+      expect(find.text('Auto (Adaptive)'), findsOneWidget);
+      expect(find.text('Next 5'), findsOneWidget);
+      expect(find.text('Next 10'), findsOneWidget);
 
-    await tester.pump(const Duration(milliseconds: 700));
-    expect(find.byType(LoadingSplashOverlay), findsOneWidget);
+      await tester.tap(find.text('Low (Data Saver)'));
+      await tester.pump();
+      await tester.tap(find.text('Next 10'));
+      await tester.pump();
 
-    await tester.pump(const Duration(milliseconds: 650));
-    await tester.pump(const Duration(milliseconds: 450));
-    expect(find.byType(LoadingSplashOverlay), findsNothing);
+      final s = StorageService().getSettingsMap();
+      expect(s['audioQuality'], 'low');
+      expect(s['preCacheCount'], 10);
+    },
+  );
 
-    await tester.tap(find.text('Library'));
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 350));
-  });
+  testWidgets(
+    'All 5 tabs render at 360x780 @ 1.25x scale with zero RenderFlex overflows',
+    (WidgetTester tester) async {
+      tester.view.physicalSize = const Size(360, 780);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(() {
+        tester.view.resetPhysicalSize();
+        tester.view.resetDevicePixelRatio();
+      });
+
+      final overflows = <String>[];
+      final originalOnError = FlutterError.onError;
+      FlutterError.onError = (details) {
+        final msg = details.exceptionAsString();
+        if (msg.contains('overflowed') || msg.contains('RenderFlex')) {
+          overflows.add(details.toString());
+        } else {
+          originalOnError?.call(details);
+        }
+      };
+      try {
+        await tester.pumpWidget(
+          MediaQuery(
+            data: const MediaQueryData(
+              size: Size(360, 780),
+              textScaler: TextScaler.linear(1.25),
+            ),
+            child: const MyMusicApp(),
+          ),
+        );
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 400));
+
+        for (final tab in ['New', 'Library']) {
+          await tester.tap(find.text(tab).first);
+          await tester.pump();
+          await tester.pump(const Duration(milliseconds: 350));
+        }
+        await tester.tap(find.byTooltip('Settings'));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 350));
+        await tester.tap(find.byKey(const Key('detached_search_button')));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 350));
+      } finally {
+        FlutterError.onError = originalOnError;
+      }
+      expect(
+        overflows,
+        isEmpty,
+        reason:
+            'RenderFlex overflows at 360x780 @ 1.25x: ${overflows.join(', ')}',
+      );
+    },
+  );
+
+  testWidgets(
+    'MyMusicApp shows Hidara-inspired LoadingSplashOverlay and dismisses cleanly',
+    (WidgetTester tester) async {
+      await tester.pumpWidget(const MyMusicApp(showSplash: true));
+      await tester.pump();
+
+      expect(find.byType(LoadingSplashOverlay), findsOneWidget);
+      expect(find.text('Preparing audio engine...'), findsOneWidget);
+
+      await tester.pump(const Duration(milliseconds: 700));
+      expect(find.byType(LoadingSplashOverlay), findsOneWidget);
+
+      await tester.pump(const Duration(milliseconds: 650));
+      await tester.pump(const Duration(milliseconds: 450));
+      expect(find.byType(LoadingSplashOverlay), findsNothing);
+
+      await tester.tap(find.text('Library'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 350));
+    },
+  );
 
   test('DynamicLyricsConfig exposes 12 v5 presets, 9 layouts, Indic ligature tokenization, and STL5/STL2 codes', () {
     expect(DynamicLyricsConfig.v5Presets.length, 12);
@@ -761,7 +896,12 @@ void main() {
     expect(siInfo.id, 'sinhala');
     expect(siInfo.isIndic, isTrue);
     expect(siInfo.lang, 'si');
-    expect(DynamicLyricsConfig.segmentScriptClusters('ක්‍රමයෙන්'), ['ක්‍ර', 'ම', 'යෙ', 'න්']);
+    expect(DynamicLyricsConfig.segmentScriptClusters('ක්‍රමයෙන්'), [
+      'ක්‍ර',
+      'ම',
+      'යෙ',
+      'න්',
+    ]);
     expect(DynamicLyricsConfig.segmentScriptClusters('க்ஷணப்').first, 'க்ஷ');
     expect(DynamicLyricsConfig.segmentScriptClusters('क्षितिज').first, 'क्षि');
 
@@ -782,18 +922,26 @@ void main() {
     expect(decoded5.bezier, [0.22, 1.4, 0.36, 1.0]);
     expect(decoded5.presetName, 'My Sky Ring');
 
-    final decoded2 = DynamicLyricsConfig.parseLookCode(code5.replaceFirst('STL5:', 'STL2:'));
+    final decoded2 = DynamicLyricsConfig.parseLookCode(
+      code5.replaceFirst('STL5:', 'STL2:'),
+    );
     expect(decoded2, isNotNull);
     expect(decoded2!.layout, 'sky-ring');
 
     // Discord ID sanitizer
-    expect(DynamicLyricsConfig.sanitizeDiscordAppId(' 123456789012345678 '), '123456789012345678');
+    expect(
+      DynamicLyricsConfig.sanitizeDiscordAppId(' 123456789012345678 '),
+      '123456789012345678',
+    );
     expect(DynamicLyricsConfig.sanitizeDiscordAppId('12345'), '');
   });
 
   test('AppUpdateService compares beta pre-release SemVer versions and filters prerelease APK assets', () {
     expect(AppUpdateService.isNewerVersion('1.4.0-beta.1', '1.3.4'), isTrue);
-    expect(AppUpdateService.isNewerVersion('1.4.0-beta.2', '1.4.0-beta.1'), isTrue);
+    expect(
+      AppUpdateService.isNewerVersion('1.4.0-beta.2', '1.4.0-beta.1'),
+      isTrue,
+    );
     expect(AppUpdateService.isNewerVersion('1.4.0', '1.4.0-beta.2'), isTrue);
     expect(AppUpdateService.isNewerVersion('1.4.0-beta.1', '1.4.0'), isFalse);
 
@@ -806,7 +954,8 @@ void main() {
         'assets': [
           {
             'name': 'My.Music.Mobile.1.4.0-beta.1.full.apk',
-            'browser_download_url': 'https://example.invalid/My.Music.Mobile.1.4.0-beta.1.full.apk',
+            'browser_download_url':
+                'https://example.invalid/My.Music.Mobile.1.4.0-beta.1.full.apk',
             'size': 25000000,
           },
         ],
@@ -819,17 +968,24 @@ void main() {
         'assets': [
           {
             'name': 'My.Music.Mobile.1.3.4.full.apk',
-            'browser_download_url': 'https://example.invalid/My.Music.Mobile.1.3.4.full.apk',
+            'browser_download_url':
+                'https://example.invalid/My.Music.Mobile.1.3.4.full.apk',
             'size': 24000000,
           },
         ],
       },
     ];
 
-    final stableRelease = AppUpdateService.parseLatestMobileRelease(releases, allowPrerelease: false);
+    final stableRelease = AppUpdateService.parseLatestMobileRelease(
+      releases,
+      allowPrerelease: false,
+    );
     expect(stableRelease?.version, '1.3.4');
 
-    final betaRelease = AppUpdateService.parseLatestMobileRelease(releases, allowPrerelease: true);
+    final betaRelease = AppUpdateService.parseLatestMobileRelease(
+      releases,
+      allowPrerelease: true,
+    );
     expect(betaRelease?.version, '1.4.0-beta.1');
     expect(betaRelease?.assetName, 'My.Music.Mobile.1.4.0-beta.1.full.apk');
   });
@@ -845,270 +1001,334 @@ void main() {
         thumb: 'https://i.ytimg.com/vi/track$i/hqdefault.jpg',
       ),
     );
-    final res = YtmSearchResult(songs: songs, continuation: 'CAMS_PAGE_2_TOKEN');
+    final res = YtmSearchResult(
+      songs: songs,
+      continuation: 'CAMS_PAGE_2_TOKEN',
+    );
     expect(res.songs.length, 45);
     expect(res.continuation, 'CAMS_PAGE_2_TOKEN');
   });
 
-  testWidgets('NowPlayingSheet renders DynamicLyricsStageV5 for stl-sky-ring without overflow and Settings exposes Discord App ID',
-      (WidgetTester tester) async {
-    final skyPreset = DynamicLyricsConfig.getPresetByStyleId('stl-sky-ring')!;
-    await StorageService().patchSettings({
-      'lyricsStyle': 'stl-sky-ring',
-      'dynamicLyricsConfig': skyPreset.config.toJson(),
-    });
+  testWidgets(
+    'NowPlayingSheet renders DynamicLyricsStageV5 for stl-sky-ring without overflow and Settings exposes Discord App ID',
+    (WidgetTester tester) async {
+      final skyPreset = DynamicLyricsConfig.getPresetByStyleId('stl-sky-ring')!;
+      await StorageService().patchSettings({
+        'lyricsStyle': 'stl-sky-ring',
+        'dynamicLyricsConfig': skyPreset.config.toJson(),
+      });
 
-    await tester.pumpWidget(const MyMusicApp());
-    await tester.pump();
+      await tester.pumpWidget(const MyMusicApp());
+      await tester.pump();
 
-    final track = AudioPlayerService().currentTrack!;
-    AudioPlayerService().setNotificationLyricsForTest(
-      track.id,
-      const LyricsData(
-        synced: [
-          LyricLine(timeSec: 0, text: 'ක්‍රමයෙන් midnight skyline'),
-          LyricLine(timeSec: 8, text: 'Starlight over Colombo'),
-        ],
-      ),
-    );
-
-    // Open NowPlayingSheet via MiniPlayer
-    await tester.tap(find.byType(MiniPlayer));
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 450));
-    expect(find.byType(NowPlayingSheet), findsOneWidget);
-
-    await tester.tap(find.descendant(of: find.byType(NowPlayingSheet), matching: find.text('Lyrics')));
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 200));
-
-    expect(find.byType(DynamicLyricsStageV5), findsOneWidget);
-
-    // Dismiss NowPlayingSheet
-    Navigator.of(tester.element(find.byType(NowPlayingSheet))).pop();
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 450));
-
-    // Verify Discord Rich Presence Application ID controls in Settings
-    await tester.tap(find.text('Library'));
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 300));
-    await tester.tap(find.byTooltip('Settings'));
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 350));
-
-    await tester.scrollUntilVisible(
-      find.text('Discord Rich Presence & Sources'),
-      300,
-      scrollable: find.descendant(
-        of: find.byType(SettingsScreen),
-        matching: find.byType(Scrollable),
-      ).first,
-    );
-    await tester.pump();
-
-    expect(find.text('Discord Rich Presence & Sources'), findsOneWidget);
-    expect(find.text('Discord Application ID (17-22 digits)'), findsOneWidget);
-  });
-
-  testWidgets('Liquid Glass default UI & Legacy Mode switch excludes Dynamic Lyrics Engine without overflow at 360x780',
-      (WidgetTester tester) async {
-    tester.view.physicalSize = const Size(360, 780);
-    tester.view.devicePixelRatio = 1.0;
-    addTearDown(() {
-      tester.view.resetPhysicalSize();
-      tester.view.resetDevicePixelRatio();
-    });
-
-    final overflows = <String>[];
-    final originalOnError = FlutterError.onError;
-    FlutterError.onError = (details) {
-      final msg = details.exceptionAsString();
-      if (msg.contains('overflowed') || msg.contains('RenderFlex')) {
-        overflows.add(details.toString());
-      } else {
-        originalOnError?.call(details);
-      }
-    };
-    addTearDown(() { FlutterError.onError = originalOnError; });
-
-    final roulettePreset = DynamicLyricsConfig.getPresetByStyleId('stl-spatial-roulette')!;
-    await StorageService().patchSettings({
-      'legacyMode': false,
-      'lyricsStyle': 'stl-spatial-roulette',
-      'dynamicLyricsConfig': roulettePreset.config.toJson(),
-    });
-
-    await tester.pumpWidget(
-      MediaQuery(
-        data: const MediaQueryData(
-          size: Size(360, 780),
-          textScaler: TextScaler.linear(1.25),
+      final track = AudioPlayerService().currentTrack!;
+      AudioPlayerService().setNotificationLyricsForTest(
+        track.id,
+        const LyricsData(
+          synced: [
+            LyricLine(timeSec: 0, text: 'ක්‍රමයෙන් midnight skyline'),
+            LyricLine(timeSec: 8, text: 'Starlight over Colombo'),
+          ],
         ),
-        child: const MyMusicApp(),
-      ),
-    );
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 350));
+      );
 
-    // 0. Verify Hero Banner (without little scroll list below) + You may also like
-    expect(find.byKey(const Key('home_hero_banner')), findsOneWidget);
-    expect(find.text('You may also like'), findsOneWidget);
-    expect(find.text('LOSSLESS'), findsWidgets);
+      // Open NowPlayingSheet via MiniPlayer
+      await tester.tap(find.byType(MiniPlayer));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 450));
+      expect(find.byType(NowPlayingSheet), findsOneWidget);
 
-    final track = AudioPlayerService().currentTrack!;
-    AudioPlayerService().setNotificationLyricsForTest(
-      track.id,
-      const LyricsData(
-        synced: [
-          LyricLine(timeSec: 0, text: 'Crystal skyline above the ocean'),
-          LyricLine(timeSec: 6, text: 'Midnight echoes fade'),
-        ],
-      ),
-    );
+      await tester.tap(
+        find.descendant(
+          of: find.byType(NowPlayingSheet),
+          matching: find.text('Lyrics'),
+        ),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 200));
 
-    // 1. Default Liquid Glass UI shows Studio v5 & DynamicLyricsStageV5
-    await tester.tap(find.descendant(of: find.byType(MiniPlayer), matching: find.text(track.title)));
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 450));
-    expect(find.byType(NowPlayingSheet), findsOneWidget);
-    await tester.tap(find.descendant(of: find.byType(NowPlayingSheet), matching: find.text('Lyrics')));
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 200));
+      expect(find.byType(DynamicLyricsStageV5), findsOneWidget);
 
-    expect(find.byType(DynamicLyricsStageV5), findsOneWidget);
-    expect(find.text('Studio v5'), findsOneWidget);
+      // Dismiss NowPlayingSheet
+      Navigator.of(tester.element(find.byType(NowPlayingSheet))).pop();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 450));
 
-    Navigator.of(tester.element(find.byType(NowPlayingSheet))).pop();
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 450));
-
-    // Verify all 3 primary tabs + Settings render cleanly at 360x780 in Liquid Glass UI
-    for (final tab in ['New', 'Library']) {
-      await tester.tap(find.text(tab).first);
+      // Verify Discord Rich Presence Application ID controls in Settings
+      await tester.tap(find.text('Library'));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 300));
-    }
-    await tester.tap(find.byTooltip('Settings'));
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 300));
+      await tester.tap(find.byTooltip('Settings'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 350));
 
-    // 2. Toggle Legacy Mode ON via button in Settings
-    await tester.scrollUntilVisible(
-      find.text('Switch to Legacy Mode'),
-      250,
-      scrollable: find.descendant(
-        of: find.byType(SettingsScreen),
-        matching: find.byType(Scrollable),
-      ).first,
-    );
-    await tester.pump();
-    expect(find.text('UI Experience & Legacy Mode'), findsOneWidget);
+      await tester.scrollUntilVisible(
+        find.text('Discord Rich Presence & Sources'),
+        300,
+        scrollable: find
+            .descendant(
+              of: find.byType(SettingsScreen),
+              matching: find.byType(Scrollable),
+            )
+            .first,
+      );
+      await tester.pump();
 
-    await tester.tap(find.text('Switch to Legacy Mode'));
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 300));
+      expect(find.text('Discord Rich Presence & Sources'), findsOneWidget);
+      expect(
+        find.text('Discord Application ID (17-22 digits)'),
+        findsOneWidget,
+      );
+    },
+  );
 
-    expect(StorageService().getSettingsMap()['legacyMode'], isTrue);
-    expect(StorageService().getSettingsMap()['lyricsStyle'], 'stl-spatial-roulette');
-    expect(find.text('Switch to Liquid Glass UI'), findsOneWidget);
+  testWidgets(
+    'Liquid Glass default UI & Legacy Mode switch excludes Dynamic Lyrics Engine without overflow at 360x780',
+    (WidgetTester tester) async {
+      tester.view.physicalSize = const Size(360, 780);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(() {
+        tester.view.resetPhysicalSize();
+        tester.view.resetDevicePixelRatio();
+      });
 
-    // Verify Studio v5 button is removed in Settings when Legacy Mode is ON
-    await tester.scrollUntilVisible(
-      find.text('Lyrics & Visual Animation'),
-      300,
-      scrollable: find.descendant(
-        of: find.byType(SettingsScreen),
-        matching: find.byType(Scrollable),
-      ).first,
-    );
-    await tester.pump();
-    expect(find.text('Customize Dynamic Lyrics Studio v5'), findsNothing);
-    expect(
-      find.text('Legacy Mode active: using classic lyrics modes without Dynamic Lyrics Studio v5.'),
-      findsOneWidget,
-    );
+      final overflows = <String>[];
+      final originalOnError = FlutterError.onError;
+      FlutterError.onError = (details) {
+        final msg = details.exceptionAsString();
+        if (msg.contains('overflowed') || msg.contains('RenderFlex')) {
+          overflows.add(details.toString());
+        } else {
+          originalOnError?.call(details);
+        }
+      };
+      addTearDown(() {
+        FlutterError.onError = originalOnError;
+      });
 
-    // 3. Re-open NowPlayingSheet Lyrics in Legacy Mode: DynamicLyricsStageV5 must NOT appear
-    await tester.tap(find.descendant(of: find.byType(MiniPlayer), matching: find.text(track.title)));
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 450));
-    expect(find.byType(NowPlayingSheet), findsOneWidget);
-    await tester.tap(find.descendant(of: find.byType(NowPlayingSheet), matching: find.text('Lyrics')).first);
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 200));
+      final roulettePreset = DynamicLyricsConfig.getPresetByStyleId(
+        'stl-spatial-roulette',
+      )!;
+      await StorageService().patchSettings({
+        'legacyMode': false,
+        'lyricsStyle': 'stl-spatial-roulette',
+        'dynamicLyricsConfig': roulettePreset.config.toJson(),
+      });
 
-    expect(find.byType(DynamicLyricsStageV5), findsNothing);
-    expect(find.text('Studio v5'), findsNothing);
-    expect(find.textContaining('Cosmic Engine'), findsWidgets);
-    expect(find.text('Sync'), findsOneWidget);
-    expect(find.text('✨ Cosmic'), findsOneWidget);
+      await tester.pumpWidget(
+        MediaQuery(
+          data: const MediaQueryData(
+            size: Size(360, 780),
+            textScaler: TextScaler.linear(1.25),
+          ),
+          child: const MyMusicApp(),
+        ),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 350));
 
-    Navigator.of(tester.element(find.byType(NowPlayingSheet))).pop();
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 450));
-    ScaffoldMessenger.of(tester.element(find.byType(SettingsScreen))).removeCurrentSnackBar();
-    await tester.pump(const Duration(seconds: 5));
-    await tester.tap(find.byIcon(Icons.arrow_back_ios_new_rounded));
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 300));
+      // 0. Verify Hero Banner (without little scroll list below) + You may also like
+      expect(find.byKey(const Key('home_hero_banner')), findsOneWidget);
+      expect(find.text('You may also like'), findsOneWidget);
+      expect(find.text('LOSSLESS'), findsWidgets);
 
-    // Verify all 3 primary tabs + Settings render cleanly at 360x780 in Legacy Mode
-    for (final tab in ['Home', 'New', 'Library']) {
-      await tester.tap(find.text(tab).last);
+      final track = AudioPlayerService().currentTrack!;
+      AudioPlayerService().setNotificationLyricsForTest(
+        track.id,
+        const LyricsData(
+          synced: [
+            LyricLine(timeSec: 0, text: 'Crystal skyline above the ocean'),
+            LyricLine(timeSec: 6, text: 'Midnight echoes fade'),
+          ],
+        ),
+      );
+
+      // 1. Default Liquid Glass UI shows Studio v5 & DynamicLyricsStageV5
+      await tester.tap(
+        find.descendant(
+          of: find.byType(MiniPlayer),
+          matching: find.text(track.title),
+        ),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 450));
+      expect(find.byType(NowPlayingSheet), findsOneWidget);
+      await tester.tap(
+        find.descendant(
+          of: find.byType(NowPlayingSheet),
+          matching: find.text('Lyrics'),
+        ),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 200));
+
+      expect(find.byType(DynamicLyricsStageV5), findsOneWidget);
+      expect(find.text('Studio v5'), findsOneWidget);
+
+      Navigator.of(tester.element(find.byType(NowPlayingSheet))).pop();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 450));
+
+      // Verify all 3 primary tabs + Settings render cleanly at 360x780 in Liquid Glass UI
+      for (final tab in ['New', 'Library']) {
+        await tester.tap(find.text(tab).first);
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 300));
+      }
+      await tester.tap(find.byTooltip('Settings'));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 300));
-    }
-    await tester.tap(find.byTooltip('Settings'));
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 300));
 
-    // 4. Verify Settings scroll position stays preserved across PlayerProvider ticks
-    await tester.scrollUntilVisible(
-      find.text('Discord Rich Presence & Sources'),
-      300,
-      scrollable: find.descendant(
-        of: find.byType(SettingsScreen),
-        matching: find.byType(Scrollable),
-      ).first,
-    );
-    await tester.pump();
-    final settingsScrollable = tester.state<ScrollableState>(
-      find.descendant(
-        of: find.byType(SettingsScreen),
-        matching: find.byType(Scrollable),
-      ).first,
-    );
-    final offsetBeforeTick = settingsScrollable.position.pixels;
-    expect(offsetBeforeTick, greaterThan(200));
+      // 2. Toggle Legacy Mode ON via button in Settings
+      await tester.scrollUntilVisible(
+        find.text('Switch to Legacy Mode'),
+        250,
+        scrollable: find
+            .descendant(
+              of: find.byType(SettingsScreen),
+              matching: find.byType(Scrollable),
+            )
+            .first,
+      );
+      await tester.pump();
+      expect(find.text('UI Experience & Legacy Mode'), findsOneWidget);
 
-    // Simulate player track/state updates while scrolled down in Settings
-    AudioPlayerService().setNotificationLyricsForTest(
-      track.id,
-      const LyricsData(
-        synced: [LyricLine(timeSec: 0, text: 'Crystal skyline above the ocean')],
-      ),
-    );
-    await tester.pump(const Duration(milliseconds: 250));
-    await tester.pump(const Duration(milliseconds: 250));
-    expect(settingsScrollable.position.pixels, closeTo(offsetBeforeTick, 1.0));
+      await tester.tap(find.text('Switch to Legacy Mode'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
 
-    // 5. Restore Liquid Glass UI
-    await tester.scrollUntilVisible(
-      find.text('Switch to Liquid Glass UI'),
-      -250,
-      scrollable: find.descendant(
-        of: find.byType(SettingsScreen),
-        matching: find.byType(Scrollable),
-      ).first,
-    );
-    await tester.pump();
-    await tester.tap(find.text('Switch to Liquid Glass UI'));
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 300));
-    expect(StorageService().getSettingsMap()['legacyMode'], isFalse);
+      expect(StorageService().getSettingsMap()['legacyMode'], isTrue);
+      expect(
+        StorageService().getSettingsMap()['lyricsStyle'],
+        'stl-spatial-roulette',
+      );
+      expect(find.text('Switch to Liquid Glass UI'), findsOneWidget);
 
-    FlutterError.onError = originalOnError;
-    expect(overflows, isEmpty);
-  });
+      // Verify Studio v5 button is removed in Settings when Legacy Mode is ON
+      await tester.scrollUntilVisible(
+        find.text('Lyrics & Visual Animation'),
+        300,
+        scrollable: find
+            .descendant(
+              of: find.byType(SettingsScreen),
+              matching: find.byType(Scrollable),
+            )
+            .first,
+      );
+      await tester.pump();
+      expect(find.text('Customize Dynamic Lyrics Studio v5'), findsNothing);
+      expect(
+        find.text(
+          'Legacy Mode active: using classic lyrics modes without Dynamic Lyrics Studio v5.',
+        ),
+        findsOneWidget,
+      );
+
+      // 3. Re-open NowPlayingSheet Lyrics in Legacy Mode: DynamicLyricsStageV5 must NOT appear
+      await tester.tap(
+        find.descendant(
+          of: find.byType(MiniPlayer),
+          matching: find.text(track.title),
+        ),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 450));
+      expect(find.byType(NowPlayingSheet), findsOneWidget);
+      await tester.tap(
+        find
+            .descendant(
+              of: find.byType(NowPlayingSheet),
+              matching: find.text('Lyrics'),
+            )
+            .first,
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 200));
+
+      expect(find.byType(DynamicLyricsStageV5), findsNothing);
+      expect(find.text('Studio v5'), findsNothing);
+      expect(find.textContaining('Cosmic Engine'), findsWidgets);
+      expect(find.text('Sync'), findsOneWidget);
+      expect(find.text('✨ Cosmic'), findsOneWidget);
+
+      Navigator.of(tester.element(find.byType(NowPlayingSheet))).pop();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 450));
+      ScaffoldMessenger.of(tester.element(find.byType(SettingsScreen)))
+          .removeCurrentSnackBar();
+      await tester.pump(const Duration(seconds: 5));
+      await tester.tap(find.byIcon(Icons.arrow_back_ios_new_rounded));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+
+      // Verify all 3 primary tabs + Settings render cleanly at 360x780 in Legacy Mode
+      for (final tab in ['Home', 'New', 'Library']) {
+        await tester.tap(find.text(tab).last);
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 300));
+      }
+      await tester.tap(find.byTooltip('Settings'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+
+      // 4. Verify Settings scroll position stays preserved across PlayerProvider ticks
+      await tester.scrollUntilVisible(
+        find.text('Discord Rich Presence & Sources'),
+        300,
+        scrollable: find
+            .descendant(
+              of: find.byType(SettingsScreen),
+              matching: find.byType(Scrollable),
+            )
+            .first,
+      );
+      await tester.pump();
+      final settingsScrollable = tester.state<ScrollableState>(
+        find
+            .descendant(
+              of: find.byType(SettingsScreen),
+              matching: find.byType(Scrollable),
+            )
+            .first,
+      );
+      final offsetBeforeTick = settingsScrollable.position.pixels;
+      expect(offsetBeforeTick, greaterThan(200));
+
+      // Simulate player track/state updates while scrolled down in Settings
+      AudioPlayerService().setNotificationLyricsForTest(
+        track.id,
+        const LyricsData(
+          synced: [
+            LyricLine(timeSec: 0, text: 'Crystal skyline above the ocean'),
+          ],
+        ),
+      );
+      await tester.pump(const Duration(milliseconds: 250));
+      await tester.pump(const Duration(milliseconds: 250));
+      expect(
+        settingsScrollable.position.pixels,
+        closeTo(offsetBeforeTick, 1.0),
+      );
+
+      // 5. Restore Liquid Glass UI
+      await tester.scrollUntilVisible(
+        find.text('Switch to Liquid Glass UI'),
+        -250,
+        scrollable: find
+            .descendant(
+              of: find.byType(SettingsScreen),
+              matching: find.byType(Scrollable),
+            )
+            .first,
+      );
+      await tester.pump();
+      await tester.tap(find.text('Switch to Liquid Glass UI'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(StorageService().getSettingsMap()['legacyMode'], isFalse);
+
+      FlutterError.onError = originalOnError;
+      expect(overflows, isEmpty);
+    },
+  );
 }

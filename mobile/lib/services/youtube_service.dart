@@ -2,9 +2,11 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math' as math;
+
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 import 'package:youtube_explode_dart/youtube_explode_dart.dart';
+
 import '../models/track.dart';
 import '../models/ytm_models.dart';
 import 'network_quality_service.dart';
@@ -85,14 +87,37 @@ class YoutubeService {
     _probeClient.connectionFactory = _connectPreferringIpv4;
   }
 
+  /// Stable identity for filtering the same song out of multiple recommendation
+  /// pages (including `yt:` IDs returned by older cache entries).
+  static String trackIdentity(Track track) => track.cleanId.trim();
+
+  /// Preserves the first occurrence of each song in [tracks].
+  static List<Track> uniqueTracks(
+    Iterable<Track> tracks, {
+    Iterable<String> excludingIds = const [],
+  }) {
+    final seen = excludingIds
+        .map((id) => id.replaceFirst('yt:', '').trim())
+        .toSet();
+    final out = <Track>[];
+    for (final track in tracks) {
+      final id = trackIdentity(track);
+      if (id.isEmpty || !seen.add(id)) continue;
+      out.add(track);
+    }
+    return out;
+  }
+
   static const String androidClientUserAgent =
       'com.google.android.youtube/20.10.38 (Linux; U; Android 11) gzip';
   static const String safariClientUserAgent =
       'Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15';
 
   static Map<String, String> headersForStreamUrl(String url) {
-    if (RegExp(r'[?&]c=(?:VISIONOS|WEB|IOS|TVHTML5)', caseSensitive: false)
-        .hasMatch(url)) {
+    if (RegExp(
+      r'[?&]c=(?:VISIONOS|WEB|IOS|TVHTML5)',
+      caseSensitive: false,
+    ).hasMatch(url)) {
       return const {'User-Agent': safariClientUserAgent};
     }
     return const {'User-Agent': androidClientUserAgent};
@@ -121,11 +146,16 @@ class YoutubeService {
     int? proxyPort,
   ) async {
     final port = uri.port;
-    final targetHost = (proxyHost != null && proxyHost.isNotEmpty) ? proxyHost : uri.host;
-    final targetPort = (proxyHost != null && proxyHost.isNotEmpty) ? (proxyPort ?? port) : port;
+    final targetHost = (proxyHost != null && proxyHost.isNotEmpty)
+        ? proxyHost
+        : uri.host;
+    final targetPort = (proxyHost != null && proxyHost.isNotEmpty)
+        ? (proxyPort ?? port)
+        : port;
 
     InternetAddress? ipv4;
-    if (InternetAddress.tryParse(targetHost) == null && targetHost != 'localhost') {
+    if (InternetAddress.tryParse(targetHost) == null &&
+        targetHost != 'localhost') {
       try {
         final addrs = await InternetAddress.lookup(
           targetHost,
@@ -161,7 +191,8 @@ class YoutubeService {
   static bool isCandidateMatch(Track candidate, Track target) {
     if (candidate.cleanId == target.cleanId) return true;
     if (!_fallbackModRe.hasMatch(target.title) &&
-        (_fallbackModRe.hasMatch(candidate.title) || _fallbackModRe.hasMatch(candidate.artist))) {
+        (_fallbackModRe.hasMatch(candidate.title) ||
+            _fallbackModRe.hasMatch(candidate.artist))) {
       return false;
     }
 
@@ -186,7 +217,9 @@ class YoutubeService {
       final wantArt = cleanTargetArtist
           .replaceAll(RegExp(r'[^a-z0-9\s]'), ' ')
           .split(RegExp(r'\s+'))
-          .where((w) => w.length >= 2 && w != 'the' && w != 'and' && w != 'topic')
+          .where(
+            (w) => w.length >= 2 && w != 'the' && w != 'and' && w != 'topic',
+          )
           .toSet();
       final gotArt = '${candidate.artist} ${candidate.title}'
           .toLowerCase()
@@ -292,100 +325,135 @@ class YoutubeService {
   );
 
   static List<Track> getCuratedAfterHours() => [
-        trackVioletHour,
-        trackMoonstruck,
-        trackUndertow,
-        trackSundown,
-      ];
+    trackVioletHour,
+    trackMoonstruck,
+    trackUndertow,
+    trackSundown,
+  ];
 
   static List<Track> getCuratedDeepFocus() => [
-        trackTidal,
-        trackBlueRoom,
-        trackOrbit,
-        trackSatellite,
-      ];
+    trackTidal,
+    trackBlueRoom,
+    trackOrbit,
+    trackSatellite,
+  ];
 
   static List<Track> getCuratedSlowBurn() => [
-        trackSundown,
-        trackUndertow,
-        trackVioletHour,
-        trackMoonstruck,
-      ];
+    trackSundown,
+    trackUndertow,
+    trackVioletHour,
+    trackMoonstruck,
+  ];
 
   static List<Track> getCuratedTopHits() => [
-        trackVioletHour,
-        trackMoonstruck,
-        trackTidal,
-        trackSundown,
-        const Track(
-          id: 'ic8j13piAhQ',
-          title: 'Cruel Summer',
-          artist: 'Taylor Swift',
-          durationSec: 178,
-          thumb: 'https://i.ytimg.com/vi/ic8j13piAhQ/hqdefault.jpg',
-        ),
-        trackOrbit,
-        trackUndertow,
-      ];
+    trackVioletHour,
+    trackMoonstruck,
+    trackTidal,
+    trackSundown,
+    const Track(
+      id: 'ic8j13piAhQ',
+      title: 'Cruel Summer',
+      artist: 'Taylor Swift',
+      durationSec: 178,
+      thumb: 'https://i.ytimg.com/vi/ic8j13piAhQ/hqdefault.jpg',
+    ),
+    trackOrbit,
+    trackUndertow,
+  ];
 
   static List<Track> getCuratedLateNight() => [
-        trackVioletHour,
-        trackTidal,
-        trackSatellite,
-        const Track(
-          id: '34Na4j8AVgA',
-          title: 'Starboy',
-          artist: 'The Weeknd ft. Daft Punk',
-          durationSec: 230,
-          thumb: 'https://i.ytimg.com/vi/34Na4j8AVgA/hqdefault.jpg',
-        ),
-        trackBlueRoom,
-      ];
+    trackVioletHour,
+    trackTidal,
+    trackSatellite,
+    const Track(
+      id: '34Na4j8AVgA',
+      title: 'Starboy',
+      artist: 'The Weeknd ft. Daft Punk',
+      durationSec: 230,
+      thumb: 'https://i.ytimg.com/vi/34Na4j8AVgA/hqdefault.jpg',
+    ),
+    trackBlueRoom,
+  ];
 
   static List<Track> getCuratedChill() => [
-        const Track(
-          id: '9_quEmGP6YI',
-          title: 'Snowman',
-          artist: 'WYS',
-          durationSec: 195,
-          thumb: 'https://i.ytimg.com/vi/9_quEmGP6YI/hqdefault.jpg',
-        ),
-        const Track(
-          id: 'BIwGZbKXUro',
-          title: 'lofi coffee shop',
-          artist: 'nightcity.',
-          durationSec: 114,
-          thumb: 'https://i.ytimg.com/vi/BIwGZbKXUro/hqdefault.jpg',
-        ),
-        const Track(
-          id: 'hoDvh7v9QP0',
-          title: 'Synthetic',
-          artist: 'The Midnight',
-          durationSec: 200,
-          thumb: 'https://i.ytimg.com/vi/hoDvh7v9QP0/hqdefault.jpg',
-        ),
-        trackSatellite,
-      ];
+    const Track(
+      id: '9_quEmGP6YI',
+      title: 'Snowman',
+      artist: 'WYS',
+      durationSec: 195,
+      thumb: 'https://i.ytimg.com/vi/9_quEmGP6YI/hqdefault.jpg',
+    ),
+    const Track(
+      id: 'BIwGZbKXUro',
+      title: 'lofi coffee shop',
+      artist: 'nightcity.',
+      durationSec: 114,
+      thumb: 'https://i.ytimg.com/vi/BIwGZbKXUro/hqdefault.jpg',
+    ),
+    const Track(
+      id: 'hoDvh7v9QP0',
+      title: 'Synthetic',
+      artist: 'The Midnight',
+      durationSec: 200,
+      thumb: 'https://i.ytimg.com/vi/hoDvh7v9QP0/hqdefault.jpg',
+    ),
+    trackSatellite,
+  ];
 
   Future<List<YtmHomeShelf>> getYtmHomeShelves() => _innertube.getHomeShelves();
-  Future<YtmHomePage> getYtmHomePage({String? continuation, String? browseParams}) =>
-      _innertube.getHomePage(continuation: continuation, browseParams: browseParams);
+  Future<YtmHomePage> getYtmHomePage({
+    String? continuation,
+    String? browseParams,
+  }) => _innertube.getHomePage(
+    continuation: continuation,
+    browseParams: browseParams,
+  );
   Future<YtmHomePage> getRichHomePage({String? moodParams}) =>
       _innertube.getRichHome(moodParams: moodParams);
   Future<YtmHomeShelf?> browseHomeShelfMore({
     required String browseId,
     String? params,
     required String title,
-  }) =>
-      _innertube.browseMore(browseId: browseId, params: params, title: title);
+  }) => _innertube.browseMore(browseId: browseId, params: params, title: title);
 
   static const Map<String, List<String>> _moodQueries = {
-    'all': ['top hits 2026 music', 'trending viral hits', 'indie pop gems', 'electronic dance hits', 'late night r&b'],
-    'upbeat': ['upbeat pop dance hits', 'feel good party songs', 'workout motivation edm', 'electro pop anthems'],
-    'chill': ['chill lofi beats', 'acoustic chill songs', 'ambient indie relaxing', 'sunday morning acoustic'],
-    'focus': ['deep focus instrumental', 'ambient study beats', 'cinematic instrumental', 'minimal electronic focus'],
-    'latenight': ['late night drive music', 'moody r&b slow jams', 'midnight synthwave', 'after hours chill'],
-    'throwbacks': ['2000s classic hits', '90s pop rock classics', 'greatest throwback anthems', '80s synthwave classics'],
+    'all': [
+      'top hits 2026 music',
+      'trending viral hits',
+      'indie pop gems',
+      'electronic dance hits',
+      'late night r&b',
+    ],
+    'upbeat': [
+      'upbeat pop dance hits',
+      'feel good party songs',
+      'workout motivation edm',
+      'electro pop anthems',
+    ],
+    'chill': [
+      'chill lofi beats',
+      'acoustic chill songs',
+      'ambient indie relaxing',
+      'sunday morning acoustic',
+    ],
+    'focus': [
+      'deep focus instrumental',
+      'ambient study beats',
+      'cinematic instrumental',
+      'minimal electronic focus',
+    ],
+    'latenight': [
+      'late night drive music',
+      'moody r&b slow jams',
+      'midnight synthwave',
+      'after hours chill',
+    ],
+    'throwbacks': [
+      '2000s classic hits',
+      '90s pop rock classics',
+      'greatest throwback anthems',
+      '80s synthwave classics',
+    ],
   };
 
   Future<Map<String, List<Track>>> getHomeSuggestions({
@@ -402,12 +470,16 @@ class YoutubeService {
       if (seeds.isNotEmpty && (cleanMood == 'all' || page == 0)) {
         final seed = seeds[page % seeds.length];
         if (seed.cleanId.isNotEmpty && !seed.id.startsWith('saavn:')) {
-          final rel = await getRadio(
-            seed.cleanId,
-            title: seed.title,
-            artist: seed.artist,
-            limit: 12,
-          ).timeout(const Duration(seconds: 5), onTimeout: () => const <Track>[]);
+          final rel =
+              await getRadio(
+                seed.cleanId,
+                title: seed.title,
+                artist: seed.artist,
+                limit: 12,
+              ).timeout(
+                const Duration(seconds: 5),
+                onTimeout: () => const <Track>[],
+              );
           if (rel.isNotEmpty) {
             out['Similar to ${seed.title}'] = rel.take(10).toList();
           }
@@ -433,10 +505,14 @@ class YoutubeService {
       };
       queries.add(MapEntry(labelMap[cleanMood] ?? 'Discover', q));
 
-      final res = await Future.wait(queries.map((e) async {
-        final songs = await saavn.search(e.value, limit: 10).catchError((_) => <Track>[]);
-        return MapEntry(e.key, songs);
-      }));
+      final res = await Future.wait(
+        queries.map((e) async {
+          final songs = await saavn
+              .search(e.value, limit: 10)
+              .catchError((_) => <Track>[]);
+          return MapEntry(e.key, songs);
+        }),
+      );
       for (final entry in res) {
         if (entry.value.isNotEmpty) {
           out[entry.key] = entry.value;
@@ -447,14 +523,61 @@ class YoutubeService {
     if (out.isEmpty) {
       if (cleanMood == 'chill') return {'Chill & Relax': getCuratedChill()};
       if (cleanMood == 'focus') return {'Deep Focus': getCuratedDeepFocus()};
-      if (cleanMood == 'latenight') return {'Late Night Drive': getCuratedAfterHours()};
+      if (cleanMood == 'latenight')
+        return {'Late Night Drive': getCuratedAfterHours()};
       return {'Suggested Mix': getCuratedTopHits()};
     }
     return out;
   }
 
-  Future<YtmSearchResult> searchYtm(String query, String filter, {String? continuation}) async {
-    final res = await _innertube.search(query, filter, continuation: continuation);
+  /// Builds a small private-to-this-device radio from the newest recent track.
+  /// No listening history is uploaded; the seed only goes to the existing radio
+  /// endpoint and the same IDs are filtered from the returned picks.
+  Future<List<Track>> getPersonalizedRadio({
+    required List<Track> recentTracks,
+    int limit = 12,
+  }) async {
+    final seeds = uniqueTracks(recentTracks).where((track) {
+      return track.cleanId.isNotEmpty && !track.id.startsWith('saavn:');
+    }).toList();
+    if (seeds.isEmpty) return const [];
+    final seed = seeds.first;
+
+    try {
+      final picks = await getRadio(
+        seed.cleanId,
+        title: seed.title,
+        artist: seed.artist,
+        recentArtists: recentTracks
+            .map((track) => track.artist.trim())
+            .where((artist) => artist.isNotEmpty)
+            .toSet()
+            .toList(),
+        excludeIds: uniqueTracks(recentTracks)
+            .map(trackIdentity)
+            .where((id) => id.isNotEmpty)
+            .toSet(),
+        limit: limit,
+      ).timeout(const Duration(seconds: 7), onTimeout: () => const <Track>[]);
+      return uniqueTracks(
+        picks,
+        excludingIds: uniqueTracks(recentTracks).map(trackIdentity),
+      );
+    } catch (_) {
+      return const [];
+    }
+  }
+
+  Future<YtmSearchResult> searchYtm(
+    String query,
+    String filter, {
+    String? continuation,
+  }) async {
+    final res = await _innertube.search(
+      query,
+      filter,
+      continuation: continuation,
+    );
     if (continuation == null || continuation.isEmpty) {
       if (filter == 'songs' && res.songs.isEmpty) {
         final fallback = await search(query, filter: 'songs');
@@ -470,7 +593,8 @@ class YoutubeService {
 
   Future<YtmAlbum?> getAlbum(String id) => _innertube.getAlbum(id);
   Future<YtmArtist?> getArtist(String id) => _innertube.getArtist(id);
-  Future<YtmPlaylistRef?> getYtPlaylist(String id) => _innertube.getPlaylist(id);
+  Future<YtmPlaylistRef?> getYtPlaylist(String id) =>
+      _innertube.getPlaylist(id);
   Future<String?> resolveArtistThumb(String name, {String? artistId}) =>
       _innertube.resolveArtistThumb(name, artistId: artistId);
 
@@ -483,7 +607,9 @@ class YoutubeService {
     // throws NoSuchMethodError on some rich search layouts.
     try {
       final ytmFilter = f == 'videos' ? 'videos' : 'songs';
-      final ytm = await _innertube.search(q, ytmFilter).timeout(const Duration(seconds: 9));
+      final ytm = await _innertube
+          .search(q, ytmFilter)
+          .timeout(const Duration(seconds: 9));
       final list = ytmFilter == 'videos'
           ? ytm.videos
           : [...ytm.songs, ...ytm.videos];
@@ -491,7 +617,9 @@ class YoutubeService {
         return limit != null ? list.take(limit).toList() : list;
       }
     } catch (e) {
-      debugPrint('[YoutubeService] Innertube search fallback note ($filter): $e');
+      debugPrint(
+        '[YoutubeService] Innertube search fallback note ($filter): $e',
+      );
     }
 
     String effectiveQuery = q;
@@ -506,28 +634,34 @@ class YoutubeService {
     }
 
     try {
-      var searchResults = await _yt.search.search(effectiveQuery).timeout(const Duration(seconds: 7));
+      var searchResults = await _yt.search
+          .search(effectiveQuery)
+          .timeout(const Duration(seconds: 7));
       final tracks = <Track>[];
       void collectPage(Iterable<dynamic> pageItems) {
         for (final item in pageItems) {
           if (limit != null && tracks.length >= limit) break;
-          tracks.add(Track(
-            id: item.id.value,
-            title: item.title,
-            artist: item.author,
-            durationSec: item.duration?.inSeconds ?? 180,
-            thumb: item.thumbnails.highResUrl.isNotEmpty
-                ? item.thumbnails.highResUrl
-                : 'https://i.ytimg.com/vi/${item.id.value}/hqdefault.jpg',
-            type: f == 'videos' ? 'video' : 'song',
-          ));
+          tracks.add(
+            Track(
+              id: item.id.value,
+              title: item.title,
+              artist: item.author,
+              durationSec: item.duration?.inSeconds ?? 180,
+              thumb: item.thumbnails.highResUrl.isNotEmpty
+                  ? item.thumbnails.highResUrl
+                  : 'https://i.ytimg.com/vi/${item.id.value}/hqdefault.jpg',
+              type: f == 'videos' ? 'video' : 'song',
+            ),
+          );
         }
       }
 
       collectPage(searchResults);
       if (limit == null && tracks.length <= 30) {
         try {
-          final nextPage = await searchResults.nextPage().timeout(const Duration(seconds: 6));
+          final nextPage = await searchResults.nextPage().timeout(
+            const Duration(seconds: 6),
+          );
           if (nextPage != null) collectPage(nextPage);
         } catch (_) {}
       }
@@ -544,7 +678,8 @@ class YoutubeService {
 
     try {
       final url = Uri.parse(
-          'https://suggestqueries.google.com/complete/search?client=youtube&ds=yt&q=${Uri.encodeComponent(q)}');
+        'https://suggestqueries.google.com/complete/search?client=youtube&ds=yt&q=${Uri.encodeComponent(q)}',
+      );
       final resp = await _http.get(url).timeout(const Duration(seconds: 4));
       if (resp.statusCode == 200) {
         final body = resp.body;
@@ -573,12 +708,12 @@ class YoutubeService {
   }
 
   static Map<String, List<Track>> getInstantHomeFeed() => {
-        'Quick Picks': getCuratedTopHits(),
-        'Late Night Drive': getCuratedAfterHours(),
-        'Chill & Relax': getCuratedChill(),
-        'Discovery Mix': getCuratedLateNight(),
-        'Focus & Energy': getCuratedDeepFocus(),
-      };
+    'Quick Picks': getCuratedTopHits(),
+    'Late Night Drive': getCuratedAfterHours(),
+    'Chill & Relax': getCuratedChill(),
+    'Discovery Mix': getCuratedLateNight(),
+    'Focus & Energy': getCuratedDeepFocus(),
+  };
 
   Future<Map<String, List<Track>>> getHomeFeed() async {
     final saavn = SaavnService();
@@ -594,11 +729,19 @@ class YoutubeService {
 
       return {
         'Quick Picks': results[0].isNotEmpty ? results[0] : getCuratedTopHits(),
-        'Trending Now': results[1].isNotEmpty ? results[1] : getCuratedLateNight(),
-        'Discovery Mix': results[2].isNotEmpty ? results[2] : getCuratedSlowBurn(),
+        'Trending Now': results[1].isNotEmpty
+            ? results[1]
+            : getCuratedLateNight(),
+        'Discovery Mix': results[2].isNotEmpty
+            ? results[2]
+            : getCuratedSlowBurn(),
         'Chill & Relax': results[3].isNotEmpty ? results[3] : getCuratedChill(),
-        'Late Night': results[4].isNotEmpty ? results[4] : getCuratedAfterHours(),
-        'Workout Energy': results[5].isNotEmpty ? results[5] : getCuratedDeepFocus(),
+        'Late Night': results[4].isNotEmpty
+            ? results[4]
+            : getCuratedAfterHours(),
+        'Workout Energy': results[5].isNotEmpty
+            ? results[5]
+            : getCuratedDeepFocus(),
       };
     } catch (_) {
       return getInstantHomeFeed();
@@ -614,13 +757,12 @@ class YoutubeService {
     required List<T> mp4Audio,
     required List<T> otherMuxed,
     required List<T> otherAudio,
-  }) =>
-      [
-        ...mp4Muxed.take(2),
-        ...otherMuxed.take(1),
-        ...mp4Audio.take(2),
-        ...otherAudio.take(1),
-      ];
+  }) => [
+    ...mp4Muxed.take(2),
+    ...otherMuxed.take(1),
+    ...mp4Audio.take(2),
+    ...otherAudio.take(1),
+  ];
 
   /// Orders format candidates by target quality tier ('low', 'medium', 'high').
   @visibleForTesting
@@ -738,7 +880,8 @@ class YoutubeService {
       final body = await utf8.decoder.bind(resp).join();
 
       final cookies = <String, String>{'PREF': 'hl=en&tz=UTC', 'SOCS': 'CAI'};
-      for (final sc in resp.headers[HttpHeaders.setCookieHeader] ?? const <String>[]) {
+      for (final sc
+          in resp.headers[HttpHeaders.setCookieHeader] ?? const <String>[]) {
         final pair = sc.split(';').first.trim();
         final eq = pair.indexOf('=');
         if (eq > 0) {
@@ -747,8 +890,12 @@ class YoutubeService {
           if (v.isNotEmpty) cookies[k] = v;
         }
       }
-      final cookieHeader = cookies.entries.map((e) => '${e.key}=${e.value}').join('; ');
-      final vd = RegExp(r'"visitorData"\s*:\s*"([^"]+)"').firstMatch(body)?.group(1) ?? '';
+      final cookieHeader = cookies.entries
+          .map((e) => '${e.key}=${e.value}')
+          .join('; ');
+      final vd =
+          RegExp(r'"visitorData"\s*:\s*"([^"]+)"').firstMatch(body)?.group(1) ??
+          '';
       final stsStr = RegExp(r'"STS"\s*:\s*(\d+)').firstMatch(body)?.group(1);
       final session = _WatchSession(
         cookieHeader: cookieHeader,
@@ -764,9 +911,14 @@ class YoutubeService {
     }
   }
 
-  Future<List<_DirectFormat>> _fetchDirectInnertubeFormats(String cleanId) async {
+  Future<List<_DirectFormat>> _fetchDirectInnertubeFormats(
+    String cleanId,
+  ) async {
     for (int pass = 0; pass < 2; pass++) {
-      final session = await _ensureWatchSession(cleanId, forceRefresh: pass > 0);
+      final session = await _ensureWatchSession(
+        cleanId,
+        forceRefresh: pass > 0,
+      );
       final clients = <Map<String, dynamic>>[
         {
           'ua': safariClientUserAgent,
@@ -842,7 +994,11 @@ class YoutubeService {
       for (final cl in clients) {
         try {
           final req = await _probeClient
-              .postUrl(Uri.parse('https://www.youtube.com/youtubei/v1/player?prettyPrint=false'))
+              .postUrl(
+                Uri.parse(
+                  'https://www.youtube.com/youtubei/v1/player?prettyPrint=false',
+                ),
+              )
               .timeout(const Duration(seconds: 5));
           req.headers.set('Content-Type', 'application/json');
           req.headers.set('User-Agent', cl['ua'] as String);
@@ -856,9 +1012,11 @@ class YoutubeService {
 
           final decoded = jsonDecode(body);
           if (decoded is! Map<String, dynamic>) continue;
-          final playStatus = decoded['playabilityStatus']?['status']?.toString() ?? '';
+          final playStatus =
+              decoded['playabilityStatus']?['status']?.toString() ?? '';
           if (playStatus != 'OK') {
-            final reason = decoded['playabilityStatus']?['reason']?.toString() ?? '';
+            final reason =
+                decoded['playabilityStatus']?['reason']?.toString() ?? '';
             if (reason.toLowerCase().contains('bot')) sawBotBlock = true;
             continue;
           }
@@ -867,7 +1025,9 @@ class YoutubeService {
           if (sd == null) continue;
           final out = <_DirectFormat>[];
           for (final isMuxed in [true, false]) {
-            final rawList = (isMuxed ? sd['formats'] : sd['adaptiveFormats']) as List? ?? [];
+            final rawList =
+                (isMuxed ? sd['formats'] : sd['adaptiveFormats']) as List? ??
+                [];
             for (final f in rawList.whereType<Map>()) {
               final rawUrl = f['url']?.toString() ?? '';
               if (rawUrl.isEmpty) continue;
@@ -876,18 +1036,21 @@ class YoutubeService {
               final isMp4 = mime.contains('mp4');
               final itag = (f['itag'] as num?)?.toInt() ?? 0;
               final bitrate = (f['bitrate'] as num?)?.toInt() ?? 0;
-              final totalBytes = int.tryParse(f['contentLength']?.toString() ?? '') ?? 0;
-              out.add(_DirectFormat(
-                url: rawUrl,
-                itag: itag,
-                isMuxed: isMuxed,
-                isMp4: isMp4,
-                contentType: mime.split(';').first.trim().isNotEmpty
-                    ? mime.split(';').first.trim()
-                    : (isMp4 ? 'audio/mp4' : 'audio/webm'),
-                bitrate: bitrate,
-                totalBytes: totalBytes,
-              ));
+              final totalBytes =
+                  int.tryParse(f['contentLength']?.toString() ?? '') ?? 0;
+              out.add(
+                _DirectFormat(
+                  url: rawUrl,
+                  itag: itag,
+                  isMuxed: isMuxed,
+                  isMp4: isMp4,
+                  contentType: mime.split(';').first.trim().isNotEmpty
+                      ? mime.split(';').first.trim()
+                      : (isMp4 ? 'audio/mp4' : 'audio/webm'),
+                  bitrate: bitrate,
+                  totalBytes: totalBytes,
+                ),
+              );
             }
           }
           if (out.isNotEmpty) {
@@ -906,7 +1069,8 @@ class YoutubeService {
     _invalidateOnNetworkChange();
     final cachedEntry = _formatCache[cleanId];
     if (cachedEntry != null) {
-      final valid = !cachedEntry.isExpired &&
+      final valid =
+          !cachedEntry.isExpired &&
           cachedEntry.formats.isNotEmpty &&
           cachedEntry.formats.every((f) => !isStreamUrlExpiringSoon(f.url));
       if (valid) return cachedEntry.formats;
@@ -933,11 +1097,7 @@ class YoutubeService {
     ]) {
       try {
         final manifest = await _yt.videos.streamsClient
-            .getManifest(
-              cleanId,
-              ytClients: [client],
-              requireWatchPage: reqWp,
-            )
+            .getManifest(cleanId, ytClients: [client], requireWatchPage: reqWp)
             .timeout(const Duration(seconds: 5));
         final out = <_DirectFormat>[
           for (final s in manifest.muxed)
@@ -946,7 +1106,9 @@ class YoutubeService {
               itag: s.tag,
               isMuxed: true,
               isMp4: s.container.name.toLowerCase() == 'mp4',
-              contentType: s.container.name.toLowerCase() == 'mp4' ? 'video/mp4' : 'video/webm',
+              contentType: s.container.name.toLowerCase() == 'mp4'
+                  ? 'video/mp4'
+                  : 'video/webm',
               bitrate: s.bitrate.bitsPerSecond,
               totalBytes: s.size.totalBytes,
             ),
@@ -956,7 +1118,9 @@ class YoutubeService {
               itag: s.tag,
               isMuxed: false,
               isMp4: s.container.name.toLowerCase() == 'mp4',
-              contentType: s.container.name.toLowerCase() == 'mp4' ? 'audio/mp4' : 'audio/webm',
+              contentType: s.container.name.toLowerCase() == 'mp4'
+                  ? 'audio/mp4'
+                  : 'audio/webm',
               bitrate: s.bitrate.bitsPerSecond,
               totalBytes: s.size.totalBytes,
             ),
@@ -992,7 +1156,8 @@ class YoutubeService {
 
     if (_streamCache.containsKey(cacheKey)) {
       final cached = _streamCache[cacheKey]!;
-      final fresh = !cached.isExpired &&
+      final fresh =
+          !cached.isExpired &&
           cached.urls.isNotEmpty &&
           cached.urls.every((u) => !isStreamUrlExpiringSoon(u));
       if (fresh) {
@@ -1057,7 +1222,9 @@ class YoutubeService {
       _pruneCache();
       return verified;
     } catch (e) {
-      debugPrint('[YoutubeService] resolveStreamCandidates error for $cleanId: $e');
+      debugPrint(
+        '[YoutubeService] resolveStreamCandidates error for $cleanId: $e',
+      );
       return const [];
     }
   }
@@ -1097,7 +1264,10 @@ class YoutubeService {
       ];
 
       for (final stream in audioCandidates.take(3)) {
-        final probedLen = await _probeBoundedSlice(stream.url, knownTotal: stream.totalBytes);
+        final probedLen = await _probeBoundedSlice(
+          stream.url,
+          knownTotal: stream.totalBytes,
+        );
         if (probedLen != null && probedLen > 0) {
           return BoundedAudioCandidate(
             url: stream.url,
@@ -1107,7 +1277,9 @@ class YoutubeService {
         }
       }
     } catch (e) {
-      debugPrint('[YoutubeService] resolveBoundedAudioCandidate error for $cleanId: $e');
+      debugPrint(
+        '[YoutubeService] resolveBoundedAudioCandidate error for $cleanId: $e',
+      );
     }
     return null;
   }
@@ -1129,10 +1301,13 @@ class YoutubeService {
       if (contentRange != null) {
         final slash = contentRange.lastIndexOf('/');
         if (slash != -1) {
-          parsedTotal = int.tryParse(contentRange.substring(slash + 1)) ?? parsedTotal;
+          parsedTotal =
+              int.tryParse(contentRange.substring(slash + 1)) ?? parsedTotal;
         }
       }
-      if (parsedTotal <= 0 && resp.statusCode == 200 && resp.contentLength > 0) {
+      if (parsedTotal <= 0 &&
+          resp.statusCode == 200 &&
+          resp.contentLength > 0) {
         parsedTotal = resp.contentLength;
       }
       await resp.drain<void>();
@@ -1156,7 +1331,9 @@ class YoutubeService {
           .getUrl(Uri.parse(url))
           .timeout(const Duration(milliseconds: 2200));
       headersForStreamUrl(url).forEach(req.headers.set);
-      final resp = await req.close().timeout(const Duration(milliseconds: 2200));
+      final resp = await req.close().timeout(
+        const Duration(milliseconds: 2200),
+      );
       if (resp.statusCode != 200 && resp.statusCode != 206) {
         unawaited(resp.drain<void>().catchError((_) {}));
         return false;
@@ -1180,8 +1357,10 @@ class YoutubeService {
         },
         cancelOnError: true,
       );
-      return await completer.future
-          .timeout(const Duration(milliseconds: 2200), onTimeout: () => false);
+      return await completer.future.timeout(
+        const Duration(milliseconds: 2200),
+        onTimeout: () => false,
+      );
     } catch (_) {
       return false;
     }
@@ -1189,7 +1368,9 @@ class YoutubeService {
 
   void invalidateStream(String trackId) {
     final cleanId = trackId.replaceFirst('yt:', '');
-    _streamCache.removeWhere((k, _) => k == cleanId || k.startsWith('$cleanId:'));
+    _streamCache.removeWhere(
+      (k, _) => k == cleanId || k.startsWith('$cleanId:'),
+    );
     _formatCache.remove(cleanId);
   }
 
@@ -1197,13 +1378,17 @@ class YoutubeService {
     _streamCache.removeWhere((_, v) => v.isExpired);
     _formatCache.removeWhere((_, v) => v.isExpired);
     if (_streamCache.length > 50) {
-      final keysToRemove = _streamCache.keys.take(_streamCache.length - 40).toList();
+      final keysToRemove = _streamCache.keys
+          .take(_streamCache.length - 40)
+          .toList();
       for (final k in keysToRemove) {
         _streamCache.remove(k);
       }
     }
     if (_formatCache.length > 50) {
-      final keysToRemove = _formatCache.keys.take(_formatCache.length - 40).toList();
+      final keysToRemove = _formatCache.keys
+          .take(_formatCache.length - 40)
+          .toList();
       for (final k in keysToRemove) {
         _formatCache.remove(k);
       }
@@ -1243,7 +1428,9 @@ class YoutubeService {
 
   static Set<String> extractArtistKeys(String artist) {
     final keys = <String>{};
-    final cleaned = artist.replaceAll(RegExp(r'\s*-\s*topic$', caseSensitive: false), '').trim();
+    final cleaned = artist
+        .replaceAll(RegExp(r'\s*-\s*topic$', caseSensitive: false), '')
+        .trim();
     if (cleaned.isEmpty) return keys;
     final lowerFull = cleaned.toLowerCase().replaceAll(RegExp(r'\s+'), ' ');
     if (!_genericArtists.contains(lowerFull)) {
@@ -1317,9 +1504,16 @@ class YoutubeService {
     if (tracks.isEmpty) return const [];
     final rng = random ?? math.Random();
     final pool = List<Track>.from(tracks)..shuffle(rng);
-    final anchorTrack = prevTrack ??
+    final anchorTrack =
+        prevTrack ??
         ((prevArtist != null && prevArtist.trim().isNotEmpty)
-            ? Track(id: '', title: '', artist: prevArtist, durationSec: 0, thumb: '')
+            ? Track(
+                id: '',
+                title: '',
+                artist: prevArtist,
+                durationSec: 0,
+                thumb: '',
+              )
             : null);
 
     final result = <Track>[];
@@ -1362,13 +1556,17 @@ class YoutubeService {
             final s = lastSeenStep[k];
             if (s != null && s > seen) seen = s;
           }
-          final recencyPenalty = seen > -999 ? math.max(0, 6 - (step - seen)) : 0;
+          final recencyPenalty = seen > -999
+              ? math.max(0, 6 - (step - seen))
+              : 0;
           final score = count * 10 + recencyPenalty;
           if (score < bestScore) bestScore = score;
           scored.add((idx: idx, score: score));
         }
 
-        final topChoices = scored.where((s) => s.score <= bestScore + 1).toList();
+        final topChoices = scored
+            .where((s) => s.score <= bestScore + 1)
+            .toList();
         final chosen = topChoices[rng.nextInt(topChoices.length)];
         final picked = pool.removeAt(chosen.idx);
         result.add(picked);
@@ -1416,7 +1614,10 @@ class YoutubeService {
     int maxDurationSec = 900,
     math.Random? random,
   }) {
-    final effectiveSeedId = (seedId ?? seedTrack?.cleanId ?? '').replaceFirst('yt:', '');
+    final effectiveSeedId = (seedId ?? seedTrack?.cleanId ?? '').replaceFirst(
+      'yt:',
+      '',
+    );
     final rawSeedTitle = seedTitle ?? seedTrack?.title ?? '';
     final seedTitleKey = normalizeTitleKey(rawSeedTitle);
 
@@ -1444,7 +1645,8 @@ class YoutubeService {
       }
 
       final aKey = primaryArtistKey(c.artist);
-      final pairKey = '${tKey.isNotEmpty ? tKey : c.title.toLowerCase()}::${aKey.isNotEmpty ? aKey : c.artist.toLowerCase()}';
+      final pairKey =
+          '${tKey.isNotEmpty ? tKey : c.title.toLowerCase()}::${aKey.isNotEmpty ? aKey : c.artist.toLowerCase()}';
       if (seenTitleArtist.contains(pairKey)) continue;
 
       seenIds.add(cid);
@@ -1456,7 +1658,8 @@ class YoutubeService {
         continue;
       }
 
-      final isLiked = likedIds.contains(cid) ||
+      final isLiked =
+          likedIds.contains(cid) ||
           likedIds.contains(c.id) ||
           (tKey.isNotEmpty && likedTitleKeys.contains(tKey));
       if (isLiked) {
@@ -1467,10 +1670,10 @@ class YoutubeService {
     }
 
     final rng = random ?? math.Random();
-    final combined = fresh.length >= 5
-        ? fresh
-        : [...fresh, ...likedFallback];
-    final withLong = combined.length >= 5 ? combined : [...combined, ...longFallback];
+    final combined = fresh.length >= 5 ? fresh : [...fresh, ...likedFallback];
+    final withLong = combined.length >= 5
+        ? combined
+        : [...combined, ...longFallback];
 
     final diversified = diversifyTracks(
       withLong,
@@ -1510,7 +1713,8 @@ class YoutubeService {
       }
     }
 
-    List<Track> runMix(Set<String> ids, Set<String> titleKeys) => mixRadioTracks(
+    List<Track> runMix(Set<String> ids, Set<String> titleKeys) =>
+        mixRadioTracks(
           candidates: pool,
           seedId: cleanId,
           seedTitle: title,
@@ -1525,8 +1729,11 @@ class YoutubeService {
           random: rng,
         );
 
-    int countDistinctArtists(List<Track> list) =>
-        list.map((t) => primaryArtistKey(t.artist)).where((k) => k.isNotEmpty).toSet().length;
+    int countDistinctArtists(List<Track> list) => list
+        .map((t) => primaryArtistKey(t.artist))
+        .where((k) => k.isNotEmpty)
+        .toSet()
+        .length;
 
     var mixed = runMix(excludeIds, excludeTitleKeys);
 
@@ -1543,7 +1750,13 @@ class YoutubeService {
         }
       }
       final seedAnchor = artist != null && artist.isNotEmpty
-          ? Track(id: cleanId, title: title ?? '', artist: artist, durationSec: 0, thumb: '')
+          ? Track(
+              id: cleanId,
+              title: title ?? '',
+              artist: artist,
+              durationSec: 0,
+              thumb: '',
+            )
           : null;
       for (final cand in pool) {
         if (branchIds.length >= 3) break;
@@ -1559,7 +1772,9 @@ class YoutubeService {
       if (branchIds.isNotEmpty) {
         final extraBatches = await Future.wait(
           branchIds.map(
-            (sid) => _innertube.getRadioMix(sid, limit: 35).catchError((_) => <Track>[]),
+            (sid) => _innertube
+                .getRadioMix(sid, limit: 35)
+                .catchError((_) => <Track>[]),
           ),
         );
         for (final b in extraBatches) {
@@ -1592,9 +1807,14 @@ class YoutubeService {
 
       try {
         final results = await Future.wait([
-          ...queries.map((q) => saavn.search(q, limit: 15).catchError((_) => <Track>[])),
           ...queries.map(
-            (q) => _innertube.search(q, 'songs').then((r) => r.songs).catchError((_) => <Track>[]),
+            (q) => saavn.search(q, limit: 15).catchError((_) => <Track>[]),
+          ),
+          ...queries.map(
+            (q) => _innertube
+                .search(q, 'songs')
+                .then((r) => r.songs)
+                .catchError((_) => <Track>[]),
           ),
         ]);
         for (final list in results) {
@@ -1619,20 +1839,26 @@ class YoutubeService {
   Future<List<Track>> getRelatedTracks(String videoId, {int limit = 15}) async {
     final cleanId = videoId.replaceFirst('yt:', '');
     try {
-      final video = await _yt.videos.get(cleanId).timeout(const Duration(seconds: 5));
-      final related = await _yt.videos.getRelatedVideos(video).timeout(const Duration(seconds: 6));
+      final video = await _yt.videos
+          .get(cleanId)
+          .timeout(const Duration(seconds: 5));
+      final related = await _yt.videos
+          .getRelatedVideos(video)
+          .timeout(const Duration(seconds: 6));
       if (related != null && related.isNotEmpty) {
         return related
             .take(limit)
-            .map((item) => Track(
-                  id: item.id.value,
-                  title: item.title,
-                  artist: item.author,
-                  durationSec: item.duration?.inSeconds ?? 180,
-                  thumb: item.thumbnails.highResUrl.isNotEmpty
-                      ? item.thumbnails.highResUrl
-                      : 'https://i.ytimg.com/vi/${item.id.value}/hqdefault.jpg',
-                ))
+            .map(
+              (item) => Track(
+                id: item.id.value,
+                title: item.title,
+                artist: item.author,
+                durationSec: item.duration?.inSeconds ?? 180,
+                thumb: item.thumbnails.highResUrl.isNotEmpty
+                    ? item.thumbnails.highResUrl
+                    : 'https://i.ytimg.com/vi/${item.id.value}/hqdefault.jpg',
+              ),
+            )
             .toList();
       }
     } catch (_) {}
@@ -1642,18 +1868,23 @@ class YoutubeService {
   Future<List<Track>> getPlaylistTracks(String playlistIdOrUrl) async {
     try {
       final playlist = await _yt.playlists.get(playlistIdOrUrl);
-      final videos = await _yt.playlists.getVideos(playlist.id).take(80).toList();
+      final videos = await _yt.playlists
+          .getVideos(playlist.id)
+          .take(80)
+          .toList();
       return videos
-          .map((v) => Track(
-                id: v.id.value,
-                title: v.title,
-                artist: v.author,
-                durationSec: v.duration?.inSeconds ?? 180,
-                thumb: v.thumbnails.highResUrl.isNotEmpty
-                    ? v.thumbnails.highResUrl
-                    : 'https://i.ytimg.com/vi/${v.id.value}/hqdefault.jpg',
-                album: playlist.title,
-              ))
+          .map(
+            (v) => Track(
+              id: v.id.value,
+              title: v.title,
+              artist: v.author,
+              durationSec: v.duration?.inSeconds ?? 180,
+              thumb: v.thumbnails.highResUrl.isNotEmpty
+                  ? v.thumbnails.highResUrl
+                  : 'https://i.ytimg.com/vi/${v.id.value}/hqdefault.jpg',
+              album: playlist.title,
+            ),
+          )
           .toList();
     } catch (e) {
       debugPrint('[YoutubeService] getPlaylistTracks error: $e');

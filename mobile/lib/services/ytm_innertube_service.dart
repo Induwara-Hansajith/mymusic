@@ -1,6 +1,8 @@
 import 'dart:convert';
+
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
+
 import '../models/track.dart';
 import '../models/ytm_models.dart';
 
@@ -16,7 +18,7 @@ class YtmInnertubeService {
       'clientVersion': '1.20241106.01.00',
       'hl': 'en',
       'gl': 'US',
-    }
+    },
   };
 
   static const Map<String, String> _searchParams = {
@@ -42,8 +44,7 @@ class YtmInnertubeService {
             Uri.parse('$_endpoint/$path?prettyPrint=false'),
             headers: const {
               'Content-Type': 'application/json',
-              'User-Agent':
-                  'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36',
+              'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36',
             },
             body: jsonEncode({'context': _context, ...body}),
           )
@@ -94,34 +95,57 @@ class YtmInnertubeService {
     return url;
   }
 
-  /// Returns ordered UI thumbnail candidates from highest quality down to safe fallbacks
-  /// so image widgets display 1280p/720p/1024p artwork cleanly and step down on 404/403.
-  static List<String> hdThumbCandidates(String url, {bool preferMaxRes = true}) {
+  /// Returns ordered UI thumbnail candidates, preferring a reliably available
+  /// image before trying optional high-resolution endpoints that often 404.
+  static List<String> hdThumbCandidates(
+    String url, {
+    bool preferMaxRes = true,
+  }) {
     if (url.isEmpty) return const [];
     if (url.contains('ytimg.com') || url.contains('youtube.com/vi')) {
       final clean = url.split('?').first;
-      final match = RegExp(r'/vi(?:_webp)?/([A-Za-z0-9_-]{11})/').firstMatch(clean);
+      final match = RegExp(r'/vi(?:_webp)?/([A-Za-z0-9_-]{11})/')
+          .firstMatch(clean);
       if (match != null) {
         final vid = match.group(1)!;
         final base = 'https://i.ytimg.com/vi/$vid';
         return preferMaxRes
-            ? ['$base/maxresdefault.jpg', '$base/sddefault.jpg', '$base/hqdefault.jpg', '$base/mqdefault.jpg', '$base/default.jpg']
-            : ['$base/hqdefault.jpg', '$base/mqdefault.jpg', '$base/default.jpg'];
+            ? [
+                '$base/sddefault.jpg',
+                '$base/maxresdefault.jpg',
+                '$base/hqdefault.jpg',
+                '$base/mqdefault.jpg',
+                '$base/default.jpg',
+              ]
+            : [
+                '$base/hqdefault.jpg',
+                '$base/mqdefault.jpg',
+                '$base/default.jpg',
+              ];
       }
     }
     if (url.contains('googleusercontent.com') || url.contains('ggpht.com')) {
       final out = <String>[];
       final primary = upgradeThumbUrl(url, highRes: preferMaxRes);
-      if (preferMaxRes && RegExp(r'=w\d+-h\d+', caseSensitive: false).hasMatch(url)) {
-        out.add(url.replaceAll(
-          RegExp(r'=w\d+-h\d+[^?]*', caseSensitive: false),
-          '=w1024-h1024-l90-rj',
-        ));
+      if (preferMaxRes &&
+          RegExp(r'=w\d+-h\d+', caseSensitive: false).hasMatch(url)) {
+        out.add(
+          url.replaceAll(
+            RegExp(r'=w\d+-h\d+[^?]*', caseSensitive: false),
+            '=w1024-h1024-l90-rj',
+          ),
+        );
       }
       if (!out.contains(primary)) out.add(primary);
       final safe544 = url
-          .replaceAll(RegExp(r'=w\d+-h\d+[^?]*', caseSensitive: false), '=w544-h544-l90-rj')
-          .replaceAll(RegExp(r'=s\d+[^?]*', caseSensitive: false), '=s544-l90-rj');
+          .replaceAll(
+            RegExp(r'=w\d+-h\d+[^?]*', caseSensitive: false),
+            '=w544-h544-l90-rj',
+          )
+          .replaceAll(
+            RegExp(r'=s\d+[^?]*', caseSensitive: false),
+            '=s544-l90-rj',
+          );
       if (!out.contains(safe544)) out.add(safe544);
       return out;
     }
@@ -153,9 +177,15 @@ class YtmInnertubeService {
     List? thumbs;
     if (thumbObj is Map) {
       if (thumbObj['musicThumbnailRenderer'] is Map) {
-        thumbs = (thumbObj['musicThumbnailRenderer']['thumbnail'] as Map?)?['thumbnails'] as List?;
+        thumbs =
+            (thumbObj['musicThumbnailRenderer']['thumbnail']
+                    as Map?)?['thumbnails']
+                as List?;
       } else if (thumbObj['croppedSquareThumbnailRenderer'] is Map) {
-        thumbs = (thumbObj['croppedSquareThumbnailRenderer']['thumbnail'] as Map?)?['thumbnails'] as List?;
+        thumbs =
+            (thumbObj['croppedSquareThumbnailRenderer']['thumbnail']
+                    as Map?)?['thumbnails']
+                as List?;
       } else if (thumbObj['thumbnails'] is List) {
         thumbs = thumbObj['thumbnails'] as List?;
       }
@@ -191,11 +221,17 @@ class YtmInnertubeService {
     caseSensitive: false,
   );
 
-  Track? _parseListItemAsTrack(Map<String, dynamic> item, {String forceType = ''}) {
+  Track? _parseListItemAsTrack(
+    Map<String, dynamic> item, {
+    String forceType = '',
+  }) {
     final playlistItemData = item['playlistItemData'] as Map?;
-    final overlayEp = ((item['overlay'] as Map?)?['musicItemThumbnailOverlayRenderer']
-            ?['content']?['musicPlayButtonRenderer']?['playNavigationEndpoint'] as Map?);
-    final videoId = (playlistItemData?['videoId'] as String?) ??
+    final overlayEp =
+        ((item['overlay']
+                as Map?)?['musicItemThumbnailOverlayRenderer']?['content']?['musicPlayButtonRenderer']?['playNavigationEndpoint']
+            as Map?);
+    final videoId =
+        (playlistItemData?['videoId'] as String?) ??
         (overlayEp?['watchEndpoint']?['videoId'] as String?) ??
         (item['navigationEndpoint']?['watchEndpoint']?['videoId'] as String?);
     if (videoId == null || videoId.isEmpty) return null;
@@ -203,7 +239,10 @@ class YtmInnertubeService {
     final flexCols = item['flexColumns'] as List? ?? [];
     String title = '';
     if (flexCols.isNotEmpty) {
-      title = _runsText((flexCols[0] as Map?)?['musicResponsiveListItemFlexColumnRenderer']?['text']);
+      title = _runsText(
+        (flexCols[0]
+            as Map?)?['musicResponsiveListItemFlexColumnRenderer']?['text'],
+      );
     }
     if (title.isEmpty) title = 'Unknown title';
 
@@ -214,27 +253,36 @@ class YtmInnertubeService {
     int dur = 0;
 
     for (int i = 1; i < flexCols.length; i++) {
-      final textObj = (flexCols[i] as Map?)?['musicResponsiveListItemFlexColumnRenderer']?['text'];
+      final textObj =
+          (flexCols[i]
+              as Map?)?['musicResponsiveListItemFlexColumnRenderer']?['text'];
       final runs = (textObj is Map ? textObj['runs'] : null) as List? ?? [];
       for (final r in runs) {
         if (r is! Map) continue;
         final txt = (r['text'] as String? ?? '').trim();
-        if (txt.isEmpty || txt == '•' || _kindRe.hasMatch(txt) || _metricRe.hasMatch(txt)) {
+        if (txt.isEmpty ||
+            txt == '•' ||
+            _kindRe.hasMatch(txt) ||
+            _metricRe.hasMatch(txt)) {
           continue;
         }
         if (_timeRe.hasMatch(txt)) {
           dur = _parseDuration(txt);
           continue;
         }
-        final browseId = (r['navigationEndpoint']?['browseEndpoint']?['browseId'] as String?);
-        final pageType = (r['navigationEndpoint']?['browseEndpoint']
-                ?['browseEndpointContextSupportedConfigs']
-                ?['browseEndpointContextMusicConfig']?['pageType'] as String?) ??
+        final browseId =
+            (r['navigationEndpoint']?['browseEndpoint']?['browseId']
+                as String?);
+        final pageType =
+            (r['navigationEndpoint']?['browseEndpoint']?['browseEndpointContextSupportedConfigs']?['browseEndpointContextMusicConfig']?['pageType']
+                as String?) ??
             '';
-        if (browseId != null && (browseId.startsWith('MPRE') || pageType.contains('ALBUM'))) {
+        if (browseId != null &&
+            (browseId.startsWith('MPRE') || pageType.contains('ALBUM'))) {
           album = txt;
           albumId = browseId;
-        } else if (browseId != null && (browseId.startsWith('UC') || pageType.contains('ARTIST'))) {
+        } else if (browseId != null &&
+            (browseId.startsWith('UC') || pageType.contains('ARTIST'))) {
           artist = artist.isEmpty ? txt : '$artist, $txt';
           artistId ??= browseId;
         } else if (!RegExp(r'^\d{4}$').hasMatch(txt)) {
@@ -249,7 +297,10 @@ class YtmInnertubeService {
 
     final fixedCols = item['fixedColumns'] as List? ?? [];
     if (dur == 0 && fixedCols.isNotEmpty) {
-      final t = _runsText((fixedCols[0] as Map?)?['musicResponsiveListItemFixedColumnRenderer']?['text']);
+      final t = _runsText(
+        (fixedCols[0]
+            as Map?)?['musicResponsiveListItemFixedColumnRenderer']?['text'],
+      );
       dur = _parseDuration(t);
     }
 
@@ -273,17 +324,25 @@ class YtmInnertubeService {
   }
 
   YtmAlbum? _parseListItemAsAlbum(Map<String, dynamic> item) {
-    final browseId = item['navigationEndpoint']?['browseEndpoint']?['browseId'] as String?;
+    final browseId =
+        item['navigationEndpoint']?['browseEndpoint']?['browseId'] as String?;
     if (browseId == null || browseId.isEmpty) return null;
     final flexCols = item['flexColumns'] as List? ?? [];
     final title = flexCols.isNotEmpty
-        ? _runsText((flexCols[0] as Map?)?['musicResponsiveListItemFlexColumnRenderer']?['text'])
+        ? _runsText(
+            (flexCols[0]
+                as Map?)?['musicResponsiveListItemFlexColumnRenderer']?['text'],
+          )
         : 'Album';
     String artist = '';
     String? artistId;
     String year = '';
     for (int i = 1; i < flexCols.length; i++) {
-      final runs = ((flexCols[i] as Map?)?['musicResponsiveListItemFlexColumnRenderer']?['text']?['runs']) as List? ?? [];
+      final runs =
+          ((flexCols[i]
+                  as Map?)?['musicResponsiveListItemFlexColumnRenderer']?['text']?['runs'])
+              as List? ??
+          [];
       for (final r in runs) {
         if (r is! Map) continue;
         final txt = (r['text'] as String? ?? '').trim();
@@ -292,7 +351,8 @@ class YtmInnertubeService {
           year = txt;
           continue;
         }
-        final bid = r['navigationEndpoint']?['browseEndpoint']?['browseId'] as String?;
+        final bid =
+            r['navigationEndpoint']?['browseEndpoint']?['browseId'] as String?;
         if (artist.isEmpty) {
           artist = txt;
           artistId = bid;
@@ -310,11 +370,15 @@ class YtmInnertubeService {
   }
 
   YtmArtist? _parseListItemAsArtist(Map<String, dynamic> item) {
-    final browseId = item['navigationEndpoint']?['browseEndpoint']?['browseId'] as String?;
+    final browseId =
+        item['navigationEndpoint']?['browseEndpoint']?['browseId'] as String?;
     if (browseId == null || browseId.isEmpty) return null;
     final flexCols = item['flexColumns'] as List? ?? [];
     final name = flexCols.isNotEmpty
-        ? _runsText((flexCols[0] as Map?)?['musicResponsiveListItemFlexColumnRenderer']?['text'])
+        ? _runsText(
+            (flexCols[0]
+                as Map?)?['musicResponsiveListItemFlexColumnRenderer']?['text'],
+          )
         : 'Artist';
     return YtmArtist(
       id: browseId,
@@ -324,14 +388,21 @@ class YtmInnertubeService {
   }
 
   YtmPlaylistRef? _parseListItemAsPlaylist(Map<String, dynamic> item) {
-    final browseId = item['navigationEndpoint']?['browseEndpoint']?['browseId'] as String?;
+    final browseId =
+        item['navigationEndpoint']?['browseEndpoint']?['browseId'] as String?;
     if (browseId == null || browseId.isEmpty) return null;
     final flexCols = item['flexColumns'] as List? ?? [];
     final title = flexCols.isNotEmpty
-        ? _runsText((flexCols[0] as Map?)?['musicResponsiveListItemFlexColumnRenderer']?['text'])
+        ? _runsText(
+            (flexCols[0]
+                as Map?)?['musicResponsiveListItemFlexColumnRenderer']?['text'],
+          )
         : 'Playlist';
     final owner = flexCols.length > 1
-        ? _runsText((flexCols[1] as Map?)?['musicResponsiveListItemFlexColumnRenderer']?['text'])
+        ? _runsText(
+            (flexCols[1]
+                as Map?)?['musicResponsiveListItemFlexColumnRenderer']?['text'],
+          )
         : '';
     return YtmPlaylistRef(
       id: browseId,
@@ -345,24 +416,30 @@ class YtmInnertubeService {
     final nav = item['navigationEndpoint'] as Map?;
     final browseId = nav?['browseEndpoint']?['browseId'] as String?;
     final videoId = nav?['watchEndpoint']?['videoId'] as String?;
-    final pageType = (nav?['browseEndpoint']?['browseEndpointContextSupportedConfigs']
-            ?['browseEndpointContextMusicConfig']?['pageType'] as String?) ??
+    final pageType =
+        (nav?['browseEndpoint']?['browseEndpointContextSupportedConfigs']?['browseEndpointContextMusicConfig']?['pageType']
+            as String?) ??
         '';
-    final videoType = (nav?['watchEndpoint']?['watchEndpointMusicSupportedConfigs']
-            ?['watchEndpointMusicConfig']?['musicVideoType'] as String?) ??
+    final videoType =
+        (nav?['watchEndpoint']?['watchEndpointMusicSupportedConfigs']?['watchEndpointMusicConfig']?['musicVideoType']
+            as String?) ??
         '';
     final aspect = (item['aspectRatio'] as String?) ?? '';
-    final isWideAspect = aspect.contains('16_9') || aspect.contains('RECTANGLE');
+    final isWideAspect =
+        aspect.contains('16_9') || aspect.contains('RECTANGLE');
     final title = _runsText(item['title']);
     final sub = _runsText(item['subtitle']);
     final subParts = sub
         .split('•')
         .map((s) => s.trim())
-        .where((s) => s.isNotEmpty && !_kindRe.hasMatch(s) && !_metricRe.hasMatch(s))
+        .where(
+          (s) => s.isNotEmpty && !_kindRe.hasMatch(s) && !_metricRe.hasMatch(s),
+        )
         .toList();
     final thumb = _extractThumb(item);
 
-    if (browseId != null && (browseId.startsWith('MPRE') || pageType.contains('ALBUM'))) {
+    if (browseId != null &&
+        (browseId.startsWith('MPRE') || pageType.contains('ALBUM'))) {
       return YtmAlbum(
         id: browseId,
         title: title,
@@ -370,11 +447,14 @@ class YtmInnertubeService {
         thumb: thumb,
       );
     }
-    if (browseId != null && (browseId.startsWith('UC') || pageType == 'MUSIC_PAGE_TYPE_ARTIST')) {
+    if (browseId != null &&
+        (browseId.startsWith('UC') || pageType == 'MUSIC_PAGE_TYPE_ARTIST')) {
       return YtmArtist(id: browseId, name: title, thumb: thumb);
     }
     if (browseId != null &&
-        (browseId.startsWith('VL') || browseId.startsWith('PL') || pageType.contains('PLAYLIST'))) {
+        (browseId.startsWith('VL') ||
+            browseId.startsWith('PL') ||
+            pageType.contains('PLAYLIST'))) {
       return YtmPlaylistRef(
         id: browseId,
         title: title,
@@ -383,7 +463,8 @@ class YtmInnertubeService {
       );
     }
     if (videoId != null && videoId.isNotEmpty) {
-      final isVideo = isWideAspect ||
+      final isVideo =
+          isWideAspect ||
           videoType == 'MUSIC_VIDEO_TYPE_OMV' ||
           videoType == 'MUSIC_VIDEO_TYPE_UGC' ||
           sub.toLowerCase().contains('views');
@@ -392,7 +473,9 @@ class YtmInnertubeService {
         title: title,
         artist: subParts.isNotEmpty ? subParts.first : 'Unknown',
         durationSec: 180,
-        thumb: thumb.isNotEmpty ? thumb : 'https://i.ytimg.com/vi/$videoId/hqdefault.jpg',
+        thumb: thumb.isNotEmpty
+            ? thumb
+            : 'https://i.ytimg.com/vi/$videoId/hqdefault.jpg',
         type: isVideo ? 'video' : 'song',
       );
     }
@@ -401,9 +484,12 @@ class YtmInnertubeService {
 
   Track? _parseMultiRowItem(Map<String, dynamic> item) {
     final onTap = item['onTap'] as Map?;
-    final overlayEp = ((item['overlay'] as Map?)?['musicItemThumbnailOverlayRenderer']
-            ?['content']?['musicPlayButtonRenderer']?['playNavigationEndpoint'] as Map?);
-    final videoId = (onTap?['watchEndpoint']?['videoId'] as String?) ??
+    final overlayEp =
+        ((item['overlay']
+                as Map?)?['musicItemThumbnailOverlayRenderer']?['content']?['musicPlayButtonRenderer']?['playNavigationEndpoint']
+            as Map?);
+    final videoId =
+        (onTap?['watchEndpoint']?['videoId'] as String?) ??
         (overlayEp?['watchEndpoint']?['videoId'] as String?);
     if (videoId == null || videoId.isEmpty) return null;
     final title = _runsText(item['title']);
@@ -411,7 +497,9 @@ class YtmInnertubeService {
     final subParts = sub
         .split('•')
         .map((s) => s.trim())
-        .where((s) => s.isNotEmpty && !_kindRe.hasMatch(s) && !_metricRe.hasMatch(s))
+        .where(
+          (s) => s.isNotEmpty && !_kindRe.hasMatch(s) && !_metricRe.hasMatch(s),
+        )
         .toList();
     int dur = 0;
     for (final p in subParts) {
@@ -423,13 +511,16 @@ class YtmInnertubeService {
       title: title.isEmpty ? 'Unknown title' : title,
       artist: subParts.isNotEmpty ? subParts.first : 'Unknown',
       durationSec: dur > 0 ? dur : 180,
-      thumb: thumb.isNotEmpty ? thumb : 'https://i.ytimg.com/vi/$videoId/hqdefault.jpg',
+      thumb: thumb.isNotEmpty
+          ? thumb
+          : 'https://i.ytimg.com/vi/$videoId/hqdefault.jpg',
       type: 'song',
     );
   }
 
   List<YtmHomeChip> _extractChips(Map? sectionList) {
-    final raw = sectionList?['header']?['chipCloudRenderer']?['chips'] as List? ?? [];
+    final raw =
+        sectionList?['header']?['chipCloudRenderer']?['chips'] as List? ?? [];
     final out = <YtmHomeChip>[];
     for (final node in raw) {
       if (node is! Map) continue;
@@ -438,12 +529,14 @@ class YtmInnertubeService {
       final label = _runsText(chip['text']).trim();
       if (label.isEmpty) continue;
       final browseEp = chip['navigationEndpoint']?['browseEndpoint'] as Map?;
-      out.add(YtmHomeChip(
-        id: label.toLowerCase().replaceAll(RegExp(r'[^a-z0-9]+'), ''),
-        label: label,
-        browseId: browseEp?['browseId'] as String?,
-        params: browseEp?['params'] as String?,
-      ));
+      out.add(
+        YtmHomeChip(
+          id: label.toLowerCase().replaceAll(RegExp(r'[^a-z0-9]+'), ''),
+          label: label,
+          browseId: browseEp?['browseId'] as String?,
+          params: browseEp?['params'] as String?,
+        ),
+      );
     }
     return out;
   }
@@ -455,7 +548,10 @@ class YtmInnertubeService {
       if (sec is! Map) continue;
       final carousel = sec['musicCarouselShelfRenderer'] as Map?;
       final grid = sec['gridRenderer'] as Map?;
-      final items = (carousel?['contents'] as List?) ?? (grid?['items'] as List?) ?? const [];
+      final items =
+          (carousel?['contents'] as List?) ??
+          (grid?['items'] as List?) ??
+          const [];
       for (final node in items) {
         if (node is! Map) continue;
         final btn = node['musicNavigationButtonRenderer'] as Map?;
@@ -463,12 +559,14 @@ class YtmInnertubeService {
         final title = _runsText(btn['buttonText']).trim();
         if (title.isEmpty || !seen.add(title.toLowerCase())) continue;
         final browseEp = btn['clickCommand']?['browseEndpoint'] as Map?;
-        out.add(YtmMoodTile(
-          id: 'mood:${title.toLowerCase().replaceAll(RegExp(r'[^a-z0-9]+'), '-')}',
-          title: title,
-          browseId: browseEp?['browseId'] as String?,
-          params: browseEp?['params'] as String?,
-        ));
+        out.add(
+          YtmMoodTile(
+            id: 'mood:${title.toLowerCase().replaceAll(RegExp(r'[^a-z0-9]+'), '-')}',
+            title: title,
+            browseId: browseEp?['browseId'] as String?,
+            params: browseEp?['params'] as String?,
+          ),
+        );
       }
     }
     return out;
@@ -478,15 +576,17 @@ class YtmInnertubeService {
     if (sectionList == null) return null;
     final conts = sectionList['continuations'] as List?;
     if (conts != null && conts.isNotEmpty && conts[0] is Map) {
-      final token = (conts[0] as Map)['nextContinuationData']?['continuation'] as String?;
+      final token =
+          (conts[0] as Map)['nextContinuationData']?['continuation'] as String?;
       if (token != null && token.isNotEmpty) return token;
     }
     final contents = sectionList['contents'] as List?;
     if (contents != null) {
       for (final item in contents) {
         if (item is Map && item['continuationItemRenderer'] is Map) {
-          final token = item['continuationItemRenderer']?['continuationEndpoint']
-              ?['continuationCommand']?['token'] as String?;
+          final token =
+              item['continuationItemRenderer']?['continuationEndpoint']?['continuationCommand']?['token']
+                  as String?;
           if (token != null && token.isNotEmpty) return token;
         }
       }
@@ -504,21 +604,26 @@ class YtmInnertubeService {
       final shelf = carousel ?? listShelf ?? gridShelf;
       if (shelf == null) continue;
 
-      final headerRenderer = carousel?['header']?['musicCarouselShelfBasicHeaderRenderer'] as Map?;
+      final headerRenderer =
+          carousel?['header']?['musicCarouselShelfBasicHeaderRenderer'] as Map?;
       final title = carousel != null
           ? _runsText(headerRenderer?['title'])
           : (listShelf != null
-              ? _runsText(listShelf['title'])
-              : _runsText(gridShelf?['header']?['gridHeaderRenderer']?['title']));
+                ? _runsText(listShelf['title'])
+                : _runsText(
+                    gridShelf?['header']?['gridHeaderRenderer']?['title'],
+                  ));
       final strapline = _runsText(headerRenderer?['strapline']);
-      final moreBrowse = (headerRenderer?['moreContentButton']?['buttonRenderer']
-              ?['navigationEndpoint']?['browseEndpoint'] as Map?) ??
+      final moreBrowse =
+          (headerRenderer?['moreContentButton']?['buttonRenderer']?['navigationEndpoint']?['browseEndpoint']
+              as Map?) ??
           (listShelf?['bottomEndpoint']?['browseEndpoint'] as Map?);
       final moreBrowseId = moreBrowse?['browseId'] as String?;
       final moreParams = moreBrowse?['params'] as String?;
       final numPerCol = (carousel?['numItemsPerColumn'] as num?)?.toInt() ?? 0;
 
-      final contents = (shelf['contents'] as List?) ?? (shelf['items'] as List?) ?? [];
+      final contents =
+          (shelf['contents'] as List?) ?? (shelf['items'] as List?) ?? [];
 
       final songs = <Track>[];
       final videos = <Track>[];
@@ -530,7 +635,9 @@ class YtmInnertubeService {
         if (node is! Map) continue;
         if (node['musicResponsiveListItemRenderer'] is Map) {
           final t = _parseListItemAsTrack(
-            Map<String, dynamic>.from(node['musicResponsiveListItemRenderer'] as Map),
+            Map<String, dynamic>.from(
+              node['musicResponsiveListItemRenderer'] as Map,
+            ),
           );
           if (t != null) {
             if (t.type == 'video') {
@@ -541,7 +648,9 @@ class YtmInnertubeService {
           }
         } else if (node['musicMultiRowListItemRenderer'] is Map) {
           final t = _parseMultiRowItem(
-            Map<String, dynamic>.from(node['musicMultiRowListItemRenderer'] as Map),
+            Map<String, dynamic>.from(
+              node['musicMultiRowListItemRenderer'] as Map,
+            ),
           );
           if (t != null) songs.add(t);
         } else if (node['musicTwoRowItemRenderer'] is Map) {
@@ -549,7 +658,8 @@ class YtmInnertubeService {
             Map<String, dynamic>.from(node['musicTwoRowItemRenderer'] as Map),
           );
           if (parsed is Track) {
-            if (parsed.type == 'video' || title.toLowerCase().contains('video')) {
+            if (parsed.type == 'video' ||
+                title.toLowerCase().contains('video')) {
               videos.add(parsed.copyWith(type: 'video'));
             } else {
               songs.add(parsed);
@@ -565,9 +675,15 @@ class YtmInnertubeService {
       }
 
       final lowerTitle = title.toLowerCase();
-      final isQuickPicks = (numPerCol >= 4 ||
-              lowerTitle.contains('quick pick') ||
-              (songs.length >= 4 && albums.isEmpty && artists.isEmpty && playlists.isEmpty && videos.isEmpty && carousel != null));
+      final isQuickPicks =
+          (numPerCol >= 4 ||
+          lowerTitle.contains('quick pick') ||
+          (songs.length >= 4 &&
+              albums.isEmpty &&
+              artists.isEmpty &&
+              playlists.isEmpty &&
+              videos.isEmpty &&
+              carousel != null));
       final out = YtmHomeShelf(
         id: 'shelf:${(title.isEmpty ? 'foryou' : title).toLowerCase().replaceAll(RegExp(r'[^a-z0-9]+'), '-')}',
         title: title.isEmpty ? 'For you' : title,
@@ -586,11 +702,15 @@ class YtmInnertubeService {
     return shelves;
   }
 
-  Future<YtmHomePage> getHomePage({String? continuation, String? browseParams}) async {
+  Future<YtmHomePage> getHomePage({
+    String? continuation,
+    String? browseParams,
+  }) async {
     if (continuation != null && continuation.isNotEmpty) {
       final data = await _post('browse', {'continuation': continuation});
       if (data == null) return const YtmHomePage();
-      final sectionList = data['continuationContents']?['sectionListContinuation'] as Map?;
+      final sectionList =
+          data['continuationContents']?['sectionListContinuation'] as Map?;
       final sections = sectionList?['contents'] as List? ?? [];
       return YtmHomePage(
         shelves: _parseHomeSections(sections),
@@ -605,10 +725,14 @@ class YtmInnertubeService {
     final data = await _post('browse', body);
     if (data == null) return const YtmHomePage();
 
-    final tabs = data['contents']?['singleColumnBrowseResultsRenderer']?['tabs'] as List? ?? [];
+    final tabs =
+        data['contents']?['singleColumnBrowseResultsRenderer']?['tabs']
+            as List? ??
+        [];
     if (tabs.isEmpty) return const YtmHomePage();
-    final sectionList = (tabs[0] as Map?)?['tabRenderer']?['content']
-        ?['sectionListRenderer'] as Map?;
+    final sectionList =
+        (tabs[0] as Map?)?['tabRenderer']?['content']?['sectionListRenderer']
+            as Map?;
     final sections = sectionList?['contents'] as List? ?? [];
     final chips = _extractChips(sectionList);
     final firstShelves = _parseHomeSections(sections).toList();
@@ -620,7 +744,9 @@ class YtmInnertubeService {
         nextCont.isNotEmpty) {
       final contPage = await getHomePage(continuation: nextCont);
       for (final sh in contPage.shelves) {
-        if (!firstShelves.any((e) => e.title.toLowerCase() == sh.title.toLowerCase())) {
+        if (!firstShelves.any(
+          (e) => e.title.toLowerCase() == sh.title.toLowerCase(),
+        )) {
           firstShelves.add(sh);
         }
       }
@@ -647,9 +773,14 @@ class YtmInnertubeService {
 
     List sectionsOf(Map<String, dynamic>? d) {
       if (d == null) return const [];
-      final tabs = d['contents']?['singleColumnBrowseResultsRenderer']?['tabs'] as List? ?? [];
+      final tabs =
+          d['contents']?['singleColumnBrowseResultsRenderer']?['tabs']
+              as List? ??
+          [];
       if (tabs.isEmpty) return const [];
-      final sl = (tabs[0] as Map?)?['tabRenderer']?['content']?['sectionListRenderer'] as Map?;
+      final sl =
+          (tabs[0] as Map?)?['tabRenderer']?['content']?['sectionListRenderer']
+              as Map?;
       return sl?['contents'] as List? ?? const [];
     }
 
@@ -660,24 +791,20 @@ class YtmInnertubeService {
     final chartsSections = sectionsOf(chartsData);
     extraShelves.addAll(_parseHomeSections(chartsSections));
 
-    return {
-      'shelves': extraShelves,
-      'moodTiles': moodTiles,
-    };
+    return {'shelves': extraShelves, 'moodTiles': moodTiles};
   }
 
   Future<YtmHomePage> getRichHome({String? moodParams}) async {
     if (moodParams != null && moodParams.isNotEmpty) {
       return getHomePage(browseParams: moodParams);
     }
-    final futures = await Future.wait([
-      getHomePage(),
-      getExploreAndCharts(),
-    ]);
+    final futures = await Future.wait([getHomePage(), getExploreAndCharts()]);
     final home = futures[0] as YtmHomePage;
     final exploreMap = futures[1] as Map<String, dynamic>;
-    final extraShelves = (exploreMap['shelves'] as List<YtmHomeShelf>?) ?? const [];
-    final moodTiles = (exploreMap['moodTiles'] as List<YtmMoodTile>?) ?? const [];
+    final extraShelves =
+        (exploreMap['shelves'] as List<YtmHomeShelf>?) ?? const [];
+    final moodTiles =
+        (exploreMap['moodTiles'] as List<YtmMoodTile>?) ?? const [];
 
     final merged = <YtmHomeShelf>[...home.shelves];
     final seenTitles = merged.map((s) => s.title.toLowerCase()).toSet();
@@ -704,9 +831,15 @@ class YtmInnertubeService {
     if (params != null && params.isNotEmpty) body['params'] = params;
     final data = await _post('browse', body);
     if (data != null) {
-      final tabs = data['contents']?['singleColumnBrowseResultsRenderer']?['tabs'] as List? ?? [];
+      final tabs =
+          data['contents']?['singleColumnBrowseResultsRenderer']?['tabs']
+              as List? ??
+          [];
       if (tabs.isNotEmpty) {
-        final sl = (tabs[0] as Map?)?['tabRenderer']?['content']?['sectionListRenderer'] as Map?;
+        final sl =
+            (tabs[0]
+                    as Map?)?['tabRenderer']?['content']?['sectionListRenderer']
+                as Map?;
         final sections = sl?['contents'] as List? ?? [];
         final parsed = _parseHomeSections(sections);
         if (parsed.isNotEmpty) {
@@ -753,14 +886,15 @@ class YtmInnertubeService {
     });
     if (data == null) return const [];
 
-    final tabs = data['contents']?['singleColumnMusicWatchNextResultsRenderer']
-            ?['tabbedRenderer']?['watchNextTabbedResultsRenderer']?['tabs']
-        as List?;
+    final tabs =
+        data['contents']?['singleColumnMusicWatchNextResultsRenderer']?['tabbedRenderer']?['watchNextTabbedResultsRenderer']?['tabs']
+            as List?;
     if (tabs == null || tabs.isEmpty) return const [];
 
-    final panelContents = (tabs[0] as Map?)?['tabRenderer']?['content']
-            ?['musicQueueRenderer']?['content']?['playlistPanelRenderer']
-        ?['contents'] as List?;
+    final panelContents =
+        (tabs[0]
+                as Map?)?['tabRenderer']?['content']?['musicQueueRenderer']?['content']?['playlistPanelRenderer']?['contents']
+            as List?;
     if (panelContents == null || panelContents.isEmpty) return const [];
 
     final out = <Track>[];
@@ -769,17 +903,14 @@ class YtmInnertubeService {
       if (node is! Map) continue;
       final Map<String, dynamic>? raw =
           node['playlistPanelVideoRenderer'] is Map
-              ? Map<String, dynamic>.from(
-                  node['playlistPanelVideoRenderer'] as Map,
-                )
-              : (node['playlistPanelVideoWrapperRenderer']?['primaryRenderer']
-                      ?['playlistPanelVideoRenderer'] is Map
-                  ? Map<String, dynamic>.from(
-                      node['playlistPanelVideoWrapperRenderer']
-                              ['primaryRenderer']['playlistPanelVideoRenderer']
-                          as Map,
-                    )
-                  : null);
+          ? Map<String, dynamic>.from(node['playlistPanelVideoRenderer'] as Map)
+          : (node['playlistPanelVideoWrapperRenderer']?['primaryRenderer']?['playlistPanelVideoRenderer']
+                    is Map
+                ? Map<String, dynamic>.from(
+                    node['playlistPanelVideoWrapperRenderer']['primaryRenderer']['playlistPanelVideoRenderer']
+                        as Map,
+                  )
+                : null);
       if (raw == null) continue;
 
       final vid = raw['videoId'] as String? ?? '';
@@ -804,7 +935,8 @@ class YtmInnertubeService {
           continue;
         }
         final browseId =
-            run['navigationEndpoint']?['browseEndpoint']?['browseId'] as String?;
+            run['navigationEndpoint']?['browseEndpoint']?['browseId']
+                as String?;
         if (browseId != null && browseId.startsWith('UC')) {
           artistId ??= browseId;
           artistParts.add(txt);
@@ -826,18 +958,20 @@ class YtmInnertubeService {
       final thumb = _extractThumb(raw);
 
       seenIds.add(vid);
-      out.add(Track(
-        id: vid,
-        title: title,
-        artist: artist,
-        artistId: artistId,
-        durationSec: dur > 0 ? dur : 180,
-        thumb: thumb.isNotEmpty
-            ? thumb
-            : 'https://i.ytimg.com/vi/$vid/hqdefault.jpg',
-        album: album,
-        albumId: albumId,
-      ));
+      out.add(
+        Track(
+          id: vid,
+          title: title,
+          artist: artist,
+          artistId: artistId,
+          durationSec: dur > 0 ? dur : 180,
+          thumb: thumb.isNotEmpty
+              ? thumb
+              : 'https://i.ytimg.com/vi/$vid/hqdefault.jpg',
+          album: album,
+          albumId: albumId,
+        ),
+      );
       if (out.length >= limit) break;
     }
     return out;
@@ -894,11 +1028,15 @@ class YtmInnertubeService {
           if (inTitle || inArtist) combinedHits++;
           if (inArtist && !inTitle) extraArtistHits++;
         }
-        score += (combinedHits / qTokens.length) * 14.0 + (extraArtistHits > 2 ? 2 : extraArtistHits) * 8.0;
+        score +=
+            (combinedHits / qTokens.length) * 14.0 +
+            (extraArtistHits > 2 ? 2 : extraArtistHits) * 8.0;
         if (tl.trim() == q) score += 10.0;
       }
 
-      if (!wantsMod && (_searchModRe.hasMatch(combined) || _searchKnockoffRe.hasMatch(combined))) {
+      if (!wantsMod &&
+          (_searchModRe.hasMatch(combined) ||
+              _searchKnockoffRe.hasMatch(combined))) {
         score -= 42.0;
       }
       if (!wantsMix && (t.durationSec > 900 || _searchLongMixRe.hasMatch(tl))) {
@@ -922,7 +1060,8 @@ class YtmInnertubeService {
     if (conts != null) {
       for (final c in conts) {
         if (c is! Map) continue;
-        final tok = (c['nextContinuationData']?['continuation'] as String?) ??
+        final tok =
+            (c['nextContinuationData']?['continuation'] as String?) ??
             (c['reloadContinuationData']?['continuation'] as String?);
         if (tok != null && tok.isNotEmpty) return tok;
       }
@@ -940,8 +1079,11 @@ class YtmInnertubeService {
     List<YtmPlaylistRef> playlists,
   ) {
     for (final node in contents) {
-      if (node is! Map || node['musicResponsiveListItemRenderer'] is! Map) continue;
-      final item = Map<String, dynamic>.from(node['musicResponsiveListItemRenderer'] as Map);
+      if (node is! Map || node['musicResponsiveListItemRenderer'] is! Map)
+        continue;
+      final item = Map<String, dynamic>.from(
+        node['musicResponsiveListItemRenderer'] as Map,
+      );
       if (filter == 'albums') {
         final a = _parseListItemAsAlbum(item);
         if (a != null) albums.add(a);
@@ -961,7 +1103,11 @@ class YtmInnertubeService {
     }
   }
 
-  Future<YtmSearchResult> search(String query, String filter, {String? continuation}) async {
+  Future<YtmSearchResult> search(
+    String query,
+    String filter, {
+    String? continuation,
+  }) async {
     final q = query.trim();
     if (q.isEmpty) return const YtmSearchResult();
 
@@ -976,11 +1122,20 @@ class YtmInnertubeService {
     if (continuation != null && continuation.isNotEmpty) {
       final data = await _post('search', {'continuation': continuation});
       if (data == null) return const YtmSearchResult();
-      final contShelf = (data['continuationContents']?['musicShelfContinuation'] as Map?) ??
+      final contShelf =
+          (data['continuationContents']?['musicShelfContinuation'] as Map?) ??
           (data['continuationContents']?['sectionListContinuation'] as Map?);
       if (contShelf != null) {
         final contents = contShelf['contents'] as List? ?? [];
-        _collectSearchItems(contents, f, songs, videos, albums, artists, playlists);
+        _collectSearchItems(
+          contents,
+          f,
+          songs,
+          videos,
+          albums,
+          artists,
+          playlists,
+        );
         nextContinuation = _extractShelfContinuation(contShelf);
       }
       return YtmSearchResult(
@@ -1000,10 +1155,13 @@ class YtmInnertubeService {
     final data = await _post('search', body);
     if (data == null) return const YtmSearchResult();
 
-    final tabs = data['contents']?['tabbedSearchResultsRenderer']?['tabs'] as List? ?? [];
+    final tabs =
+        data['contents']?['tabbedSearchResultsRenderer']?['tabs'] as List? ??
+        [];
     if (tabs.isEmpty) return const YtmSearchResult();
-    final sectionList = (tabs[0] as Map?)?['tabRenderer']?['content']
-            ?['sectionListRenderer'] as Map?;
+    final sectionList =
+        (tabs[0] as Map?)?['tabRenderer']?['content']?['sectionListRenderer']
+            as Map?;
     final sections = sectionList?['contents'] as List? ?? [];
 
     for (final sec in sections) {
@@ -1012,14 +1170,21 @@ class YtmInnertubeService {
       // Also parse YouTube Music's Top Result hero card if present
       final cardShelf = sec['musicCardShelfRenderer'] as Map?;
       if (cardShelf != null) {
-        final onTapVid = (cardShelf['onTap']?['watchEndpoint']?['videoId'] as String?) ??
+        final onTapVid =
+            (cardShelf['onTap']?['watchEndpoint']?['videoId'] as String?) ??
             (cardShelf['title']?['runs']?[0]?['navigationEndpoint']?['watchEndpoint']?['videoId']
                 as String?);
         final cardTitle = _runsText(cardShelf['title']).trim();
         final subRuns = (cardShelf['subtitle']?['runs'] as List? ?? []);
         final subParts = subRuns
             .map((r) => (r is Map ? (r['text'] as String? ?? '').trim() : ''))
-            .where((s) => s.isNotEmpty && s != '•' && !_kindRe.hasMatch(s) && !_metricRe.hasMatch(s))
+            .where(
+              (s) =>
+                  s.isNotEmpty &&
+                  s != '•' &&
+                  !_kindRe.hasMatch(s) &&
+                  !_metricRe.hasMatch(s),
+            )
             .toList();
         int cardDur = 0;
         final artistTexts = <String>[];
@@ -1031,7 +1196,9 @@ class YtmInnertubeService {
           }
         }
         final cardThumb = _extractThumb(cardShelf);
-        if (onTapVid != null && onTapVid.isNotEmpty && (f == 'songs' || f == 'videos' || f == 'all')) {
+        if (onTapVid != null &&
+            onTapVid.isNotEmpty &&
+            (f == 'songs' || f == 'videos' || f == 'all')) {
           final isVid = f == 'videos';
           final t = Track(
             id: onTapVid,
@@ -1076,19 +1243,26 @@ class YtmInnertubeService {
     nextContinuation ??= _extractContinuationToken(sectionList);
 
     int activeCount() => switch (f) {
-          'videos' => videos.length,
-          'albums' => albums.length,
-          'artists' => artists.length,
-          'playlists' => playlists.length,
-          _ => songs.length,
-        };
+      'videos' => videos.length,
+      'albums' => albums.length,
+      'artists' => artists.length,
+      'playlists' => playlists.length,
+      _ => songs.length,
+    };
 
     // Pull a second page automatically so initial search surpasses 30 results right away
-    if (nextContinuation != null && nextContinuation.isNotEmpty && activeCount() <= 30) {
+    if (nextContinuation != null &&
+        nextContinuation.isNotEmpty &&
+        activeCount() <= 30) {
       try {
-        final contData = await _post('search', {'continuation': nextContinuation});
-        final contShelf = (contData?['continuationContents']?['musicShelfContinuation'] as Map?) ??
-            (contData?['continuationContents']?['sectionListContinuation'] as Map?);
+        final contData = await _post('search', {
+          'continuation': nextContinuation,
+        });
+        final contShelf =
+            (contData?['continuationContents']?['musicShelfContinuation']
+                as Map?) ??
+            (contData?['continuationContents']?['sectionListContinuation']
+                as Map?);
         if (contShelf != null) {
           _collectSearchItems(
             contShelf['contents'] as List? ?? [],
@@ -1123,9 +1297,9 @@ class YtmInnertubeService {
     if (data == null) return null;
 
     final twoCol = data['contents']?['twoColumnBrowseResultsRenderer'] as Map?;
-    final header = twoCol?['tabs']?[0]?['tabRenderer']?['content']
-            ?['sectionListRenderer']?['contents']?[0]?['musicResponsiveHeaderRenderer']
-        as Map?;
+    final header =
+        twoCol?['tabs']?[0]?['tabRenderer']?['content']?['sectionListRenderer']?['contents']?[0]?['musicResponsiveHeaderRenderer']
+            as Map?;
     final title = _runsText(header?['title']);
     final sub = _runsText(header?['subtitle']);
     final thumb = _extractThumb(header);
@@ -1137,29 +1311,43 @@ class YtmInnertubeService {
     final yearMatch = RegExp(r'\d{4}').firstMatch(sub);
     final albumArtist = _runsText(header?['straplineTextOne']);
 
-    final tracksShelf = twoCol?['secondaryContents']?['sectionListRenderer']?['contents']?[0]
-        ?['musicShelfRenderer']?['contents'] as List? ??
+    final tracksShelf =
+        twoCol?['secondaryContents']?['sectionListRenderer']?['contents']?[0]?['musicShelfRenderer']?['contents']
+            as List? ??
         [];
     final tracks = <Track>[];
     for (final node in tracksShelf) {
-      if (node is! Map || node['musicResponsiveListItemRenderer'] is! Map) continue;
+      if (node is! Map || node['musicResponsiveListItemRenderer'] is! Map)
+        continue;
       final t = _parseListItemAsTrack(
-        Map<String, dynamic>.from(node['musicResponsiveListItemRenderer'] as Map),
+        Map<String, dynamic>.from(
+          node['musicResponsiveListItemRenderer'] as Map,
+        ),
       );
       if (t != null) {
-        tracks.add(t.copyWith(
-          thumb: t.thumb.isEmpty || t.thumb.contains('hqdefault') && thumb.isNotEmpty ? (thumb.isNotEmpty ? thumb : t.thumb) : t.thumb,
-          album: t.album ?? (title.isNotEmpty ? title : 'Album'),
-          albumId: t.albumId ?? id,
-          artist: (t.artist == 'Unknown' && albumArtist.isNotEmpty) ? albumArtist : t.artist,
-        ));
+        tracks.add(
+          t.copyWith(
+            thumb:
+                t.thumb.isEmpty ||
+                    t.thumb.contains('hqdefault') && thumb.isNotEmpty
+                ? (thumb.isNotEmpty ? thumb : t.thumb)
+                : t.thumb,
+            album: t.album ?? (title.isNotEmpty ? title : 'Album'),
+            albumId: t.albumId ?? id,
+            artist: (t.artist == 'Unknown' && albumArtist.isNotEmpty)
+                ? albumArtist
+                : t.artist,
+          ),
+        );
       }
     }
 
     final result = YtmAlbum(
       id: id,
       title: title.isNotEmpty ? title : 'Album',
-      artist: albumArtist.isNotEmpty ? albumArtist : (parts.isNotEmpty ? parts.first : ''),
+      artist: albumArtist.isNotEmpty
+          ? albumArtist
+          : (parts.isNotEmpty ? parts.first : ''),
       year: yearMatch?.group(0) ?? '',
       thumb: thumb,
       tracks: tracks,
@@ -1170,30 +1358,39 @@ class YtmInnertubeService {
 
   Future<YtmPlaylistRef?> getPlaylist(String id) async {
     if (id.isEmpty) return null;
-    final browseId = id.startsWith('VL') || id.startsWith('PL') ? (id.startsWith('PL') ? 'VL$id' : id) : id;
+    final browseId = id.startsWith('VL') || id.startsWith('PL')
+        ? (id.startsWith('PL') ? 'VL$id' : id)
+        : id;
     final data = await _post('browse', {'browseId': browseId});
     if (data == null) return null;
 
     final twoCol = data['contents']?['twoColumnBrowseResultsRenderer'] as Map?;
-    final header = twoCol?['tabs']?[0]?['tabRenderer']?['content']
-            ?['sectionListRenderer']?['contents']?[0]?['musicResponsiveHeaderRenderer']
-        as Map?;
+    final header =
+        twoCol?['tabs']?[0]?['tabRenderer']?['content']?['sectionListRenderer']?['contents']?[0]?['musicResponsiveHeaderRenderer']
+            as Map?;
     final title = _runsText(header?['title']);
     final sub = _runsText(header?['subtitle']);
     final owner = _runsText(header?['straplineTextOne']);
     final thumb = _extractThumb(header);
 
-    final secList = twoCol?['secondaryContents']?['sectionListRenderer']?['contents'] as List? ?? [];
+    final secList =
+        twoCol?['secondaryContents']?['sectionListRenderer']?['contents']
+            as List? ??
+        [];
     final plShelf = secList.isNotEmpty
         ? ((secList[0] as Map?)?['musicPlaylistShelfRenderer']?['contents'] ??
-            (secList[0] as Map?)?['musicShelfRenderer']?['contents']) as List? ??
-            []
+                      (secList[0] as Map?)?['musicShelfRenderer']?['contents'])
+                  as List? ??
+              []
         : [];
     final tracks = <Track>[];
     for (final node in plShelf) {
-      if (node is! Map || node['musicResponsiveListItemRenderer'] is! Map) continue;
+      if (node is! Map || node['musicResponsiveListItemRenderer'] is! Map)
+        continue;
       final t = _parseListItemAsTrack(
-        Map<String, dynamic>.from(node['musicResponsiveListItemRenderer'] as Map),
+        Map<String, dynamic>.from(
+          node['musicResponsiveListItemRenderer'] as Map,
+        ),
       );
       if (t != null) tracks.add(t);
     }
@@ -1213,16 +1410,20 @@ class YtmInnertubeService {
     final data = await _post('browse', {'browseId': id});
     if (data == null) return null;
 
-    final header = data['header']?['musicImmersiveHeaderRenderer'] as Map? ??
+    final header =
+        data['header']?['musicImmersiveHeaderRenderer'] as Map? ??
         data['header']?['musicVisualHeaderRenderer'] as Map?;
     final name = _runsText(header?['title']);
     final thumb = _extractThumb(header);
 
-    final tabs = data['contents']?['singleColumnBrowseResultsRenderer']?['tabs'] as List? ?? [];
+    final tabs =
+        data['contents']?['singleColumnBrowseResultsRenderer']?['tabs']
+            as List? ??
+        [];
     final sections = tabs.isNotEmpty
         ? ((tabs[0] as Map?)?['tabRenderer']?['content']?['sectionListRenderer']?['contents']
-                as List? ??
-            [])
+                  as List? ??
+              [])
         : [];
 
     final songs = <Track>[];
@@ -1236,8 +1437,9 @@ class YtmInnertubeService {
       final shelf = sec['musicShelfRenderer'] as Map?;
       final carousel = sec['musicCarouselShelfRenderer'] as Map?;
       final shelfTitle = carousel != null
-          ? _runsText(carousel['header']?['musicCarouselShelfBasicHeaderRenderer']?['title'])
-              .toLowerCase()
+          ? _runsText(
+              carousel['header']?['musicCarouselShelfBasicHeaderRenderer']?['title'],
+            ).toLowerCase()
           : _runsText(shelf?['title']).toLowerCase();
       final contents = (carousel ?? shelf)?['contents'] as List? ?? [];
 
@@ -1245,7 +1447,9 @@ class YtmInnertubeService {
         if (node is! Map) continue;
         if (node['musicResponsiveListItemRenderer'] is Map) {
           final t = _parseListItemAsTrack(
-            Map<String, dynamic>.from(node['musicResponsiveListItemRenderer'] as Map),
+            Map<String, dynamic>.from(
+              node['musicResponsiveListItemRenderer'] as Map,
+            ),
           );
           if (t != null) songs.add(t);
         } else if (node['musicTwoRowItemRenderer'] is Map) {
@@ -1281,7 +1485,10 @@ class YtmInnertubeService {
     return result;
   }
 
-  Future<String?> resolveArtistThumb(String artistName, {String? artistId}) async {
+  Future<String?> resolveArtistThumb(
+    String artistName, {
+    String? artistId,
+  }) async {
     final key = (artistId ?? artistName).trim().toLowerCase();
     if (key.isEmpty) return null;
     if (_artistThumbCache.containsKey(key)) return _artistThumbCache[key];

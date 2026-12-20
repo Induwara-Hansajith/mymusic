@@ -1,6 +1,8 @@
 import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
+
 import '../../models/track.dart';
 import '../../models/ytm_models.dart';
 import '../../providers/library_provider.dart';
@@ -11,6 +13,7 @@ import '../../services/youtube_service.dart';
 import '../theme.dart';
 import '../widgets/desktop_widgets.dart';
 import '../widgets/track_card.dart';
+import '../widgets/thumb_image.dart';
 
 class NewScreen extends StatefulWidget {
   final void Function(String albumId) onOpenAlbum;
@@ -38,7 +41,10 @@ class _NewScreenState extends State<NewScreen> {
   bool _hasMore = true;
   String? _continuation;
   int _page = 1;
+  int _loadGeneration = 0;
   List<YtmHomeShelf> _shelves = [];
+  List<Track> _personalizedTracks = [];
+  final Set<String> _seenContinuations = {};
   Map<String, List<Track>> _moodFeed = {};
 
   static const List<(String, String)> _moods = [
@@ -67,89 +73,452 @@ class _NewScreenState extends State<NewScreen> {
   }
 
   void _onScroll() {
-    if (!_scrollCtrl.hasClients || _loading || _loadingMore || !_hasMore) return;
+    if (!_scrollCtrl.hasClients || _loading || _loadingMore || !_hasMore) {
+      return;
+    }
     final pos = _scrollCtrl.position;
     if (pos.pixels >= pos.maxScrollExtent - 380) {
       unawaited(_loadMore());
     }
   }
 
+  List<Track> _tasteSeeds(LibraryProvider library) =>
+      YoutubeService.uniqueTracks([
+        ...library.recents.take(8),
+        ...library.favorites.take(2),
+      ]).take(8).toList();
+
+  Set<String> _shownTrackIds() {
+    final ids = <String>{
+      ..._personalizedTracks.map(YoutubeService.trackIdentity),
+    };
+    for (final shelf in _shelves) {
+      ids.addAll(shelf.songs.map(YoutubeService.trackIdentity));
+      ids.addAll(shelf.videos.map(YoutubeService.trackIdentity));
+    }
+    for (final tracks in _moodFeed.values) {
+      ids.addAll(tracks.map(YoutubeService.trackIdentity));
+    }
+    ids.remove('');
+    return ids;
+  }
+
+  List<YtmHomeShelf> _dedupeShelves(
+    Iterable<YtmHomeShelf> incoming, {
+    Iterable<String> excludedTrackIds = const [],
+    bool keepRepeatedTitles = true,
+  }) {
+    final seenTracks = excludedTrackIds.toSet();
+    final seenAlbums = <String>{};
+    final seenArtists = <String>{};
+    final seenPlaylists = <String>{};
+    final titleCounts = <String, int>{};
+    final out = <YtmHomeShelf>[];
+
+    for (final shelf in incoming) {
+      final titleKey = shelf.title.trim().toLowerCase();
+      final titleCount = (titleCounts[titleKey] ?? 0) + 1;
+      titleCounts[titleKey] = titleCount;
+      final title = keepRepeatedTitles && titleCount > 1
+          ? '${shelf.title} · Mix $titleCount'
+          : shelf.title;
+      final songs = YoutubeService.uniqueTracks(
+        shelf.songs,
+        excludingIds: seenTracks,
+      );
+      seenTracks.addAll(songs.map(YoutubeService.trackIdentity));
+      final videos = YoutubeService.uniqueTracks(
+        shelf.videos,
+        excludingIds: seenTracks,
+      );
+      seenTracks.addAll(videos.map(YoutubeService.trackIdentity));
+      final albums = shelf.albums
+          .where((item) => item.id.isNotEmpty && seenAlbums.add(item.id))
+          .toList();
+      final artists = shelf.artists
+          .where((item) => item.id.isNotEmpty && seenArtists.add(item.id))
+          .toList();
+      final playlists = shelf.playlists
+          .where((item) => item.id.isNotEmpty && seenPlaylists.add(item.id))
+          .toList();
+      final clean = YtmHomeShelf(
+        id: shelf.id,
+        title: title,
+        strapline: shelf.strapline,
+        shelfKind: shelf.shelfKind,
+        moreBrowseId: shelf.moreBrowseId,
+        moreParams: shelf.moreParams,
+        songs: songs,
+        videos: videos,
+        albums: albums,
+        artists: artists,
+        playlists: playlists,
+      );
+      if (!clean.isEmpty) out.add(clean);
+    }
+    return out;
+  }
+
+  List<YtmHomeShelf> _appendUniqueShelves(Iterable<YtmHomeShelf> incoming) {
+    final filtered = _dedupeShelves(
+      incoming,
+      excludedTrackIds: _shownTrackIds(),
+    );
+    if (filtered.isEmpty) return const [];
+    final existingTitles = _shelves
+        .map((shelf) => shelf.title.toLowerCase())
+        .toSet();
+    var mix = 2;
+    return filtered.map((shelf) {
+      if (existingTitles.add(shelf.title.toLowerCase())) return shelf;
+      final title = '${shelf.title} · Mix $mix';
+      mix++;
+      return YtmHomeShelf(
+        id: shelf.id,
+        title: title,
+        strapline: shelf.strapline,
+        shelfKind: shelf.shelfKind,
+        moreBrowseId: shelf.moreBrowseId,
+        moreParams: shelf.moreParams,
+        songs: shelf.songs,
+        videos: shelf.videos,
+        albums: shelf.albums,
+        artists: shelf.artists,
+        playlists: shelf.playlists,
+      );
+    }).toList();
+  }
+
+  Map<String, List<Track>> _dedupeFeed(
+    Map<String, List<Track>> feed, {
+    Iterable<String> excludedTrackIds = const [],
+  }) {
+    final seen = excludedTrackIds.toSet();
+    final out = <String, List<Track>>{};
+    for (final entry in feed.entries) {
+      final tracks = YoutubeService.uniqueTracks(
+        entry.value,
+        excludingIds: seen,
+      );
+      if (tracks.isEmpty) continue;
+      seen.addAll(tracks.map(YoutubeService.trackIdentity));
+      out[entry.key] = tracks;
+    }
+    return out;
+  }
+
+  Future<void> _loadPersonalized(int generation, List<Track> taste) async {
+    final personalized = await _yt.getPersonalizedRadio(
+      recentTracks: taste,
+      limit: 8,
+    );
+    if (!mounted || generation != _loadGeneration || personalized.isEmpty) {
+      return;
+    }
+    final picks = personalized.take(4).toList();
+    final personalIds = picks.map(YoutubeService.trackIdentity).toSet();
+    setState(() {
+      _personalizedTracks = picks;
+      _shelves = _dedupeShelves(_shelves, excludedTrackIds: personalIds);
+      _moodFeed = _dedupeFeed(_moodFeed, excludedTrackIds: personalIds);
+    });
+  }
+
   Future<void> _load() async {
-    if (_loading) return;
+    final generation = ++_loadGeneration;
+    final mood = _selectedMood;
+    final taste = _tasteSeeds(context.read<LibraryProvider>());
     setState(() {
       _loading = true;
       _hasMore = true;
       _page = 1;
       _continuation = null;
+      _loadingMore = false;
+      _seenContinuations.clear();
+      _personalizedTracks = taste.take(4).toList();
     });
+    unawaited(_loadPersonalized(generation, taste));
     try {
-      if (_selectedMood == 'all') {
+      if (mood == 'all') {
         final page = await _yt.getYtmHomePage();
-        if (mounted) {
-          setState(() {
-            if (page.shelves.isNotEmpty) _shelves = page.shelves;
-            _continuation = page.continuation;
-          });
+        if (!mounted || generation != _loadGeneration) return;
+        var shelves = page.shelves;
+        if (shelves.isEmpty) {
+          final fallback = await _yt.getHomeSuggestions(
+            seeds: taste,
+            mood: 'all',
+            page: 0,
+          );
+          if (!mounted || generation != _loadGeneration) return;
+          shelves = fallback.entries
+              .where((entry) => entry.value.isNotEmpty)
+              .map(
+                (entry) => YtmHomeShelf(title: entry.key, songs: entry.value),
+              )
+              .toList();
         }
+        final personalIds = _personalizedTracks
+            .map(YoutubeService.trackIdentity)
+            .toSet();
+        setState(() {
+          _shelves = _dedupeShelves(shelves, excludedTrackIds: personalIds);
+          _continuation = page.continuation;
+          if (_continuation != null && _continuation!.isNotEmpty) {
+            _seenContinuations.add(_continuation!);
+          }
+        });
       } else {
-        final res = await _yt.getHomeSuggestions(mood: _selectedMood, page: 0);
-        if (mounted && res.isNotEmpty) {
-          setState(() => _moodFeed = res);
-        }
+        final feed = await _yt.getHomeSuggestions(
+          seeds: taste,
+          mood: mood,
+          page: 0,
+        );
+        if (!mounted || generation != _loadGeneration) return;
+        final personalIds = _personalizedTracks
+            .map(YoutubeService.trackIdentity)
+            .toSet();
+        setState(() {
+          _moodFeed = _dedupeFeed(feed, excludedTrackIds: personalIds);
+        });
       }
-    } catch (_) {}
-    if (mounted) setState(() => _loading = false);
+    } catch (_) {
+      if (mounted && generation == _loadGeneration) {
+        setState(() => _loading = false);
+      }
+      return;
+    }
+    if (mounted && generation == _loadGeneration) {
+      setState(() => _loading = false);
+    }
   }
 
   Future<void> _loadMore() async {
     if (_loadingMore || !_hasMore) return;
+    final generation = _loadGeneration;
+    final mood = _selectedMood;
+    final library = context.read<LibraryProvider>();
+    final taste = _tasteSeeds(library);
+    final recentArtists = library.recents
+        .map((track) => track.artist.trim())
+        .where((artist) => artist.isNotEmpty)
+        .toSet()
+        .take(5)
+        .toList();
     setState(() => _loadingMore = true);
+    var added = false;
     try {
-      if (_selectedMood == 'all') {
+      if (mood == 'all') {
         if (_continuation != null && _continuation!.isNotEmpty) {
-          final more = await _yt.getYtmHomePage(continuation: _continuation);
-          if (mounted) {
-            setState(() {
-              _continuation = more.continuation;
-              if (more.shelves.isNotEmpty) {
-                final existingTitles = _shelves.map((s) => s.title).toSet();
-                for (final sh in more.shelves) {
-                  if (existingTitles.add(sh.title)) _shelves.add(sh);
-                }
-              }
-            });
+          final previous = _continuation!;
+          final more = await _yt.getYtmHomePage(continuation: previous);
+          if (!mounted || generation != _loadGeneration) return;
+          final next = more.continuation;
+          if (next == null ||
+              next.isEmpty ||
+              next == previous ||
+              !_seenContinuations.add(next)) {
+            _continuation = null;
+          } else {
+            _continuation = next;
           }
-        } else {
-          final res = await _yt.getHomeSuggestions(mood: 'all', page: _page++);
-          if (mounted) {
-            setState(() {
-              if (res.isEmpty) _hasMore = false;
-              for (final e in res.entries) {
-                if (e.value.isNotEmpty) {
-                  _shelves.add(YtmHomeShelf(title: e.key, songs: e.value));
-                }
-              }
-            });
+          final appended = _appendUniqueShelves(more.shelves);
+          if (appended.isNotEmpty) {
+            setState(() => _shelves.addAll(appended));
+            added = true;
+          }
+        }
+
+        if (!added && (_continuation == null || _continuation!.isEmpty)) {
+          final res = await _yt.getHomeSuggestions(
+            seeds: taste,
+            artists: recentArtists,
+            mood: 'all',
+            page: _page++,
+          );
+          if (!mounted || generation != _loadGeneration) return;
+          final shelves = res.entries
+              .where((entry) => entry.value.isNotEmpty)
+              .map(
+                (entry) => YtmHomeShelf(title: entry.key, songs: entry.value),
+              );
+          final appended = _appendUniqueShelves(shelves);
+          if (appended.isNotEmpty) {
+            setState(() => _shelves.addAll(appended));
+            added = true;
           }
         }
       } else {
-        final res = await _yt.getHomeSuggestions(mood: _selectedMood, page: _page++);
-        if (mounted) {
-          setState(() {
-            if (res.isEmpty) {
-              _hasMore = false;
-            } else {
-              for (final e in res.entries) {
-                if (e.value.isEmpty) continue;
-                final key = _moodFeed.containsKey(e.key) ? '${e.key} · Mix $_page' : e.key;
-                _moodFeed[key] = e.value;
-              }
-            }
-          });
+        final res = await _yt.getHomeSuggestions(
+          seeds: taste,
+          artists: recentArtists,
+          mood: mood,
+          page: _page++,
+        );
+        if (!mounted || generation != _loadGeneration) return;
+        final seen = _shownTrackIds();
+        final nextFeed = <String, List<Track>>{};
+        for (final entry in res.entries) {
+          final tracks = YoutubeService.uniqueTracks(
+            entry.value,
+            excludingIds: seen,
+          );
+          if (tracks.isEmpty) continue;
+          seen.addAll(tracks.map(YoutubeService.trackIdentity));
+          final key = _moodFeed.containsKey(entry.key)
+              ? '${entry.key} - Mix $_page'
+              : entry.key;
+          nextFeed[key] = tracks;
+        }
+        if (nextFeed.isNotEmpty) {
+          setState(() => _moodFeed.addAll(nextFeed));
+          added = true;
         }
       }
-    } catch (_) {}
-    if (mounted) setState(() => _loadingMore = false);
+
+      if (mounted &&
+          generation == _loadGeneration &&
+          !added &&
+          (_continuation == null || _continuation!.isEmpty)) {
+        setState(() => _hasMore = false);
+      }
+    } catch (_) {
+      if (mounted && generation == _loadGeneration) {
+        setState(() => _hasMore = false);
+      }
+    } finally {
+      if (mounted && generation == _loadGeneration) {
+        setState(() => _loadingMore = false);
+      }
+    }
+  }
+
+  Widget _buildPersonalizedShelf({
+    required bool isLight,
+    required Color accent,
+    required PlayerProvider player,
+  }) {
+    final picks = _personalizedTracks.take(4).toList();
+    if (picks.isEmpty) return const SizedBox.shrink();
+    return Padding(
+      key: const Key('new_personalized_shelf'),
+      padding: const EdgeInsets.only(bottom: 20),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'MADE FOR YOU',
+                      style: TextStyle(
+                        color: accent,
+                        fontSize: 10,
+                        fontWeight: FontWeight.w900,
+                        letterSpacing: 1.15,
+                      ),
+                    ),
+                    const SizedBox(height: 3),
+                    Text(
+                      'Picked from your recent listening',
+                      style: TextStyle(
+                        color: AppTheme.textPrimary(isLight),
+                        fontSize: 17,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              Icon(Icons.auto_awesome_rounded, size: 19, color: accent),
+            ],
+          ),
+          const SizedBox(height: 10),
+          GridView.builder(
+            shrinkWrap: true,
+            physics: const NeverScrollableScrollPhysics(),
+            padding: EdgeInsets.zero,
+            itemCount: picks.length,
+            gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+              crossAxisCount: 2,
+              crossAxisSpacing: 8,
+              mainAxisSpacing: 8,
+              mainAxisExtent: 72,
+            ),
+            itemBuilder: (context, index) {
+              final track = picks[index];
+              return RepaintBoundary(
+                child: GlassContainer(
+                  padding: const EdgeInsets.all(7),
+                  borderRadius: 14,
+                  child: InkWell(
+                    key: ValueKey('new_pick_${track.cleanId}'),
+                    borderRadius: BorderRadius.circular(12),
+                    onTap: () => player.playTrack(
+                      track,
+                      queue: picks,
+                      index: index,
+                      contextTitle: 'Made for you',
+                    ),
+                    child: Row(
+                      children: [
+                        ClipRRect(
+                          borderRadius: BorderRadius.circular(9),
+                          child: ThumbImage(
+                            url: track.thumb,
+                            width: 54,
+                            height: 54,
+                            size: 54,
+                            preferMaxRes: false,
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Column(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                track.title,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  color: AppTheme.textPrimary(isLight),
+                                  fontSize: 11.5,
+                                  fontWeight: FontWeight.w800,
+                                ),
+                              ),
+                              const SizedBox(height: 3),
+                              Text(
+                                track.artist,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  color: AppTheme.textMuted(isLight),
+                                  fontSize: 10,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(width: 3),
+                        Icon(
+                          Icons.play_circle_fill_rounded,
+                          size: 21,
+                          color: accent,
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              );
+            },
+          ),
+        ],
+      ),
+    );
   }
 
   @override
@@ -217,7 +586,9 @@ class _NewScreenState extends State<NewScreen> {
       onRefresh: _load,
       child: ListView(
         controller: _scrollCtrl,
-        physics: const BouncingScrollPhysics(parent: AlwaysScrollableScrollPhysics()),
+        physics: const BouncingScrollPhysics(
+          parent: AlwaysScrollableScrollPhysics(),
+        ),
         padding: EdgeInsets.fromLTRB(16, topPad + 14, 16, 196 + bottomPad),
         children: [
           Row(
@@ -237,7 +608,10 @@ class _NewScreenState extends State<NewScreen> {
                 SizedBox(
                   width: 18,
                   height: 18,
-                  child: CircularProgressIndicator(strokeWidth: 2, color: accent),
+                  child: CircularProgressIndicator(
+                    strokeWidth: 2,
+                    color: accent,
+                  ),
                 ),
             ],
           ),
@@ -259,18 +633,25 @@ class _NewScreenState extends State<NewScreen> {
                   },
                   child: Container(
                     alignment: Alignment.center,
-                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 14,
+                      vertical: 6,
+                    ),
                     decoration: BoxDecoration(
                       color: active ? accent : AppTheme.cardBg(isLight),
                       borderRadius: BorderRadius.circular(999),
                       border: Border.all(
-                        color: active ? Colors.transparent : AppTheme.borderSubtle(isLight),
+                        color: active
+                            ? Colors.transparent
+                            : AppTheme.borderSubtle(isLight),
                       ),
                     ),
                     child: Text(
                       m.$2,
                       style: TextStyle(
-                        color: active ? contrastInk : AppTheme.textMuted(isLight),
+                        color: active
+                            ? contrastInk
+                            : AppTheme.textMuted(isLight),
                         fontSize: 12.5,
                         fontWeight: FontWeight.w700,
                       ),
@@ -281,6 +662,12 @@ class _NewScreenState extends State<NewScreen> {
             ),
           ),
           const SizedBox(height: 18),
+          if (_personalizedTracks.isNotEmpty)
+            _buildPersonalizedShelf(
+              isLight: isLight,
+              accent: accent,
+              player: player,
+            ),
           if (_selectedMood == 'all' && _shelves.isNotEmpty)
             for (final sh in _shelves) ...[
               if (sh.songs.isNotEmpty || sh.videos.isNotEmpty) ...[
@@ -299,7 +686,8 @@ class _NewScreenState extends State<NewScreen> {
                   height: 230,
                   child: ListView.separated(
                     scrollDirection: Axis.horizontal,
-                    itemCount: (sh.songs.isNotEmpty ? sh.songs : sh.videos).length,
+                    itemCount:
+                        (sh.songs.isNotEmpty ? sh.songs : sh.videos).length,
                     separatorBuilder: (_, _) => const SizedBox(width: 11),
                     itemBuilder: (_, i) {
                       final list = sh.songs.isNotEmpty ? sh.songs : sh.videos;
@@ -320,7 +708,9 @@ class _NewScreenState extends State<NewScreen> {
                   ),
                 ),
                 const SizedBox(height: 14),
-              ] else if (sh.albums.isNotEmpty || sh.playlists.isNotEmpty || sh.artists.isNotEmpty) ...[
+              ] else if (sh.albums.isNotEmpty ||
+                  sh.playlists.isNotEmpty ||
+                  sh.artists.isNotEmpty) ...[
                 Padding(
                   padding: const EdgeInsets.only(bottom: 10),
                   child: Text(
@@ -338,7 +728,9 @@ class _NewScreenState extends State<NewScreen> {
                     scrollDirection: Axis.horizontal,
                     itemCount: sh.albums.isNotEmpty
                         ? sh.albums.length
-                        : (sh.playlists.isNotEmpty ? sh.playlists.length : sh.artists.length),
+                        : (sh.playlists.isNotEmpty
+                              ? sh.playlists.length
+                              : sh.artists.length),
                     separatorBuilder: (_, _) => const SizedBox(width: 11),
                     itemBuilder: (_, i) {
                       if (sh.albums.isNotEmpty) {
@@ -416,7 +808,10 @@ class _NewScreenState extends State<NewScreen> {
                 child: SizedBox(
                   width: 22,
                   height: 22,
-                  child: CircularProgressIndicator(strokeWidth: 2, color: accent),
+                  child: CircularProgressIndicator(
+                    strokeWidth: 2,
+                    color: accent,
+                  ),
                 ),
               ),
             ),

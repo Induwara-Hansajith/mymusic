@@ -1,8 +1,10 @@
 import 'dart:async';
 import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
+
 import '../../models/track.dart';
 import '../../models/ytm_models.dart';
 import '../../providers/library_provider.dart';
@@ -64,6 +66,7 @@ class _HomeScreenState extends State<HomeScreen> {
   final ScrollController _scrollCtrl = ScrollController();
 
   int _carouselIndex = 0;
+  int _heroDirection = 1;
   List<_HeroShowcaseItem> _heroSnapshot = const [];
   String _heroSnapshotKey = '';
 
@@ -100,16 +103,32 @@ class _HomeScreenState extends State<HomeScreen> {
     YtmHomeChip(id: 'sleep', label: 'Sleep'),
   ];
 
-  static final List<YtmMoodTile> _fallbackMoodTiles = [
-    'Chill', 'Energize', 'Focus', 'Workout', 'Party', 'Feel good',
-    'Pop', 'Hip-Hop', 'Indie', 'Rock', 'R&B & Soul', 'Electronic',
-    'Acoustic', 'Late Night', 'Sleep', 'Throwbacks',
-  ]
-      .map((t) => YtmMoodTile(
-            id: 'mood:${t.toLowerCase().replaceAll(RegExp(r'[^a-z0-9]+'), '-')}',
-            title: t,
-          ))
-      .toList();
+  static final List<YtmMoodTile> _fallbackMoodTiles =
+      [
+            'Chill',
+            'Energize',
+            'Focus',
+            'Workout',
+            'Party',
+            'Feel good',
+            'Pop',
+            'Hip-Hop',
+            'Indie',
+            'Rock',
+            'R&B & Soul',
+            'Electronic',
+            'Acoustic',
+            'Late Night',
+            'Sleep',
+            'Throwbacks',
+          ]
+          .map(
+            (t) => YtmMoodTile(
+              id: 'mood:${t.toLowerCase().replaceAll(RegExp(r'[^a-z0-9]+'), '-')}',
+              title: t,
+            ),
+          )
+          .toList();
 
   static const List<Color> _moodPalette = [
     Color(0xFFA855F7),
@@ -163,7 +182,9 @@ class _HomeScreenState extends State<HomeScreen> {
     _autoScrollTimer = Timer.periodic(const Duration(seconds: 6), (_) {
       if (!mounted) return;
       final isCurrentRoute = ModalRoute.of(context)?.isCurrent ?? true;
-      if (!isCurrentRoute || _userInteracting || DateTime.now().isBefore(_autoScrollPausedUntil)) {
+      if (!isCurrentRoute ||
+          _userInteracting ||
+          DateTime.now().isBefore(_autoScrollPausedUntil)) {
         return;
       }
       final today = _todayKey();
@@ -174,7 +195,10 @@ class _HomeScreenState extends State<HomeScreen> {
       }
       if (_heroSnapshot.length <= 1) return;
       final nextIdx = (_carouselIndex + 1) % _heroSnapshot.length;
-      setState(() => _carouselIndex = nextIdx);
+      setState(() {
+        _heroDirection = 1;
+        _carouselIndex = nextIdx;
+      });
       final player = context.read<PlayerProvider>();
       final theme = context.read<ThemeProvider>();
       if (player.currentTrack == null) {
@@ -230,31 +254,58 @@ class _HomeScreenState extends State<HomeScreen> {
     final library = context.read<LibraryProvider>();
     final seeds = <Track>[];
     final seenIds = <String>{};
-    for (final t in [...library.favorites.take(4), ...library.recents.take(4)]) {
+    // Give the latest listening more weight than older likes, then use favorites
+    // to widen the seed pool when the recent history is short.
+    for (final t in [
+      ...library.recents.take(6),
+      ...library.favorites.take(2),
+    ]) {
       if (t.id.isNotEmpty && seenIds.add(t.id)) seeds.add(t);
     }
     final rawArtists = (library.playStats['artists'] as Map?) ?? const {};
     final rankedArtists = rawArtists.entries.toList()
       ..sort((a, b) {
-        final pa = (a.value is Map ? (a.value['plays'] as num?)?.toInt() : 0) ?? 0;
-        final pb = (b.value is Map ? (b.value['plays'] as num?)?.toInt() : 0) ?? 0;
+        final pa =
+            (a.value is Map ? (a.value['plays'] as num?)?.toInt() : 0) ?? 0;
+        final pb =
+            (b.value is Map ? (b.value['plays'] as num?)?.toInt() : 0) ?? 0;
         return pb.compareTo(pa);
       });
-    final artists = rankedArtists.map((e) => e.key.toString()).where((s) => s.isNotEmpty).take(5).toList();
+    final artistSet = <String>{};
+    final artists = <String>[];
+    for (final track in library.recents) {
+      final artist = track.artist.trim();
+      if (artist.isNotEmpty && artistSet.add(artist)) artists.add(artist);
+      if (artists.length >= 5) break;
+    }
+    for (final entry in rankedArtists) {
+      final artist = entry.key.toString().trim();
+      if (artist.isNotEmpty && artistSet.add(artist)) artists.add(artist);
+      if (artists.length >= 5) break;
+    }
     return (seeds: seeds, artists: artists);
   }
 
   String _moodQueryKey(String label) {
     final l = label.trim().toLowerCase();
     if (l.isEmpty || l == 'all') return 'all';
-    if (l.contains('relax') || l.contains('chill') || l.contains('sleep') || l.contains('acoustic')) {
+    if (l.contains('relax') ||
+        l.contains('chill') ||
+        l.contains('sleep') ||
+        l.contains('acoustic')) {
       return 'chill';
     }
     if (l.contains('focus') || l.contains('study')) return 'focus';
-    if (l.contains('energize') || l.contains('workout') || l.contains('party') || l.contains('feel good')) {
+    if (l.contains('energize') ||
+        l.contains('workout') ||
+        l.contains('party') ||
+        l.contains('feel good')) {
       return 'upbeat';
     }
-    if (l.contains('late') || l.contains('commute') || l.contains('sad') || l.contains('romance')) {
+    if (l.contains('late') ||
+        l.contains('commute') ||
+        l.contains('sad') ||
+        l.contains('romance')) {
       return 'latenight';
     }
     if (l.contains('throwback')) return 'throwbacks';
@@ -273,7 +324,8 @@ class _HomeScreenState extends State<HomeScreen> {
         }
       }
     }
-    if (_activeMoodLabel.toLowerCase() == label.toLowerCase() && resolvedParams == _activeMoodParams) {
+    if (_activeMoodLabel.toLowerCase() == label.toLowerCase() &&
+        resolvedParams == _activeMoodParams) {
       return;
     }
     setState(() {
@@ -300,7 +352,12 @@ class _HomeScreenState extends State<HomeScreen> {
       final moodKey = _moodQueryKey(_activeMoodLabel);
       final results = await Future.wait([
         _yt.getRichHomePage(moodParams: _activeMoodParams),
-        _yt.getHomeSuggestions(seeds: taste.seeds, artists: taste.artists, mood: moodKey, page: 0),
+        _yt.getHomeSuggestions(
+          seeds: taste.seeds,
+          artists: taste.artists,
+          mood: moodKey,
+          page: 0,
+        ),
       ]);
       if (!mounted || tok != _loadToken) return;
       final homeRes = results[0] as YtmHomePage;
@@ -322,14 +379,20 @@ class _HomeScreenState extends State<HomeScreen> {
           _moodTiles = homeRes.moodTiles;
         }
         if (reshuffleMoods || _shuffledMoodTiles.isEmpty) {
-          _reshuffleMoodTiles(homeRes.moodTiles.isNotEmpty ? homeRes.moodTiles : null);
+          _reshuffleMoodTiles(
+            homeRes.moodTiles.isNotEmpty ? homeRes.moodTiles : null,
+          );
         }
         if (_activeMoodLabel.toLowerCase() == 'all' && _ytmShelves.isNotEmpty) {
-          unawaited(_storage.saveCachedRichHome(YtmHomePage(
-            chips: _ytmChips,
-            shelves: _ytmShelves,
-            moodTiles: _moodTiles,
-          )));
+          unawaited(
+            _storage.saveCachedRichHome(
+              YtmHomePage(
+                chips: _ytmChips,
+                shelves: _ytmShelves,
+                moodTiles: _moodTiles,
+              ),
+            ),
+          );
         }
         if (flatSugg.isNotEmpty) {
           _suggestedTracks = flatSugg;
@@ -365,7 +428,9 @@ class _HomeScreenState extends State<HomeScreen> {
     try {
       final nextBatch = <Track>[];
       if (_homeContinuation != null && _homeContinuation!.isNotEmpty) {
-        final morePage = await _yt.getYtmHomePage(continuation: _homeContinuation);
+        final morePage = await _yt.getYtmHomePage(
+          continuation: _homeContinuation,
+        );
         _homeContinuation = morePage.continuation;
         for (final sh in morePage.shelves) {
           nextBatch.addAll(sh.songs);
@@ -407,7 +472,8 @@ class _HomeScreenState extends State<HomeScreen> {
     String? bestName;
     var bestPlays = 0;
     for (final e in rawArtists.entries) {
-      final plays = (e.value is Map ? (e.value['plays'] as num?)?.toInt() : 0) ?? 0;
+      final plays =
+          (e.value is Map ? (e.value['plays'] as num?)?.toInt() : 0) ?? 0;
       if (plays > bestPlays) {
         bestPlays = plays;
         bestName = e.key.toString();
@@ -433,7 +499,11 @@ class _HomeScreenState extends State<HomeScreen> {
     final rawStatsTracks = library.playStats['tracks'];
     if (rawStatsTracks is Map && rawStatsTracks.isNotEmpty) {
       final sorted = rawStatsTracks.values.whereType<Map>().toList()
-        ..sort((a, b) => ((b['plays'] as num?)?.toInt() ?? 0).compareTo((a['plays'] as num?)?.toInt() ?? 0));
+        ..sort(
+          (a, b) => ((b['plays'] as num?)?.toInt() ?? 0).compareTo(
+            (a['plays'] as num?)?.toInt() ?? 0,
+          ),
+        );
       for (final m in sorted.take(6)) {
         try {
           addTrack(Track.fromJson(Map<String, dynamic>.from(m)));
@@ -466,7 +536,11 @@ class _HomeScreenState extends State<HomeScreen> {
       final rotCount = math.min(out.length, 6);
       final rot = _dailyRotationIndex(rotCount, dayKey);
       if (rot > 0) {
-        return [...out.sublist(rot, rotCount), ...out.sublist(0, rot), ...out.sublist(rotCount)];
+        return [
+          ...out.sublist(rot, rotCount),
+          ...out.sublist(0, rot),
+          ...out.sublist(rotCount),
+        ];
       }
     }
     return out;
@@ -481,7 +555,10 @@ class _HomeScreenState extends State<HomeScreen> {
     final isOffline = library.isOfflineFilter;
     final dayKey = _todayKey();
     final bundleSig = _ytmShelves
-        .map((s) => '${s.playlists.isNotEmpty ? s.playlists.first.id : ''}:${s.albums.isNotEmpty ? s.albums.first.id : ''}')
+        .map(
+          (s) =>
+              '${s.playlists.isNotEmpty ? s.playlists.first.id : ''}:${s.albums.isNotEmpty ? s.albums.first.id : ''}',
+        )
         .where((x) => x != ':')
         .join(',');
     final key = isOffline
@@ -502,15 +579,18 @@ class _HomeScreenState extends State<HomeScreen> {
           : allTracks;
       final items = offlinePool
           .take(8)
-          .map((t) => _HeroShowcaseItem(
-                id: t.id,
-                kind: 'song',
-                tagline: 'OFFLINE HI-FI · MUSIC/MY MUSIC',
-                title: t.title,
-                subtitle: '${t.artist}${(t.album?.isNotEmpty ?? false) ? ' · ${t.album}' : ''}',
-                thumb: t.thumb,
-                track: t,
-              ))
+          .map(
+            (t) => _HeroShowcaseItem(
+              id: t.id,
+              kind: 'song',
+              tagline: 'OFFLINE HI-FI · MUSIC/MY MUSIC',
+              title: t.title,
+              subtitle:
+                  '${t.artist}${(t.album?.isNotEmpty ?? false) ? ' · ${t.album}' : ''}',
+              thumb: t.thumb,
+              track: t,
+            ),
+          )
           .toList();
       _heroSnapshotKey = key;
       _heroSnapshot = items;
@@ -523,30 +603,41 @@ class _HomeScreenState extends State<HomeScreen> {
     final trackPicks = <_HeroShowcaseItem>[];
 
     for (final sh in _ytmShelves) {
-      final shTag = sh.strapline.isNotEmpty ? sh.strapline.toUpperCase() : sh.title.toUpperCase();
+      final shTag = sh.strapline.isNotEmpty
+          ? sh.strapline.toUpperCase()
+          : sh.title.toUpperCase();
       for (final pl in sh.playlists.take(2)) {
-        if (pl.id.isEmpty || hidden.contains(pl.id) || !seen.add(pl.id)) continue;
-        collectionPicks.add(_HeroShowcaseItem(
-          id: pl.id,
-          kind: 'playlist',
-          tagline: 'YOUTUBE MUSIC · $shTag',
-          title: pl.title,
-          subtitle: pl.owner.isNotEmpty ? '${pl.owner} · ${sh.title}' : sh.title,
-          thumb: pl.thumb,
-          playlist: pl,
-        ));
+        if (pl.id.isEmpty || hidden.contains(pl.id) || !seen.add(pl.id))
+          continue;
+        collectionPicks.add(
+          _HeroShowcaseItem(
+            id: pl.id,
+            kind: 'playlist',
+            tagline: 'YOUTUBE MUSIC · $shTag',
+            title: pl.title,
+            subtitle: pl.owner.isNotEmpty
+                ? '${pl.owner} · ${sh.title}'
+                : sh.title,
+            thumb: pl.thumb,
+            playlist: pl,
+          ),
+        );
       }
       for (final al in sh.albums.take(2)) {
-        if (al.id.isEmpty || hidden.contains(al.id) || !seen.add(al.id)) continue;
-        collectionPicks.add(_HeroShowcaseItem(
-          id: al.id,
-          kind: 'album',
-          tagline: 'YOUTUBE MUSIC · ${sh.title.toUpperCase()}',
-          title: al.title,
-          subtitle: '${al.artist}${al.year.isNotEmpty ? ' · ${al.year}' : ' · Album'}',
-          thumb: al.thumb,
-          album: al,
-        ));
+        if (al.id.isEmpty || hidden.contains(al.id) || !seen.add(al.id))
+          continue;
+        collectionPicks.add(
+          _HeroShowcaseItem(
+            id: al.id,
+            kind: 'album',
+            tagline: 'YOUTUBE MUSIC · ${sh.title.toUpperCase()}',
+            title: al.title,
+            subtitle:
+                '${al.artist}${al.year.isNotEmpty ? ' · ${al.year}' : ' · Album'}',
+            thumb: al.thumb,
+            album: al,
+          ),
+        );
       }
       if (collectionPicks.length >= 5) break;
     }
@@ -557,16 +648,23 @@ class _HomeScreenState extends State<HomeScreen> {
         : 'YOUTUBE MUSIC · QUICK PICK';
 
     for (final t in allTracks) {
-      if (t.id.isEmpty || t.id == activeId || hidden.contains(t.id) || !seen.add(t.id)) continue;
-      trackPicks.add(_HeroShowcaseItem(
-        id: t.id,
-        kind: t.type == 'video' ? 'video' : 'song',
-        tagline: defaultTag,
-        title: t.title,
-        subtitle: '${t.artist}${(t.album?.isNotEmpty ?? false) ? ' · ${t.album}' : ''}',
-        thumb: t.thumb,
-        track: t,
-      ));
+      if (t.id.isEmpty ||
+          t.id == activeId ||
+          hidden.contains(t.id) ||
+          !seen.add(t.id))
+        continue;
+      trackPicks.add(
+        _HeroShowcaseItem(
+          id: t.id,
+          kind: t.type == 'video' ? 'video' : 'song',
+          tagline: defaultTag,
+          title: t.title,
+          subtitle:
+              '${t.artist}${(t.album?.isNotEmpty ?? false) ? ' · ${t.album}' : ''}',
+          thumb: t.thumb,
+          track: t,
+        ),
+      );
       if (trackPicks.length >= 8) break;
     }
 
@@ -581,20 +679,36 @@ class _HomeScreenState extends State<HomeScreen> {
     return out;
   }
 
-  void _stepHeroShowcase(int delta, List<_HeroShowcaseItem> items, ThemeProvider theme, PlayerProvider player) {
+  void _stepHeroShowcase(
+    int delta,
+    List<_HeroShowcaseItem> items,
+    ThemeProvider theme,
+    PlayerProvider player,
+  ) {
     if (items.isEmpty) return;
     _pauseAutoScroll();
     final next = (_carouselIndex + delta + items.length) % items.length;
-    setState(() => _carouselIndex = next);
+    setState(() {
+      _heroDirection = delta < 0 ? -1 : 1;
+      _carouselIndex = next;
+    });
     if (player.currentTrack == null) {
       unawaited(theme.applyAccentFromThumb(items[next].thumb));
     }
   }
 
-  void _selectHeroShowcaseIndex(int idx, List<_HeroShowcaseItem> items, ThemeProvider theme, PlayerProvider player) {
+  void _selectHeroShowcaseIndex(
+    int idx,
+    List<_HeroShowcaseItem> items,
+    ThemeProvider theme,
+    PlayerProvider player,
+  ) {
     if (idx < 0 || idx >= items.length) return;
     _pauseAutoScroll();
-    setState(() => _carouselIndex = idx);
+    setState(() {
+      _heroDirection = idx < _carouselIndex ? -1 : 1;
+      _carouselIndex = idx;
+    });
     if (player.currentTrack == null) {
       unawaited(theme.applyAccentFromThumb(items[idx].thumb));
     }
@@ -608,7 +722,14 @@ class _HomeScreenState extends State<HomeScreen> {
     if (item.kind == 'playlist' && item.playlist != null) {
       final pl = await _yt.getYtPlaylist(item.id);
       if (pl != null && pl.tracks.isNotEmpty) {
-        unawaited(player.playTrack(pl.tracks.first, queue: pl.tracks, index: 0, contextTitle: pl.title));
+        unawaited(
+          player.playTrack(
+            pl.tracks.first,
+            queue: pl.tracks,
+            index: 0,
+            contextTitle: pl.title,
+          ),
+        );
       } else {
         widget.onOpenYtPlaylist(item.id);
       }
@@ -617,7 +738,14 @@ class _HomeScreenState extends State<HomeScreen> {
     if (item.kind == 'album' && item.album != null) {
       final al = await _yt.getAlbum(item.id);
       if (al != null && al.tracks.isNotEmpty) {
-        unawaited(player.playTrack(al.tracks.first, queue: al.tracks, index: 0, contextTitle: al.title));
+        unawaited(
+          player.playTrack(
+            al.tracks.first,
+            queue: al.tracks,
+            index: 0,
+            contextTitle: al.title,
+          ),
+        );
       } else {
         widget.onOpenAlbum(item.id);
       }
@@ -625,14 +753,19 @@ class _HomeScreenState extends State<HomeScreen> {
     }
     final t = item.track;
     if (t == null) return;
-    final trackQueue = items.where((x) => x.track != null).map((x) => x.track!).toList();
+    final trackQueue = items
+        .where((x) => x.track != null)
+        .map((x) => x.track!)
+        .toList();
     final idx = trackQueue.indexWhere((x) => x.id == t.id);
-    unawaited(player.playTrack(
-      t,
-      queue: trackQueue.isNotEmpty ? trackQueue : [t],
-      index: idx >= 0 ? idx : 0,
-      contextTitle: 'Featured Showcase',
-    ));
+    unawaited(
+      player.playTrack(
+        t,
+        queue: trackQueue.isNotEmpty ? trackQueue : [t],
+        index: idx >= 0 ? idx : 0,
+        contextTitle: 'Featured Showcase',
+      ),
+    );
   }
 
   String _fmtDur(int sec) {
@@ -673,7 +806,9 @@ class _HomeScreenState extends State<HomeScreen> {
       },
       child: SingleChildScrollView(
         controller: _scrollCtrl,
-        physics: const BouncingScrollPhysics(parent: AlwaysScrollableScrollPhysics()),
+        physics: const BouncingScrollPhysics(
+          parent: AlwaysScrollableScrollPhysics(),
+        ),
         padding: EdgeInsets.zero,
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -696,29 +831,59 @@ class _HomeScreenState extends State<HomeScreen> {
 
             // 3. Mood Chips + Structured Home Shelves (Speed dial, Quick picks, Carousels, Moods, You may also like)
             if (!library.isOfflineFilter)
-              _buildMoodChipsBar(accent: accent, isLight: isLight, contrastInk: contrastInk, library: library)
+              _buildMoodChipsBar(
+                accent: accent,
+                isLight: isLight,
+                contrastInk: contrastInk,
+                library: library,
+              )
             else
               Padding(
                 padding: const EdgeInsets.fromLTRB(16, 0, 14, 10),
                 child: Row(
                   children: [
                     Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 12,
+                        vertical: 6,
+                      ),
                       decoration: BoxDecoration(
                         color: accent.withValues(alpha: 0.16),
                         borderRadius: BorderRadius.circular(999),
-                        border: Border.all(color: accent.withValues(alpha: 0.45)),
+                        border: Border.all(
+                          color: accent.withValues(alpha: 0.45),
+                        ),
                       ),
                       child: Text(
                         'All Offline · Music/My Music',
-                        style: TextStyle(color: AppTheme.textPrimary(isLight), fontSize: 12, fontWeight: FontWeight.w700),
+                        style: TextStyle(
+                          color: AppTheme.textPrimary(isLight),
+                          fontSize: 12,
+                          fontWeight: FontWeight.w700,
+                        ),
                       ),
                     ),
                     const Spacer(),
                     TextButton.icon(
-                      onPressed: () => _openHomeCustomizeSheet(context, library, accent, isLight),
-                      icon: Icon(Icons.tune_rounded, size: 17, color: AppTheme.textPrimary(isLight)),
-                      label: Text('Home your way', style: TextStyle(color: AppTheme.textPrimary(isLight), fontSize: 12, fontWeight: FontWeight.w700)),
+                      onPressed: () => _openHomeCustomizeSheet(
+                        context,
+                        library,
+                        accent,
+                        isLight,
+                      ),
+                      icon: Icon(
+                        Icons.tune_rounded,
+                        size: 17,
+                        color: AppTheme.textPrimary(isLight),
+                      ),
+                      label: Text(
+                        'Home your way',
+                        style: TextStyle(
+                          color: AppTheme.textPrimary(isLight),
+                          fontSize: 12,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
                     ),
                   ],
                 ),
@@ -743,7 +908,10 @@ class _HomeScreenState extends State<HomeScreen> {
                   child: SizedBox(
                     width: 22,
                     height: 22,
-                    child: CircularProgressIndicator(strokeWidth: 2, color: accent),
+                    child: CircularProgressIndicator(
+                      strokeWidth: 2,
+                      color: accent,
+                    ),
                   ),
                 ),
               ),
@@ -792,21 +960,30 @@ class _HomeScreenState extends State<HomeScreen> {
               separatorBuilder: (_, _) => const SizedBox(width: 8),
               itemBuilder: (ctx, i) {
                 final chip = chips[i];
-                final active = _activeMoodLabel.toLowerCase() == chip.label.toLowerCase();
+                final active =
+                    _activeMoodLabel.toLowerCase() == chip.label.toLowerCase();
                 return GestureDetector(
-                  onTap: () => _selectMoodFilter(chip.label, browseParams: chip.params),
+                  onTap: () =>
+                      _selectMoodFilter(chip.label, browseParams: chip.params),
                   child: Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 14,
+                      vertical: 6,
+                    ),
                     alignment: Alignment.center,
                     decoration: BoxDecoration(
                       color: active ? accent : AppTheme.cardBg(isLight),
                       borderRadius: BorderRadius.circular(999),
-                      border: Border.all(color: active ? accent : AppTheme.borderSubtle(isLight)),
+                      border: Border.all(
+                        color: active ? accent : AppTheme.borderSubtle(isLight),
+                      ),
                     ),
                     child: Text(
                       chip.label,
                       style: TextStyle(
-                        color: active ? contrastInk : AppTheme.textPrimary(isLight),
+                        color: active
+                            ? contrastInk
+                            : AppTheme.textPrimary(isLight),
                         fontSize: 12.5,
                         fontWeight: FontWeight.w700,
                       ),
@@ -838,11 +1015,21 @@ class _HomeScreenState extends State<HomeScreen> {
                     side: BorderSide(color: AppTheme.borderSubtle(isLight)),
                     padding: const EdgeInsets.symmetric(horizontal: 10),
                     minimumSize: const Size(0, 30),
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(999)),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(999),
+                    ),
                   ),
-                  onPressed: () => _openHomeCustomizeSheet(context, library, accent, isLight),
+                  onPressed: () => _openHomeCustomizeSheet(
+                    context,
+                    library,
+                    accent,
+                    isLight,
+                  ),
                   icon: const Icon(Icons.tune_rounded, size: 14),
-                  label: const Text('Home your way', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700)),
+                  label: const Text(
+                    'Home your way',
+                    style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700),
+                  ),
                 ),
               ],
             ),
@@ -864,7 +1051,8 @@ class _HomeScreenState extends State<HomeScreen> {
     final seen = <String>{};
 
     void addItem(SpeedDialItem item) {
-      if (item.id.isEmpty || hidden.contains(item.id) || seen.contains(item.id)) return;
+      if (item.id.isEmpty || hidden.contains(item.id) || seen.contains(item.id))
+        return;
       if (offlineMode && !downloadedIds.contains(item.id)) return;
       seen.add(item.id);
       out.add(item);
@@ -876,10 +1064,18 @@ class _HomeScreenState extends State<HomeScreen> {
     final rawStatsTracks = library.playStats['tracks'];
     if (rawStatsTracks is Map) {
       final sorted = rawStatsTracks.values.whereType<Map>().toList()
-        ..sort((a, b) => ((b['plays'] as num?)?.toInt() ?? 0).compareTo((a['plays'] as num?)?.toInt() ?? 0));
+        ..sort(
+          (a, b) => ((b['plays'] as num?)?.toInt() ?? 0).compareTo(
+            (a['plays'] as num?)?.toInt() ?? 0,
+          ),
+        );
       for (final m in sorted) {
         try {
-          addItem(SpeedDialItem.fromTrack(Track.fromJson(Map<String, dynamic>.from(m))));
+          addItem(
+            SpeedDialItem.fromTrack(
+              Track.fromJson(Map<String, dynamic>.from(m)),
+            ),
+          );
         } catch (_) {}
         if (out.length >= 18) break;
       }
@@ -896,12 +1092,29 @@ class _HomeScreenState extends State<HomeScreen> {
         }
         if (out.length >= 18) break;
         for (final a in sh.albums) {
-          addItem(SpeedDialItem(id: a.id, kind: 'album', title: a.title, subtitle: a.artist, artist: a.artist, thumb: a.thumb));
+          addItem(
+            SpeedDialItem(
+              id: a.id,
+              kind: 'album',
+              title: a.title,
+              subtitle: a.artist,
+              artist: a.artist,
+              thumb: a.thumb,
+            ),
+          );
           if (out.length >= 18) break;
         }
         if (out.length >= 18) break;
         for (final p in sh.playlists) {
-          addItem(SpeedDialItem(id: p.id, kind: 'playlist', title: p.title, subtitle: p.owner, thumb: p.thumb));
+          addItem(
+            SpeedDialItem(
+              id: p.id,
+              kind: 'playlist',
+              title: p.title,
+              subtitle: p.owner,
+              thumb: p.thumb,
+            ),
+          );
           if (out.length >= 18) break;
         }
         if (out.length >= 18) break;
@@ -916,31 +1129,40 @@ class _HomeScreenState extends State<HomeScreen> {
 
   List<YtmHomeShelf> _buildOfflineShelves(LibraryProvider library) {
     final hidden = library.homeHiddenIds;
-    final items = library.downloaded.where((t) => !hidden.contains(t.id)).toList();
+    final items = library.downloaded
+        .where((t) => !hidden.contains(t.id))
+        .toList();
     if (items.isEmpty) return const [];
 
     final albumMap = <String, List<Track>>{};
     final artistMap = <String, List<Track>>{};
     for (final t in items) {
-      final alb = (t.album?.trim().isNotEmpty == true) ? t.album!.trim() : 'Music/My Music';
+      final alb = (t.album?.trim().isNotEmpty == true)
+          ? t.album!.trim()
+          : 'Music/My Music';
       albumMap.putIfAbsent(alb, () => []).add(t);
       final art = t.artist.trim().isNotEmpty ? t.artist.trim() : 'Local File';
       artistMap.putIfAbsent(art, () => []).add(t);
     }
 
     final albumModels = albumMap.entries.map((e) {
-      final thumb = e.value.firstWhere((x) => x.thumb.isNotEmpty, orElse: () => e.value.first).thumb;
+      final thumb = e.value
+          .firstWhere((x) => x.thumb.isNotEmpty, orElse: () => e.value.first)
+          .thumb;
       return YtmAlbum(
         id: 'offalb:${Uri.encodeComponent(e.key)}',
         title: e.key,
-        artist: '${e.value.length} track${e.value.length == 1 ? '' : 's'} · Offline',
+        artist:
+            '${e.value.length} track${e.value.length == 1 ? '' : 's'} · Offline',
         thumb: thumb,
         tracks: e.value,
       );
     }).toList();
 
     final artistModels = artistMap.entries.map((e) {
-      final thumb = e.value.firstWhere((x) => x.thumb.isNotEmpty, orElse: () => e.value.first).thumb;
+      final thumb = e.value
+          .firstWhere((x) => x.thumb.isNotEmpty, orElse: () => e.value.first)
+          .thumb;
       return YtmArtist(
         id: 'offart:${Uri.encodeComponent(e.key)}',
         name: e.key,
@@ -988,7 +1210,9 @@ class _HomeScreenState extends State<HomeScreen> {
   }) {
     final hiddenIds = library.homeHiddenIds;
     final isOffline = library.isOfflineFilter;
-    final activeShelves = isOffline ? _buildOfflineShelves(library) : _ytmShelves;
+    final activeShelves = isOffline
+        ? _buildOfflineShelves(library)
+        : _ytmShelves;
 
     // Identify Quick Picks shelf vs Discovery Carousels
     YtmHomeShelf? qpShelf;
@@ -1002,7 +1226,8 @@ class _HomeScreenState extends State<HomeScreen> {
         .where((t) => t.id.isNotEmpty && !hiddenIds.contains(t.id))
         .take(24)
         .toList();
-    final qpTitle = qpShelf?.title ?? (isOffline ? 'Offline Quick picks' : 'Quick picks');
+    final qpTitle =
+        qpShelf?.title ?? (isOffline ? 'Offline Quick picks' : 'Quick picks');
 
     final carousels = activeShelves.where((s) => s != qpShelf).toList();
     final speedDialItems = _buildSpeedDialItems(player, library, allTracks);
@@ -1035,54 +1260,64 @@ class _HomeScreenState extends State<HomeScreen> {
       if (hiddenShelves.contains(id)) continue;
       if (id == 'speed_dial') {
         if (speedDialItems.isNotEmpty) {
-          widgets.add(_buildSpeedDialGrid(
-            items: speedDialItems,
-            player: player,
-            library: library,
-            accent: accent,
-            isLight: isLight,
-          ));
+          widgets.add(
+            _buildSpeedDialGrid(
+              items: speedDialItems,
+              player: player,
+              library: library,
+              accent: accent,
+              isLight: isLight,
+            ),
+          );
         }
       } else if (id == 'quick_picks') {
         if (qpSongs.isNotEmpty) {
-          widgets.add(_buildQuickPicksColumns(
-            title: qpTitle,
-            songs: qpSongs,
-            player: player,
-            library: library,
-            accent: accent,
-            isLight: isLight,
-          ));
+          widgets.add(
+            _buildQuickPicksColumns(
+              title: qpTitle,
+              songs: qpSongs,
+              player: player,
+              library: library,
+              accent: accent,
+              isLight: isLight,
+            ),
+          );
         }
       } else if (id == 'mood_tiles') {
         if (!isOffline && _shuffledMoodTiles.isNotEmpty) {
-          widgets.add(_buildMoodTilesStrip(
-            tiles: _shuffledMoodTiles,
-            accent: accent,
-            isLight: isLight,
-          ));
+          widgets.add(
+            _buildMoodTilesStrip(
+              tiles: _shuffledMoodTiles,
+              accent: accent,
+              isLight: isLight,
+            ),
+          );
         }
       } else if (id == 'yml') {
-        widgets.add(_buildYmlSection(
-          player: player,
-          library: library,
-          downloadSvc: downloadSvc,
-          accent: accent,
-          contrastInk: contrastInk,
-          isLight: isLight,
-          allTracks: allTracks,
-          shownTracks: shownTracks,
-        ));
+        widgets.add(
+          _buildYmlSection(
+            player: player,
+            library: library,
+            downloadSvc: downloadSvc,
+            accent: accent,
+            contrastInk: contrastInk,
+            isLight: isLight,
+            allTracks: allTracks,
+            shownTracks: shownTracks,
+          ),
+        );
       } else {
         final match = carousels.where((c) => c.effectiveId == id).toList();
         if (match.isNotEmpty) {
-          widgets.add(_buildDiscoveryCarousel(
-            shelf: match.first,
-            player: player,
-            library: library,
-            accent: accent,
-            isLight: isLight,
-          ));
+          widgets.add(
+            _buildDiscoveryCarousel(
+              shelf: match.first,
+              player: player,
+              library: library,
+              accent: accent,
+              isLight: isLight,
+            ),
+          );
         }
       }
     }
@@ -1106,7 +1341,12 @@ class _HomeScreenState extends State<HomeScreen> {
                   padding: EdgeInsets.only(right: i < 2 ? 10 : 0),
                   child: AspectRatio(
                     aspectRatio: 1,
-                    child: Container(decoration: BoxDecoration(color: fill, borderRadius: BorderRadius.circular(12))),
+                    child: Container(
+                      decoration: BoxDecoration(
+                        color: fill,
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                    ),
                   ),
                 ),
               ),
@@ -1116,7 +1356,10 @@ class _HomeScreenState extends State<HomeScreen> {
           for (var i = 0; i < 4; i++) ...[
             Container(
               height: 52,
-              decoration: BoxDecoration(color: fill, borderRadius: BorderRadius.circular(12)),
+              decoration: BoxDecoration(
+                color: fill,
+                borderRadius: BorderRadius.circular(12),
+              ),
             ),
             if (i < 3) const SizedBox(height: 8),
           ],
@@ -1129,7 +1372,10 @@ class _HomeScreenState extends State<HomeScreen> {
                   padding: EdgeInsets.only(right: i == 0 ? 12 : 0),
                   child: Container(
                     height: 140,
-                    decoration: BoxDecoration(color: fill, borderRadius: BorderRadius.circular(14)),
+                    decoration: BoxDecoration(
+                      color: fill,
+                      borderRadius: BorderRadius.circular(14),
+                    ),
                   ),
                 ),
               ),
@@ -1148,7 +1394,14 @@ class _HomeScreenState extends State<HomeScreen> {
     if (item.kind == 'album') {
       final al = await _yt.getAlbum(item.id);
       if (al != null && al.tracks.isNotEmpty) {
-        unawaited(player.playTrack(al.tracks.first, queue: al.tracks, index: 0, contextTitle: al.title));
+        unawaited(
+          player.playTrack(
+            al.tracks.first,
+            queue: al.tracks,
+            index: 0,
+            contextTitle: al.title,
+          ),
+        );
         return;
       }
       widget.onOpenAlbum(item.id);
@@ -1157,21 +1410,33 @@ class _HomeScreenState extends State<HomeScreen> {
     if (item.kind == 'playlist') {
       final pl = await _yt.getYtPlaylist(item.id);
       if (pl != null && pl.tracks.isNotEmpty) {
-        unawaited(player.playTrack(pl.tracks.first, queue: pl.tracks, index: 0, contextTitle: pl.title));
+        unawaited(
+          player.playTrack(
+            pl.tracks.first,
+            queue: pl.tracks,
+            index: 0,
+            contextTitle: pl.title,
+          ),
+        );
         return;
       }
       widget.onOpenYtPlaylist(item.id);
       return;
     }
-    final tracks = pool.where((x) => x.kind == 'song' || x.kind == 'video').map((x) => x.toTrack()).toList();
+    final tracks = pool
+        .where((x) => x.kind == 'song' || x.kind == 'video')
+        .map((x) => x.toTrack())
+        .toList();
     final idx = tracks.indexWhere((t) => t.id == item.id);
     final chosen = item.toTrack();
-    unawaited(player.playTrack(
-      chosen,
-      queue: tracks.isNotEmpty ? tracks : [chosen],
-      index: idx >= 0 ? idx : 0,
-      contextTitle: 'Speed dial',
-    ));
+    unawaited(
+      player.playTrack(
+        chosen,
+        queue: tracks.isNotEmpty ? tracks : [chosen],
+        index: idx >= 0 ? idx : 0,
+        contextTitle: 'Speed dial',
+      ),
+    );
   }
 
   void _showItemContextSheet({
@@ -1215,14 +1480,20 @@ class _HomeScreenState extends State<HomeScreen> {
                             item.title,
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
-                            style: TextStyle(color: AppTheme.textPrimary(isLight), fontWeight: FontWeight.w800),
+                            style: TextStyle(
+                              color: AppTheme.textPrimary(isLight),
+                              fontWeight: FontWeight.w800,
+                            ),
                           ),
                           if (item.subtitle.isNotEmpty)
                             Text(
                               item.subtitle,
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
-                              style: TextStyle(color: AppTheme.textMuted(isLight), fontSize: 12),
+                              style: TextStyle(
+                                color: AppTheme.textMuted(isLight),
+                                fontSize: 12,
+                              ),
                             ),
                         ],
                       ),
@@ -1232,10 +1503,16 @@ class _HomeScreenState extends State<HomeScreen> {
               ),
               const Divider(height: 8),
               ListTile(
-                leading: Icon(Icons.push_pin_rounded, color: pinned ? accent : AppTheme.textPrimary(isLight)),
+                leading: Icon(
+                  Icons.push_pin_rounded,
+                  color: pinned ? accent : AppTheme.textPrimary(isLight),
+                ),
                 title: Text(
                   pinned ? 'Unpin from Speed dial' : 'Pin to Speed dial',
-                  style: TextStyle(color: AppTheme.textPrimary(isLight), fontWeight: FontWeight.w600),
+                  style: TextStyle(
+                    color: AppTheme.textPrimary(isLight),
+                    fontWeight: FontWeight.w600,
+                  ),
                 ),
                 onTap: () {
                   Navigator.pop(ctx);
@@ -1243,10 +1520,16 @@ class _HomeScreenState extends State<HomeScreen> {
                 },
               ),
               ListTile(
-                leading: Icon(Icons.playlist_play_rounded, color: AppTheme.textPrimary(isLight)),
+                leading: Icon(
+                  Icons.playlist_play_rounded,
+                  color: AppTheme.textPrimary(isLight),
+                ),
                 title: Text(
                   'Play Next',
-                  style: TextStyle(color: AppTheme.textPrimary(isLight), fontWeight: FontWeight.w600),
+                  style: TextStyle(
+                    color: AppTheme.textPrimary(isLight),
+                    fontWeight: FontWeight.w600,
+                  ),
                 ),
                 onTap: () {
                   Navigator.pop(ctx);
@@ -1257,10 +1540,16 @@ class _HomeScreenState extends State<HomeScreen> {
                 },
               ),
               ListTile(
-                leading: Icon(Icons.visibility_off_rounded, color: AppTheme.textMuted(isLight)),
+                leading: Icon(
+                  Icons.visibility_off_rounded,
+                  color: AppTheme.textMuted(isLight),
+                ),
                 title: Text(
                   'Hide from Home',
-                  style: TextStyle(color: AppTheme.textPrimary(isLight), fontWeight: FontWeight.w600),
+                  style: TextStyle(
+                    color: AppTheme.textPrimary(isLight),
+                    fontWeight: FontWeight.w600,
+                  ),
                 ),
                 onTap: () {
                   Navigator.pop(ctx);
@@ -1289,210 +1578,276 @@ class _HomeScreenState extends State<HomeScreen> {
 
     return RepaintBoundary(
       child: Padding(
-      padding: const EdgeInsets.only(bottom: 18),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
-            child: Row(
-              children: [
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        'Speed dial',
-                        style: TextStyle(
-                          color: AppTheme.textPrimary(isLight),
-                          fontSize: 18,
-                          fontWeight: FontWeight.w800,
+        padding: const EdgeInsets.only(bottom: 18),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'Speed dial',
+                          style: TextStyle(
+                            color: AppTheme.textPrimary(isLight),
+                            fontSize: 18,
+                            fontWeight: FontWeight.w800,
+                          ),
                         ),
-                      ),
-                      Text(
-                        'Listen again & pinned picks · Long press for options',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(color: AppTheme.textMuted(isLight), fontSize: 11.5),
-                      ),
-                    ],
+                        Text(
+                          'Listen again & pinned picks · Long press for options',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            color: AppTheme.textMuted(isLight),
+                            fontSize: 11.5,
+                          ),
+                        ),
+                      ],
+                    ),
                   ),
-                ),
-                if (pages.length > 1)
-                  Row(
-                    children: List.generate(
-                      pages.length,
-                      (i) => Container(
-                        width: i == _speedDialPage ? 14 : 6,
-                        height: 6,
-                        margin: const EdgeInsets.only(left: 4),
-                        decoration: BoxDecoration(
-                          color: i == _speedDialPage ? accent : AppTheme.textMuted(isLight).withValues(alpha: 0.35),
-                          borderRadius: BorderRadius.circular(999),
+                  if (pages.length > 1)
+                    Row(
+                      children: List.generate(
+                        pages.length,
+                        (i) => Container(
+                          width: i == _speedDialPage ? 14 : 6,
+                          height: 6,
+                          margin: const EdgeInsets.only(left: 4),
+                          decoration: BoxDecoration(
+                            color: i == _speedDialPage
+                                ? accent
+                                : AppTheme.textMuted(isLight)
+                                      .withValues(alpha: 0.35),
+                            borderRadius: BorderRadius.circular(999),
+                          ),
                         ),
                       ),
                     ),
-                  ),
-              ],
+                ],
+              ),
             ),
-          ),
-          LayoutBuilder(
-            builder: (ctx, constraints) {
-              final pageWidth = math.min(constraints.maxWidth - 24, 420.0);
-              final tileWidth = (pageWidth - 20) / 3;
-              final gridHeight = (tileWidth + 28) * 2 + 12;
-              return SizedBox(
-                height: gridHeight,
-                child: NotificationListener<ScrollNotification>(
-                  onNotification: (n) {
-                    if (n is ScrollEndNotification && n.metrics.pixels >= 0 && pageWidth > 0) {
-                      final next = (n.metrics.pixels / (pageWidth + 12)).round().clamp(0, pages.length - 1);
-                      if (next != _speedDialPage && mounted) setState(() => _speedDialPage = next);
-                    }
-                    return false;
-                  },
-                  child: ListView.builder(
-                    scrollDirection: Axis.horizontal,
-                    physics: const PageScrollPhysics(parent: BouncingScrollPhysics()),
-                    padding: const EdgeInsets.symmetric(horizontal: 12),
-                    itemCount: pages.length,
-                    itemBuilder: (_, pIdx) {
-                      final pageItems = pages[pIdx];
-                      final row1 = pageItems.take(3).toList();
-                      final row2 = pageItems.skip(3).take(3).toList();
-                      Widget buildTile(SpeedDialItem it) {
-                        final isCurrent = player.currentTrack?.id == it.id;
-                        final isPinned = library.isSpeedDialPinned(it.id);
-                        final isOff = library.isDownloaded(it.id);
-                        return InkWell(
-                          borderRadius: BorderRadius.circular(12),
-                          onTap: () => _playSpeedDialItem(it, items, player),
-                          onLongPress: () => _showItemContextSheet(
-                            item: it,
-                            library: library,
-                            player: player,
-                            accent: accent,
-                            isLight: isLight,
-                          ),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              AspectRatio(
-                                aspectRatio: 1,
-                                child: Container(
-                                  decoration: BoxDecoration(
-                                    borderRadius: BorderRadius.circular(12),
-                                    border: isCurrent
-                                        ? Border.all(color: accent, width: 2)
-                                        : Border.all(color: AppTheme.borderSubtle(isLight)),
-                                  ),
-                                  child: ClipRRect(
-                                    borderRadius: BorderRadius.circular(11),
-                                    child: Stack(
-                                      fit: StackFit.expand,
-                                      children: [
-                                        ThumbImage(url: it.thumb, size: 140, preferMaxRes: true, cropLetterbox: true),
-                                        if (isPinned)
-                                          Positioned(
-                                            top: 5,
-                                            left: 5,
-                                            child: Container(
-                                              padding: const EdgeInsets.all(3),
-                                              decoration: const BoxDecoration(color: Colors.black54, shape: BoxShape.circle),
-                                              child: Icon(Icons.push_pin_rounded, size: 11, color: accent),
-                                            ),
-                                          ),
-                                        if (isOff)
-                                          Positioned(
-                                            bottom: 5,
-                                            left: 5,
-                                            child: Container(
-                                              padding: const EdgeInsets.all(3),
-                                              decoration: const BoxDecoration(color: Color(0xCC10B981), shape: BoxShape.circle),
-                                              child: const Icon(Icons.offline_pin_rounded, size: 11, color: Colors.white),
-                                            ),
-                                          ),
-                                        if (isCurrent)
-                                          Positioned(
-                                            right: 5,
-                                            bottom: 5,
-                                            child: Container(
-                                              padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 3),
-                                              decoration: BoxDecoration(
-                                                color: Colors.black87,
-                                                borderRadius: BorderRadius.circular(999),
+            LayoutBuilder(
+              builder: (ctx, constraints) {
+                final pageWidth = math.min(constraints.maxWidth - 24, 420.0);
+                final tileWidth = (pageWidth - 20) / 3;
+                final gridHeight = (tileWidth + 28) * 2 + 12;
+                return SizedBox(
+                  height: gridHeight,
+                  child: NotificationListener<ScrollNotification>(
+                    onNotification: (n) {
+                      if (n is ScrollEndNotification &&
+                          n.metrics.pixels >= 0 &&
+                          pageWidth > 0) {
+                        final next = (n.metrics.pixels / (pageWidth + 12))
+                            .round()
+                            .clamp(0, pages.length - 1);
+                        if (next != _speedDialPage && mounted)
+                          setState(() => _speedDialPage = next);
+                      }
+                      return false;
+                    },
+                    child: ListView.builder(
+                      scrollDirection: Axis.horizontal,
+                      physics: const PageScrollPhysics(
+                        parent: BouncingScrollPhysics(),
+                      ),
+                      padding: const EdgeInsets.symmetric(horizontal: 12),
+                      itemCount: pages.length,
+                      itemBuilder: (_, pIdx) {
+                        final pageItems = pages[pIdx];
+                        final row1 = pageItems.take(3).toList();
+                        final row2 = pageItems.skip(3).take(3).toList();
+                        Widget buildTile(SpeedDialItem it) {
+                          final isCurrent = player.currentTrack?.id == it.id;
+                          final isPinned = library.isSpeedDialPinned(it.id);
+                          final isOff = library.isDownloaded(it.id);
+                          return InkWell(
+                            borderRadius: BorderRadius.circular(12),
+                            onTap: () => _playSpeedDialItem(it, items, player),
+                            onLongPress: () => _showItemContextSheet(
+                              item: it,
+                              library: library,
+                              player: player,
+                              accent: accent,
+                              isLight: isLight,
+                            ),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                AspectRatio(
+                                  aspectRatio: 1,
+                                  child: Container(
+                                    decoration: BoxDecoration(
+                                      borderRadius: BorderRadius.circular(12),
+                                      border: isCurrent
+                                          ? Border.all(color: accent, width: 2)
+                                          : Border.all(
+                                              color: AppTheme.borderSubtle(
+                                                isLight,
                                               ),
-                                              child: _DynamicIslandBars(color: accent),
                                             ),
-                                          )
-                                        else
-                                          Positioned(
-                                            right: 5,
-                                            bottom: 5,
-                                            child: Container(
-                                              width: 24,
-                                              height: 24,
-                                              decoration: BoxDecoration(
-                                                color: Colors.black.withValues(alpha: 0.62),
-                                                shape: BoxShape.circle,
-                                              ),
-                                              child: const Icon(Icons.play_arrow_rounded, size: 15, color: Colors.white),
-                                            ),
+                                    ),
+                                    child: ClipRRect(
+                                      borderRadius: BorderRadius.circular(11),
+                                      child: Stack(
+                                        fit: StackFit.expand,
+                                        children: [
+                                          ThumbImage(
+                                            url: it.thumb,
+                                            size: 140,
+                                            preferMaxRes: true,
+                                            cropLetterbox: true,
                                           ),
-                                      ],
+                                          if (isPinned)
+                                            Positioned(
+                                              top: 5,
+                                              left: 5,
+                                              child: Container(
+                                                padding: const EdgeInsets.all(
+                                                  3,
+                                                ),
+                                                decoration: const BoxDecoration(
+                                                  color: Colors.black54,
+                                                  shape: BoxShape.circle,
+                                                ),
+                                                child: Icon(
+                                                  Icons.push_pin_rounded,
+                                                  size: 11,
+                                                  color: accent,
+                                                ),
+                                              ),
+                                            ),
+                                          if (isOff)
+                                            Positioned(
+                                              bottom: 5,
+                                              left: 5,
+                                              child: Container(
+                                                padding: const EdgeInsets.all(
+                                                  3,
+                                                ),
+                                                decoration: const BoxDecoration(
+                                                  color: Color(0xCC10B981),
+                                                  shape: BoxShape.circle,
+                                                ),
+                                                child: const Icon(
+                                                  Icons.offline_pin_rounded,
+                                                  size: 11,
+                                                  color: Colors.white,
+                                                ),
+                                              ),
+                                            ),
+                                          if (isCurrent)
+                                            Positioned(
+                                              right: 5,
+                                              bottom: 5,
+                                              child: Container(
+                                                padding:
+                                                    const EdgeInsets.symmetric(
+                                                      horizontal: 5,
+                                                      vertical: 3,
+                                                    ),
+                                                decoration: BoxDecoration(
+                                                  color: Colors.black87,
+                                                  borderRadius:
+                                                      BorderRadius.circular(
+                                                        999,
+                                                      ),
+                                                ),
+                                                child: _DynamicIslandBars(
+                                                  color: accent,
+                                                ),
+                                              ),
+                                            )
+                                          else
+                                            Positioned(
+                                              right: 5,
+                                              bottom: 5,
+                                              child: Container(
+                                                width: 24,
+                                                height: 24,
+                                                decoration: BoxDecoration(
+                                                  color: Colors.black
+                                                      .withValues(alpha: 0.62),
+                                                  shape: BoxShape.circle,
+                                                ),
+                                                child: const Icon(
+                                                  Icons.play_arrow_rounded,
+                                                  size: 15,
+                                                  color: Colors.white,
+                                                ),
+                                              ),
+                                            ),
+                                        ],
+                                      ),
                                     ),
                                   ),
                                 ),
-                              ),
-                              const SizedBox(height: 5),
-                              Text(
-                                it.title,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(
-                                  color: isCurrent ? accent : AppTheme.textPrimary(isLight),
-                                  fontSize: 11.5,
-                                  fontWeight: FontWeight.w700,
+                                const SizedBox(height: 5),
+                                Text(
+                                  it.title,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    color: isCurrent
+                                        ? accent
+                                        : AppTheme.textPrimary(isLight),
+                                    fontSize: 11.5,
+                                    fontWeight: FontWeight.w700,
+                                  ),
                                 ),
+                              ],
+                            ),
+                          );
+                        }
+
+                        return Container(
+                          width: pageWidth,
+                          margin: EdgeInsets.only(
+                            right: pIdx < pages.length - 1 ? 12 : 0,
+                          ),
+                          child: Column(
+                            children: [
+                              Row(
+                                children: [
+                                  for (var col = 0; col < 3; col++) ...[
+                                    Expanded(
+                                      child: col < row1.length
+                                          ? buildTile(row1[col])
+                                          : const SizedBox.shrink(),
+                                    ),
+                                    if (col < 2) const SizedBox(width: 10),
+                                  ],
+                                ],
+                              ),
+                              const SizedBox(height: 10),
+                              Row(
+                                children: [
+                                  for (var col = 0; col < 3; col++) ...[
+                                    Expanded(
+                                      child: col < row2.length
+                                          ? buildTile(row2[col])
+                                          : const SizedBox.shrink(),
+                                    ),
+                                    if (col < 2) const SizedBox(width: 10),
+                                  ],
+                                ],
                               ),
                             ],
                           ),
                         );
-                      }
-
-                      return Container(
-                        width: pageWidth,
-                        margin: EdgeInsets.only(right: pIdx < pages.length - 1 ? 12 : 0),
-                        child: Column(
-                          children: [
-                            Row(
-                              children: [
-                                for (var col = 0; col < 3; col++) ...[
-                                  Expanded(child: col < row1.length ? buildTile(row1[col]) : const SizedBox.shrink()),
-                                  if (col < 2) const SizedBox(width: 10),
-                                ],
-                              ],
-                            ),
-                            const SizedBox(height: 10),
-                            Row(
-                              children: [
-                                for (var col = 0; col < 3; col++) ...[
-                                  Expanded(child: col < row2.length ? buildTile(row2[col]) : const SizedBox.shrink()),
-                                  if (col < 2) const SizedBox(width: 10),
-                                ],
-                              ],
-                            ),
-                          ],
-                        ),
-                      );
-                    },
+                      },
+                    ),
                   ),
-                ),
-              );
-            },
-          ),
-        ],
-      ),
+                );
+              },
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -1511,177 +1866,257 @@ class _HomeScreenState extends State<HomeScreen> {
     }
     return RepaintBoundary(
       child: Padding(
-      padding: const EdgeInsets.only(bottom: 18),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 0, 14, 10),
-            child: Row(
-              children: [
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        library.isOfflineFilter ? 'MUSIC/MY MUSIC' : 'START RADIO FROM A SONG',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          color: AppTheme.textMuted(isLight),
-                          fontSize: 10.5,
-                          fontWeight: FontWeight.w700,
-                          letterSpacing: 0.8,
+        padding: const EdgeInsets.only(bottom: 18),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 0, 14, 10),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          library.isOfflineFilter
+                              ? 'MUSIC/MY MUSIC'
+                              : 'START RADIO FROM A SONG',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            color: AppTheme.textMuted(isLight),
+                            fontSize: 10.5,
+                            fontWeight: FontWeight.w700,
+                            letterSpacing: 0.8,
+                          ),
                         ),
-                      ),
-                      Text(
-                        title,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(color: AppTheme.textPrimary(isLight), fontSize: 18, fontWeight: FontWeight.w800),
-                      ),
-                    ],
+                        Text(
+                          title,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            color: AppTheme.textPrimary(isLight),
+                            fontSize: 18,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                      ],
+                    ),
                   ),
-                ),
-                OutlinedButton(
-                  style: OutlinedButton.styleFrom(
-                    foregroundColor: AppTheme.textPrimary(isLight),
-                    side: BorderSide(color: AppTheme.borderSubtle(isLight)),
-                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
-                    minimumSize: const Size(0, 30),
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(999)),
+                  OutlinedButton(
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: AppTheme.textPrimary(isLight),
+                      side: BorderSide(color: AppTheme.borderSubtle(isLight)),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 12,
+                        vertical: 4,
+                      ),
+                      minimumSize: const Size(0, 30),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(999),
+                      ),
+                    ),
+                    onPressed: () => player.playTrack(
+                      songs.first,
+                      queue: songs,
+                      index: 0,
+                      contextTitle: title,
+                    ),
+                    child: const Text(
+                      'Play all',
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
                   ),
-                  onPressed: () => player.playTrack(songs.first, queue: songs, index: 0, contextTitle: title),
-                  child: const Text('Play all', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700)),
-                ),
-              ],
+                ],
+              ),
             ),
-          ),
-          LayoutBuilder(
-            builder: (ctx, constraints) {
-              final colW = math.min(constraints.maxWidth * 0.84, 336.0);
-              return SingleChildScrollView(
-                scrollDirection: Axis.horizontal,
-                physics: const BouncingScrollPhysics(),
-                padding: const EdgeInsets.symmetric(horizontal: 14),
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: List.generate(cols.length, (cIdx) {
-                    final colTracks = cols[cIdx];
-                    final baseIdx = cIdx * 4;
-                    return Container(
-                      width: colW,
-                      margin: EdgeInsets.only(right: cIdx < cols.length - 1 ? 12 : 0),
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        children: List.generate(colTracks.length, (offset) {
-                          final t = colTracks[offset];
-                          final gIdx = baseIdx + offset;
-                          final isCurrent = player.currentTrack?.id == t.id;
-                          final isFav = library.isFavorite(t.id);
-                          final isOff = library.isDownloaded(t.id) || (t.localPath?.isNotEmpty == true);
-                          final dur = _fmtDur(t.durationSec);
-                          return Padding(
-                            padding: EdgeInsets.only(bottom: offset < colTracks.length - 1 ? 6 : 0),
-                            child: InkWell(
-                              borderRadius: BorderRadius.circular(12),
-                              onTap: () => player.playTrack(t, queue: songs, index: gIdx, contextTitle: title),
-                              onLongPress: () => _showItemContextSheet(
-                                item: SpeedDialItem.fromTrack(t),
-                                library: library,
-                                player: player,
-                                accent: accent,
-                                isLight: isLight,
+            LayoutBuilder(
+              builder: (ctx, constraints) {
+                final colW = math.min(constraints.maxWidth * 0.84, 336.0);
+                return SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  physics: const BouncingScrollPhysics(),
+                  padding: const EdgeInsets.symmetric(horizontal: 14),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: List.generate(cols.length, (cIdx) {
+                      final colTracks = cols[cIdx];
+                      final baseIdx = cIdx * 4;
+                      return Container(
+                        width: colW,
+                        margin: EdgeInsets.only(
+                          right: cIdx < cols.length - 1 ? 12 : 0,
+                        ),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: List.generate(colTracks.length, (offset) {
+                            final t = colTracks[offset];
+                            final gIdx = baseIdx + offset;
+                            final isCurrent = player.currentTrack?.id == t.id;
+                            final isFav = library.isFavorite(t.id);
+                            final isOff =
+                                library.isDownloaded(t.id) ||
+                                (t.localPath?.isNotEmpty == true);
+                            final dur = _fmtDur(t.durationSec);
+                            return Padding(
+                              padding: EdgeInsets.only(
+                                bottom: offset < colTracks.length - 1 ? 6 : 0,
                               ),
-                              child: Container(
-                                constraints: const BoxConstraints(minHeight: 56),
-                                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-                                decoration: BoxDecoration(
-                                  color: isCurrent ? accent.withValues(alpha: 0.14) : AppTheme.cardBg(isLight),
-                                  borderRadius: BorderRadius.circular(12),
-                                  border: Border.all(
-                                    color: isCurrent ? accent : AppTheme.borderSubtle(isLight),
+                              child: InkWell(
+                                borderRadius: BorderRadius.circular(12),
+                                onTap: () => player.playTrack(
+                                  t,
+                                  queue: songs,
+                                  index: gIdx,
+                                  contextTitle: title,
+                                ),
+                                onLongPress: () => _showItemContextSheet(
+                                  item: SpeedDialItem.fromTrack(t),
+                                  library: library,
+                                  player: player,
+                                  accent: accent,
+                                  isLight: isLight,
+                                ),
+                                child: Container(
+                                  constraints: const BoxConstraints(
+                                    minHeight: 56,
+                                  ),
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 8,
+                                    vertical: 6,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: isCurrent
+                                        ? accent.withValues(alpha: 0.14)
+                                        : AppTheme.cardBg(isLight),
+                                    borderRadius: BorderRadius.circular(12),
+                                    border: Border.all(
+                                      color: isCurrent
+                                          ? accent
+                                          : AppTheme.borderSubtle(isLight),
+                                    ),
+                                  ),
+                                  child: Row(
+                                    children: [
+                                      ClipRRect(
+                                        borderRadius: BorderRadius.circular(8),
+                                        child: ThumbImage(
+                                          url: t.thumb,
+                                          size: 42,
+                                          cropLetterbox: true,
+                                        ),
+                                      ),
+                                      const SizedBox(width: 10),
+                                      Expanded(
+                                        child: Column(
+                                          mainAxisSize: MainAxisSize.min,
+                                          mainAxisAlignment:
+                                              MainAxisAlignment.center,
+                                          crossAxisAlignment:
+                                              CrossAxisAlignment.start,
+                                          children: [
+                                            Text(
+                                              t.title,
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
+                                              style: TextStyle(
+                                                color: isCurrent
+                                                    ? accent
+                                                    : AppTheme.textPrimary(
+                                                        isLight,
+                                                      ),
+                                                fontSize: 13,
+                                                fontWeight: FontWeight.w700,
+                                              ),
+                                            ),
+                                            Text(
+                                              '${t.artist}${dur.isNotEmpty ? ' · $dur' : ''}',
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
+                                              style: TextStyle(
+                                                color: AppTheme.textMuted(
+                                                  isLight,
+                                                ),
+                                                fontSize: 11,
+                                              ),
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+                                      if (isOff)
+                                        const Padding(
+                                          padding: EdgeInsets.only(right: 4),
+                                          child: Icon(
+                                            Icons.offline_pin_rounded,
+                                            size: 15,
+                                            color: Color(0xFF10B981),
+                                          ),
+                                        ),
+                                      if (isCurrent)
+                                        Padding(
+                                          padding: const EdgeInsets.only(
+                                            right: 4,
+                                          ),
+                                          child: _DynamicIslandBars(
+                                            color: accent,
+                                          ),
+                                        ),
+                                      IconButton(
+                                        constraints: const BoxConstraints(
+                                          minWidth: 30,
+                                          minHeight: 30,
+                                        ),
+                                        padding: EdgeInsets.zero,
+                                        icon: Icon(
+                                          isFav
+                                              ? Icons.favorite_rounded
+                                              : Icons.favorite_border_rounded,
+                                          size: 17,
+                                          color: isFav
+                                              ? accent
+                                              : AppTheme.textMuted(isLight),
+                                        ),
+                                        onPressed: () =>
+                                            library.toggleFavorite(t),
+                                      ),
+                                      IconButton(
+                                        constraints: const BoxConstraints(
+                                          minWidth: 28,
+                                          minHeight: 28,
+                                        ),
+                                        padding: EdgeInsets.zero,
+                                        icon: Icon(
+                                          Icons.more_vert_rounded,
+                                          size: 17,
+                                          color: AppTheme.textMuted(isLight),
+                                        ),
+                                        onPressed: () => _showItemContextSheet(
+                                          item: SpeedDialItem.fromTrack(t),
+                                          library: library,
+                                          player: player,
+                                          accent: accent,
+                                          isLight: isLight,
+                                        ),
+                                      ),
+                                    ],
                                   ),
                                 ),
-                                child: Row(
-                                  children: [
-                                    ClipRRect(
-                                      borderRadius: BorderRadius.circular(8),
-                                      child: ThumbImage(url: t.thumb, size: 42, cropLetterbox: true),
-                                    ),
-                                    const SizedBox(width: 10),
-                                    Expanded(
-                                      child: Column(
-                                        mainAxisSize: MainAxisSize.min,
-                                        mainAxisAlignment: MainAxisAlignment.center,
-                                        crossAxisAlignment: CrossAxisAlignment.start,
-                                        children: [
-                                          Text(
-                                            t.title,
-                                            maxLines: 1,
-                                            overflow: TextOverflow.ellipsis,
-                                            style: TextStyle(
-                                              color: isCurrent ? accent : AppTheme.textPrimary(isLight),
-                                              fontSize: 13,
-                                              fontWeight: FontWeight.w700,
-                                            ),
-                                          ),
-                                          Text(
-                                            '${t.artist}${dur.isNotEmpty ? ' · $dur' : ''}',
-                                            maxLines: 1,
-                                            overflow: TextOverflow.ellipsis,
-                                            style: TextStyle(color: AppTheme.textMuted(isLight), fontSize: 11),
-                                          ),
-                                        ],
-                                      ),
-                                    ),
-                                    if (isOff)
-                                      const Padding(
-                                        padding: EdgeInsets.only(right: 4),
-                                        child: Icon(Icons.offline_pin_rounded, size: 15, color: Color(0xFF10B981)),
-                                      ),
-                                    if (isCurrent)
-                                      Padding(
-                                        padding: const EdgeInsets.only(right: 4),
-                                        child: _DynamicIslandBars(color: accent),
-                                      ),
-                                    IconButton(
-                                      constraints: const BoxConstraints(minWidth: 30, minHeight: 30),
-                                      padding: EdgeInsets.zero,
-                                      icon: Icon(
-                                        isFav ? Icons.favorite_rounded : Icons.favorite_border_rounded,
-                                        size: 17,
-                                        color: isFav ? accent : AppTheme.textMuted(isLight),
-                                      ),
-                                      onPressed: () => library.toggleFavorite(t),
-                                    ),
-                                    IconButton(
-                                      constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
-                                      padding: EdgeInsets.zero,
-                                      icon: Icon(Icons.more_vert_rounded, size: 17, color: AppTheme.textMuted(isLight)),
-                                      onPressed: () => _showItemContextSheet(
-                                        item: SpeedDialItem.fromTrack(t),
-                                        library: library,
-                                        player: player,
-                                        accent: accent,
-                                        isLight: isLight,
-                                      ),
-                                    ),
-                                  ],
-                                ),
                               ),
-                            ),
-                          );
-                        }),
-                      ),
-                    );
-                  }),
-                ),
-              );
-            },
-          ),
-        ],
-      ),
+                            );
+                          }),
+                        ),
+                      );
+                    }),
+                  ),
+                );
+              },
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -1709,11 +2144,11 @@ class _HomeScreenState extends State<HomeScreen> {
               title: Text(shelf.songs[i].title),
               subtitle: Text(shelf.songs[i].artist),
               onTap: () => context.read<PlayerProvider>().playTrack(
-                    shelf.songs[i],
-                    queue: shelf.songs,
-                    index: i,
-                    contextTitle: shelf.title,
-                  ),
+                shelf.songs[i],
+                queue: shelf.songs,
+                index: i,
+                contextTitle: shelf.title,
+              ),
             ),
           ),
         ),
@@ -1731,7 +2166,9 @@ class _HomeScreenState extends State<HomeScreen> {
     final hidden = library.homeHiddenIds;
     final videos = shelf.videos.where((v) => !hidden.contains(v.id)).toList();
     final albums = shelf.albums.where((a) => !hidden.contains(a.id)).toList();
-    final playlists = shelf.playlists.where((p) => !hidden.contains(p.id)).toList();
+    final playlists = shelf.playlists
+        .where((p) => !hidden.contains(p.id))
+        .toList();
     final artists = shelf.artists.where((a) => !hidden.contains(a.id)).toList();
     final songs = shelf.songs.where((s) => !hidden.contains(s.id)).toList();
     final playable = [...songs, ...videos];
@@ -1740,252 +2177,19 @@ class _HomeScreenState extends State<HomeScreen> {
     for (var i = 0; i < videos.length; i++) {
       final v = videos[i];
       final isCurrent = player.currentTrack?.id == v.id;
-      cards.add(SizedBox(
-        width: 224,
-        child: InkWell(
-          borderRadius: BorderRadius.circular(14),
-          onTap: () => player.playTrack(v, queue: playable, index: playable.indexOf(v), contextTitle: shelf.title),
-          onLongPress: () => _showItemContextSheet(
-            item: SpeedDialItem.fromTrack(v),
-            library: library,
-            player: player,
-            accent: accent,
-            isLight: isLight,
-          ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              AspectRatio(
-                aspectRatio: 16 / 9,
-                child: Container(
-                  decoration: BoxDecoration(
-                    borderRadius: BorderRadius.circular(12),
-                    border: isCurrent ? Border.all(color: accent, width: 2) : null,
-                  ),
-                  child: ClipRRect(
-                    borderRadius: BorderRadius.circular(11),
-                    child: Stack(
-                      fit: StackFit.expand,
-                      children: [
-                        ThumbImage(url: v.thumb, size: 224, preferMaxRes: true, cropLetterbox: false),
-                        if (v.durationSec > 0)
-                          Positioned(
-                            left: 8,
-                            bottom: 8,
-                            child: Container(
-                              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                              decoration: BoxDecoration(color: Colors.black87, borderRadius: BorderRadius.circular(6)),
-                              child: Text(
-                                _fmtDur(v.durationSec),
-                                style: const TextStyle(color: Colors.white, fontSize: 10, fontWeight: FontWeight.w700),
-                              ),
-                            ),
-                          ),
-                        Positioned(
-                          right: 8,
-                          bottom: 8,
-                          child: Container(
-                            padding: const EdgeInsets.all(6),
-                            decoration: BoxDecoration(
-                              color: isCurrent ? Colors.black87 : Colors.black.withValues(alpha: 0.65),
-                              borderRadius: BorderRadius.circular(999),
-                            ),
-                            child: isCurrent
-                                ? _DynamicIslandBars(color: accent)
-                                : const Icon(Icons.play_arrow_rounded, size: 16, color: Colors.white),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-              ),
-              const SizedBox(height: 6),
-              Text(
-                v.title,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(color: isCurrent ? accent : AppTheme.textPrimary(isLight), fontSize: 13, fontWeight: FontWeight.w700),
-              ),
-              Text(
-                v.artist,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(color: AppTheme.textMuted(isLight), fontSize: 11.5),
-              ),
-            ],
-          ),
-        ),
-      ));
-    }
-
-    for (final a in albums.take(18)) {
-      cards.add(SizedBox(
-        width: 136,
-        child: InkWell(
-          borderRadius: BorderRadius.circular(14),
-          onTap: () {
-            if (a.tracks.isNotEmpty) {
-              _openBrowseShelfSheet(YtmHomeShelf(title: a.title, strapline: 'Offline Album', songs: a.tracks));
-            } else {
-              widget.onOpenAlbum(a.id);
-            }
-          },
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              SizedBox(
-                width: 136,
-                height: 136,
-                child: ClipRRect(
-                  borderRadius: BorderRadius.circular(12),
-                  child: Stack(
-                    fit: StackFit.expand,
-                    children: [
-                      ThumbImage(url: a.thumb, size: 136, preferMaxRes: true, cropLetterbox: true),
-                      Positioned(
-                        right: 6,
-                        bottom: 6,
-                        child: GestureDetector(
-                          onTap: () async {
-                            if (a.tracks.isNotEmpty) {
-                              unawaited(player.playTrack(a.tracks.first, queue: a.tracks, index: 0, contextTitle: a.title));
-                            } else {
-                              final full = await _yt.getAlbum(a.id);
-                              if (full != null && full.tracks.isNotEmpty) {
-                                unawaited(player.playTrack(full.tracks.first, queue: full.tracks, index: 0, contextTitle: full.title));
-                              } else {
-                                widget.onOpenAlbum(a.id);
-                              }
-                            }
-                          },
-                          child: Container(
-                            width: 30,
-                            height: 30,
-                            decoration: BoxDecoration(
-                              color: Colors.black.withValues(alpha: 0.70),
-                              shape: BoxShape.circle,
-                            ),
-                            child: const Icon(Icons.play_arrow_rounded, size: 18, color: Colors.white),
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-              const SizedBox(height: 6),
-              Text(a.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: AppTheme.textPrimary(isLight), fontSize: 13, fontWeight: FontWeight.w700)),
-              Text(a.artist.isNotEmpty ? a.artist : 'Album', maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: AppTheme.textMuted(isLight), fontSize: 11.5)),
-            ],
-          ),
-        ),
-      ));
-    }
-
-    for (final p in playlists.take(18)) {
-      cards.add(SizedBox(
-        width: 136,
-        child: InkWell(
-          borderRadius: BorderRadius.circular(14),
-          onTap: () => widget.onOpenYtPlaylist(p.id),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              SizedBox(
-                width: 136,
-                height: 136,
-                child: ClipRRect(
-                  borderRadius: BorderRadius.circular(12),
-                  child: Stack(
-                    fit: StackFit.expand,
-                    children: [
-                      ThumbImage(url: p.thumb, size: 136, preferMaxRes: true, cropLetterbox: true),
-                      Positioned(
-                        right: 6,
-                        bottom: 6,
-                        child: GestureDetector(
-                          onTap: () async {
-                            final full = await _yt.getYtPlaylist(p.id);
-                            if (full != null && full.tracks.isNotEmpty) {
-                              unawaited(player.playTrack(full.tracks.first, queue: full.tracks, index: 0, contextTitle: full.title));
-                            } else {
-                              widget.onOpenYtPlaylist(p.id);
-                            }
-                          },
-                          child: Container(
-                            width: 30,
-                            height: 30,
-                            decoration: BoxDecoration(
-                              color: Colors.black.withValues(alpha: 0.70),
-                              shape: BoxShape.circle,
-                            ),
-                            child: const Icon(Icons.play_arrow_rounded, size: 18, color: Colors.white),
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-              const SizedBox(height: 6),
-              Text(p.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: AppTheme.textPrimary(isLight), fontSize: 13, fontWeight: FontWeight.w700)),
-              Text(p.owner.isNotEmpty ? p.owner : 'Playlist', maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: AppTheme.textMuted(isLight), fontSize: 11.5)),
-            ],
-          ),
-        ),
-      ));
-    }
-
-    for (final ar in artists.take(18)) {
-      cards.add(SizedBox(
-        width: 112,
-        child: InkWell(
-          borderRadius: BorderRadius.circular(14),
-          onTap: () {
-            if (ar.songs.isNotEmpty) {
-              _openBrowseShelfSheet(YtmHomeShelf(title: ar.name, strapline: 'Offline Artist', songs: ar.songs));
-            } else {
-              widget.onOpenArtist(ar.id, ar.name);
-            }
-          },
-          child: Column(
-            children: [
-              ClipOval(
-                child: ThumbImage(url: ar.thumb, size: 112, preferMaxRes: true, cropLetterbox: true),
-              ),
-              const SizedBox(height: 6),
-              Text(
-                ar.name,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                textAlign: TextAlign.center,
-                style: TextStyle(color: AppTheme.textPrimary(isLight), fontSize: 12.5, fontWeight: FontWeight.w700),
-              ),
-              Text(
-                'Artist',
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                textAlign: TextAlign.center,
-                style: TextStyle(color: AppTheme.textMuted(isLight), fontSize: 11),
-              ),
-            ],
-          ),
-        ),
-      ));
-    }
-
-    if (cards.isEmpty && songs.isNotEmpty) {
-      for (var i = 0; i < songs.take(18).length; i++) {
-        final s = songs[i];
-        final isCurrent = player.currentTrack?.id == s.id;
-        cards.add(SizedBox(
-          width: 136,
+      cards.add(
+        SizedBox(
+          width: 224,
           child: InkWell(
             borderRadius: BorderRadius.circular(14),
-            onTap: () => player.playTrack(s, queue: songs, index: i, contextTitle: shelf.title),
+            onTap: () => player.playTrack(
+              v,
+              queue: playable,
+              index: playable.indexOf(v),
+              contextTitle: shelf.title,
+            ),
             onLongPress: () => _showItemContextSheet(
-              item: SpeedDialItem.fromTrack(s),
+              item: SpeedDialItem.fromTrack(v),
               library: library,
               player: player,
               accent: accent,
@@ -1994,96 +2198,539 @@ class _HomeScreenState extends State<HomeScreen> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Container(
-                  decoration: BoxDecoration(
-                    borderRadius: BorderRadius.circular(12),
-                    border: isCurrent ? Border.all(color: accent, width: 2) : null,
-                  ),
-                  child: ClipRRect(
-                    borderRadius: BorderRadius.circular(11),
-                    child: ThumbImage(url: s.thumb, size: 136, preferMaxRes: true, cropLetterbox: true),
+                AspectRatio(
+                  aspectRatio: 16 / 9,
+                  child: Container(
+                    decoration: BoxDecoration(
+                      borderRadius: BorderRadius.circular(12),
+                      border: isCurrent
+                          ? Border.all(color: accent, width: 2)
+                          : null,
+                    ),
+                    child: ClipRRect(
+                      borderRadius: BorderRadius.circular(11),
+                      child: Stack(
+                        fit: StackFit.expand,
+                        children: [
+                          ThumbImage(
+                            url: v.thumb,
+                            size: 224,
+                            preferMaxRes: true,
+                            cropLetterbox: false,
+                          ),
+                          if (v.durationSec > 0)
+                            Positioned(
+                              left: 8,
+                              bottom: 8,
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 6,
+                                  vertical: 2,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: Colors.black87,
+                                  borderRadius: BorderRadius.circular(6),
+                                ),
+                                child: Text(
+                                  _fmtDur(v.durationSec),
+                                  style: const TextStyle(
+                                    color: Colors.white,
+                                    fontSize: 10,
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                              ),
+                            ),
+                          Positioned(
+                            right: 8,
+                            bottom: 8,
+                            child: Container(
+                              padding: const EdgeInsets.all(6),
+                              decoration: BoxDecoration(
+                                color: isCurrent
+                                    ? Colors.black87
+                                    : Colors.black.withValues(alpha: 0.65),
+                                borderRadius: BorderRadius.circular(999),
+                              ),
+                              child: isCurrent
+                                  ? _DynamicIslandBars(color: accent)
+                                  : const Icon(
+                                      Icons.play_arrow_rounded,
+                                      size: 16,
+                                      color: Colors.white,
+                                    ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
                   ),
                 ),
                 const SizedBox(height: 6),
-                Text(s.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: isCurrent ? accent : AppTheme.textPrimary(isLight), fontSize: 13, fontWeight: FontWeight.w700)),
-                Text(s.artist, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: AppTheme.textMuted(isLight), fontSize: 11.5)),
+                Text(
+                  v.title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    color: isCurrent ? accent : AppTheme.textPrimary(isLight),
+                    fontSize: 13,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                Text(
+                  v.artist,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    color: AppTheme.textMuted(isLight),
+                    fontSize: 11.5,
+                  ),
+                ),
               ],
             ),
           ),
-        ));
+        ),
+      );
+    }
+
+    for (final a in albums.take(18)) {
+      cards.add(
+        SizedBox(
+          width: 136,
+          child: InkWell(
+            borderRadius: BorderRadius.circular(14),
+            onTap: () {
+              if (a.tracks.isNotEmpty) {
+                _openBrowseShelfSheet(
+                  YtmHomeShelf(
+                    title: a.title,
+                    strapline: 'Offline Album',
+                    songs: a.tracks,
+                  ),
+                );
+              } else {
+                widget.onOpenAlbum(a.id);
+              }
+            },
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                SizedBox(
+                  width: 136,
+                  height: 136,
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(12),
+                    child: Stack(
+                      fit: StackFit.expand,
+                      children: [
+                        ThumbImage(
+                          url: a.thumb,
+                          size: 136,
+                          preferMaxRes: true,
+                          cropLetterbox: true,
+                        ),
+                        Positioned(
+                          right: 6,
+                          bottom: 6,
+                          child: GestureDetector(
+                            onTap: () async {
+                              if (a.tracks.isNotEmpty) {
+                                unawaited(
+                                  player.playTrack(
+                                    a.tracks.first,
+                                    queue: a.tracks,
+                                    index: 0,
+                                    contextTitle: a.title,
+                                  ),
+                                );
+                              } else {
+                                final full = await _yt.getAlbum(a.id);
+                                if (full != null && full.tracks.isNotEmpty) {
+                                  unawaited(
+                                    player.playTrack(
+                                      full.tracks.first,
+                                      queue: full.tracks,
+                                      index: 0,
+                                      contextTitle: full.title,
+                                    ),
+                                  );
+                                } else {
+                                  widget.onOpenAlbum(a.id);
+                                }
+                              }
+                            },
+                            child: Container(
+                              width: 30,
+                              height: 30,
+                              decoration: BoxDecoration(
+                                color: Colors.black.withValues(alpha: 0.70),
+                                shape: BoxShape.circle,
+                              ),
+                              child: const Icon(
+                                Icons.play_arrow_rounded,
+                                size: 18,
+                                color: Colors.white,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  a.title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    color: AppTheme.textPrimary(isLight),
+                    fontSize: 13,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                Text(
+                  a.artist.isNotEmpty ? a.artist : 'Album',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    color: AppTheme.textMuted(isLight),
+                    fontSize: 11.5,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+    }
+
+    for (final p in playlists.take(18)) {
+      cards.add(
+        SizedBox(
+          width: 136,
+          child: InkWell(
+            borderRadius: BorderRadius.circular(14),
+            onTap: () => widget.onOpenYtPlaylist(p.id),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                SizedBox(
+                  width: 136,
+                  height: 136,
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(12),
+                    child: Stack(
+                      fit: StackFit.expand,
+                      children: [
+                        ThumbImage(
+                          url: p.thumb,
+                          size: 136,
+                          preferMaxRes: true,
+                          cropLetterbox: true,
+                        ),
+                        Positioned(
+                          right: 6,
+                          bottom: 6,
+                          child: GestureDetector(
+                            onTap: () async {
+                              final full = await _yt.getYtPlaylist(p.id);
+                              if (full != null && full.tracks.isNotEmpty) {
+                                unawaited(
+                                  player.playTrack(
+                                    full.tracks.first,
+                                    queue: full.tracks,
+                                    index: 0,
+                                    contextTitle: full.title,
+                                  ),
+                                );
+                              } else {
+                                widget.onOpenYtPlaylist(p.id);
+                              }
+                            },
+                            child: Container(
+                              width: 30,
+                              height: 30,
+                              decoration: BoxDecoration(
+                                color: Colors.black.withValues(alpha: 0.70),
+                                shape: BoxShape.circle,
+                              ),
+                              child: const Icon(
+                                Icons.play_arrow_rounded,
+                                size: 18,
+                                color: Colors.white,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  p.title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    color: AppTheme.textPrimary(isLight),
+                    fontSize: 13,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                Text(
+                  p.owner.isNotEmpty ? p.owner : 'Playlist',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    color: AppTheme.textMuted(isLight),
+                    fontSize: 11.5,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+    }
+
+    for (final ar in artists.take(18)) {
+      cards.add(
+        SizedBox(
+          width: 112,
+          child: InkWell(
+            borderRadius: BorderRadius.circular(14),
+            onTap: () {
+              if (ar.songs.isNotEmpty) {
+                _openBrowseShelfSheet(
+                  YtmHomeShelf(
+                    title: ar.name,
+                    strapline: 'Offline Artist',
+                    songs: ar.songs,
+                  ),
+                );
+              } else {
+                widget.onOpenArtist(ar.id, ar.name);
+              }
+            },
+            child: Column(
+              children: [
+                ClipOval(
+                  child: ThumbImage(
+                    url: ar.thumb,
+                    size: 112,
+                    preferMaxRes: true,
+                    cropLetterbox: true,
+                  ),
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  ar.name,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    color: AppTheme.textPrimary(isLight),
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                Text(
+                  'Artist',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    color: AppTheme.textMuted(isLight),
+                    fontSize: 11,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+    }
+
+    if (cards.isEmpty && songs.isNotEmpty) {
+      for (var i = 0; i < songs.take(18).length; i++) {
+        final s = songs[i];
+        final isCurrent = player.currentTrack?.id == s.id;
+        cards.add(
+          SizedBox(
+            width: 136,
+            child: InkWell(
+              borderRadius: BorderRadius.circular(14),
+              onTap: () => player.playTrack(
+                s,
+                queue: songs,
+                index: i,
+                contextTitle: shelf.title,
+              ),
+              onLongPress: () => _showItemContextSheet(
+                item: SpeedDialItem.fromTrack(s),
+                library: library,
+                player: player,
+                accent: accent,
+                isLight: isLight,
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Container(
+                    decoration: BoxDecoration(
+                      borderRadius: BorderRadius.circular(12),
+                      border: isCurrent
+                          ? Border.all(color: accent, width: 2)
+                          : null,
+                    ),
+                    child: ClipRRect(
+                      borderRadius: BorderRadius.circular(11),
+                      child: ThumbImage(
+                        url: s.thumb,
+                        size: 136,
+                        preferMaxRes: true,
+                        cropLetterbox: true,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 6),
+                  Text(
+                    s.title,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      color: isCurrent ? accent : AppTheme.textPrimary(isLight),
+                      fontSize: 13,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                  Text(
+                    s.artist,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      color: AppTheme.textMuted(isLight),
+                      fontSize: 11.5,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        );
       }
     }
 
     if (cards.isEmpty) return const SizedBox.shrink();
-    final isVideoCarousel = videos.isNotEmpty && albums.isEmpty && artists.isEmpty && playlists.isEmpty;
-    final listHeight = isVideoCarousel ? 196.0 : (artists.isNotEmpty && albums.isEmpty && videos.isEmpty ? 166.0 : 206.0);
-    final hasMore = (shelf.moreBrowseId != null && shelf.moreBrowseId!.isNotEmpty) || cards.length > 5;
+    final isVideoCarousel =
+        videos.isNotEmpty &&
+        albums.isEmpty &&
+        artists.isEmpty &&
+        playlists.isEmpty;
+    final listHeight = isVideoCarousel
+        ? 196.0
+        : (artists.isNotEmpty && albums.isEmpty && videos.isEmpty
+              ? 166.0
+              : 206.0);
+    final hasMore =
+        (shelf.moreBrowseId != null && shelf.moreBrowseId!.isNotEmpty) ||
+        cards.length > 5;
 
     return RepaintBoundary(
       child: Padding(
-      padding: const EdgeInsets.only(bottom: 18),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 0, 12, 10),
-            child: Row(
-              children: [
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      if (shelf.strapline.isNotEmpty)
+        padding: const EdgeInsets.only(bottom: 18),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 0, 12, 10),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        if (shelf.strapline.isNotEmpty)
+                          Text(
+                            shelf.strapline.toUpperCase(),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              color: AppTheme.textMuted(isLight),
+                              fontSize: 10.5,
+                              fontWeight: FontWeight.w700,
+                              letterSpacing: 0.8,
+                            ),
+                          ),
                         Text(
-                          shelf.strapline.toUpperCase(),
+                          shelf.title,
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: TextStyle(
-                            color: AppTheme.textMuted(isLight),
-                            fontSize: 10.5,
-                            fontWeight: FontWeight.w700,
-                            letterSpacing: 0.8,
+                            color: AppTheme.textPrimary(isLight),
+                            fontSize: 18,
+                            fontWeight: FontWeight.w800,
                           ),
                         ),
-                      Text(shelf.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: AppTheme.textPrimary(isLight), fontSize: 18, fontWeight: FontWeight.w800)),
-                    ],
-                  ),
-                ),
-                if (playable.isNotEmpty)
-                  OutlinedButton(
-                    style: OutlinedButton.styleFrom(
-                      foregroundColor: AppTheme.textPrimary(isLight),
-                      side: BorderSide(color: AppTheme.borderSubtle(isLight)),
-                      padding: const EdgeInsets.symmetric(horizontal: 10),
-                      minimumSize: const Size(0, 28),
-                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(999)),
+                      ],
                     ),
-                    onPressed: () => player.playTrack(playable.first, queue: playable, index: 0, contextTitle: shelf.title),
-                    child: const Text('Play all', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700)),
                   ),
-                if (hasMore)
-                  IconButton(
-                    constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
-                    padding: EdgeInsets.zero,
-                    icon: Icon(Icons.chevron_right_rounded, color: AppTheme.textPrimary(isLight), size: 22),
-                    onPressed: () => _openBrowseShelfSheet(shelf),
-                  ),
-              ],
+                  if (playable.isNotEmpty)
+                    OutlinedButton(
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: AppTheme.textPrimary(isLight),
+                        side: BorderSide(color: AppTheme.borderSubtle(isLight)),
+                        padding: const EdgeInsets.symmetric(horizontal: 10),
+                        minimumSize: const Size(0, 28),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(999),
+                        ),
+                      ),
+                      onPressed: () => player.playTrack(
+                        playable.first,
+                        queue: playable,
+                        index: 0,
+                        contextTitle: shelf.title,
+                      ),
+                      child: const Text(
+                        'Play all',
+                        style: TextStyle(
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ),
+                  if (hasMore)
+                    IconButton(
+                      constraints: const BoxConstraints(
+                        minWidth: 32,
+                        minHeight: 32,
+                      ),
+                      padding: EdgeInsets.zero,
+                      icon: Icon(
+                        Icons.chevron_right_rounded,
+                        color: AppTheme.textPrimary(isLight),
+                        size: 22,
+                      ),
+                      onPressed: () => _openBrowseShelfSheet(shelf),
+                    ),
+                ],
+              ),
             ),
-          ),
-          SizedBox(
-            height: listHeight,
-            child: ListView.separated(
-              scrollDirection: Axis.horizontal,
-              physics: const BouncingScrollPhysics(),
-              padding: const EdgeInsets.symmetric(horizontal: 14),
-              itemCount: cards.length,
-              separatorBuilder: (_, _) => const SizedBox(width: 12),
-              itemBuilder: (_, idx) => cards[idx],
+            SizedBox(
+              height: listHeight,
+              child: ListView.separated(
+                scrollDirection: Axis.horizontal,
+                physics: const BouncingScrollPhysics(),
+                padding: const EdgeInsets.symmetric(horizontal: 14),
+                itemCount: cards.length,
+                separatorBuilder: (_, _) => const SizedBox(width: 12),
+                itemBuilder: (_, idx) => cards[idx],
+              ),
             ),
-          ),
-        ],
-      ),
+          ],
+        ),
       ),
     );
   }
@@ -2112,9 +2759,13 @@ class _HomeScreenState extends State<HomeScreen> {
           width: 142,
           height: 44,
           decoration: BoxDecoration(
-            color: active ? clr.withValues(alpha: 0.2) : AppTheme.cardBg(isLight),
+            color: active
+                ? clr.withValues(alpha: 0.2)
+                : AppTheme.cardBg(isLight),
             borderRadius: BorderRadius.circular(10),
-            border: Border.all(color: active ? clr : AppTheme.borderSubtle(isLight)),
+            border: Border.all(
+              color: active ? clr : AppTheme.borderSubtle(isLight),
+            ),
           ),
           clipBehavior: Clip.antiAlias,
           child: Row(
@@ -2126,7 +2777,11 @@ class _HomeScreenState extends State<HomeScreen> {
                   t.title,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: TextStyle(color: AppTheme.textPrimary(isLight), fontSize: 12.5, fontWeight: FontWeight.w700),
+                  style: TextStyle(
+                    color: AppTheme.textPrimary(isLight),
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w700,
+                  ),
                 ),
               ),
             ],
@@ -2137,49 +2792,62 @@ class _HomeScreenState extends State<HomeScreen> {
 
     return RepaintBoundary(
       child: Padding(
-      padding: const EdgeInsets.only(bottom: 18),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text('Moods & genres', style: TextStyle(color: AppTheme.textPrimary(isLight), fontSize: 18, fontWeight: FontWeight.w800)),
-                Text('Tap to filter Home · Pull down to reshuffle', style: TextStyle(color: AppTheme.textMuted(isLight), fontSize: 11.5)),
-              ],
+        padding: const EdgeInsets.only(bottom: 18),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'Moods & genres',
+                    style: TextStyle(
+                      color: AppTheme.textPrimary(isLight),
+                      fontSize: 18,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                  Text(
+                    'Tap to filter Home · Pull down to reshuffle',
+                    style: TextStyle(
+                      color: AppTheme.textMuted(isLight),
+                      fontSize: 11.5,
+                    ),
+                  ),
+                ],
+              ),
             ),
-          ),
-          SingleChildScrollView(
-            scrollDirection: Axis.horizontal,
-            physics: const BouncingScrollPhysics(),
-            padding: const EdgeInsets.symmetric(horizontal: 14),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    for (var i = 0; i < row1.length; i++) ...[
-                      buildTile(row1[i]),
-                      if (i < row1.length - 1) const SizedBox(width: 8),
+            SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              physics: const BouncingScrollPhysics(),
+              padding: const EdgeInsets.symmetric(horizontal: 14),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      for (var i = 0; i < row1.length; i++) ...[
+                        buildTile(row1[i]),
+                        if (i < row1.length - 1) const SizedBox(width: 8),
+                      ],
                     ],
-                  ],
-                ),
-                const SizedBox(height: 8),
-                Row(
-                  children: [
-                    for (var i = 0; i < row2.length; i++) ...[
-                      buildTile(row2[i]),
-                      if (i < row2.length - 1) const SizedBox(width: 8),
+                  ),
+                  const SizedBox(height: 8),
+                  Row(
+                    children: [
+                      for (var i = 0; i < row2.length; i++) ...[
+                        buildTile(row2[i]),
+                        if (i < row2.length - 1) const SizedBox(width: 8),
+                      ],
                     ],
-                  ],
-                ),
-              ],
+                  ),
+                ],
+              ),
             ),
-          ),
-        ],
-      ),
+          ],
+        ),
       ),
     );
   }
@@ -2243,14 +2911,19 @@ class _HomeScreenState extends State<HomeScreen> {
                 children: [
                   Text(
                     'Your Offline library is empty.',
-                    style: TextStyle(color: AppTheme.textPrimary(isLight), fontWeight: FontWeight.w700),
+                    style: TextStyle(
+                      color: AppTheme.textPrimary(isLight),
+                      fontWeight: FontWeight.w700,
+                    ),
                   ),
                   const SizedBox(height: 8),
                   ElevatedButton(
                     style: ElevatedButton.styleFrom(
                       backgroundColor: accent,
                       foregroundColor: contrastInk,
-                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(999)),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(999),
+                      ),
                     ),
                     onPressed: () => library.setContentFilter('music'),
                     child: const Text('Switch to Music'),
@@ -2266,7 +2939,9 @@ class _HomeScreenState extends State<HomeScreen> {
               children: List.generate(shownTracks.length, (i) {
                 final t = shownTracks[i];
                 final isFav = library.isFavorite(t.id);
-                final isOffline = library.isDownloaded(t.id) || (t.localPath?.isNotEmpty == true);
+                final isOffline =
+                    library.isDownloaded(t.id) ||
+                    (t.localPath?.isNotEmpty == true);
                 final isDownloading = downloadSvc.isDownloading(t.id);
                 final isCurrent = player.currentTrack?.id == t.id;
                 final durText = _fmtDur(t.durationSec);
@@ -2280,7 +2955,9 @@ class _HomeScreenState extends State<HomeScreen> {
                         t,
                         queue: allTracks,
                         index: i,
-                        contextTitle: library.isOfflineFilter ? 'Offline · Music/My Music' : 'You may also like',
+                        contextTitle: library.isOfflineFilter
+                            ? 'Offline · Music/My Music'
+                            : 'You may also like',
                       ),
                       child: Container(
                         padding: const EdgeInsets.all(10),
@@ -2288,12 +2965,17 @@ class _HomeScreenState extends State<HomeScreen> {
                           color: AppTheme.cardBg(isLight),
                           borderRadius: BorderRadius.circular(18),
                           border: Border.all(
-                            color: isCurrent ? accent.withValues(alpha: 0.65) : AppTheme.borderSubtle(isLight),
+                            color: isCurrent
+                                ? accent.withValues(alpha: 0.65)
+                                : AppTheme.borderSubtle(isLight),
                           ),
                           boxShadow: [
                             BoxShadow(
-                              color: (isLight ? const Color(0xFF0F172A) : Colors.black)
-                                  .withValues(alpha: isLight ? 0.05 : 0.22),
+                              color:
+                                  (isLight
+                                          ? const Color(0xFF0F172A)
+                                          : Colors.black)
+                                      .withValues(alpha: isLight ? 0.05 : 0.22),
                               blurRadius: 14,
                               offset: const Offset(0, 4),
                             ),
@@ -2303,7 +2985,12 @@ class _HomeScreenState extends State<HomeScreen> {
                           children: [
                             ClipRRect(
                               borderRadius: BorderRadius.circular(12),
-                              child: ThumbImage(url: t.thumb, size: 54, preferMaxRes: true, cropLetterbox: true),
+                              child: ThumbImage(
+                                url: t.thumb,
+                                size: 54,
+                                preferMaxRes: true,
+                                cropLetterbox: true,
+                              ),
                             ),
                             const SizedBox(width: 12),
                             Expanded(
@@ -2314,14 +3001,21 @@ class _HomeScreenState extends State<HomeScreen> {
                                     t.title,
                                     maxLines: 1,
                                     overflow: TextOverflow.ellipsis,
-                                    style: TextStyle(color: AppTheme.textPrimary(isLight), fontSize: 14.5, fontWeight: FontWeight.w700),
+                                    style: TextStyle(
+                                      color: AppTheme.textPrimary(isLight),
+                                      fontSize: 14.5,
+                                      fontWeight: FontWeight.w700,
+                                    ),
                                   ),
                                   const SizedBox(height: 2),
                                   Text(
                                     '${t.artist}${durText.isNotEmpty ? ' · $durText' : ''}',
                                     maxLines: 1,
                                     overflow: TextOverflow.ellipsis,
-                                    style: TextStyle(color: AppTheme.textMuted(isLight), fontSize: 12.5),
+                                    style: TextStyle(
+                                      color: AppTheme.textMuted(isLight),
+                                      fontSize: 12.5,
+                                    ),
                                   ),
                                   const SizedBox(height: 6),
                                   Wrap(
@@ -2331,33 +3025,61 @@ class _HomeScreenState extends State<HomeScreen> {
                                       _microBadge('LOSSLESS', isLight),
                                       _microBadge('LYRICS', isLight),
                                       _microBadge('AUTOMIX', isLight),
-                                      if (isOffline) _microBadge('OFFLINE', isLight, green: true),
+                                      if (isOffline)
+                                        _microBadge(
+                                          'OFFLINE',
+                                          isLight,
+                                          green: true,
+                                        ),
                                     ],
                                   ),
                                 ],
                               ),
                             ),
                             IconButton(
-                              constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
+                              constraints: const BoxConstraints(
+                                minWidth: 36,
+                                minHeight: 36,
+                              ),
                               padding: EdgeInsets.zero,
                               icon: Icon(
-                                isFav ? Icons.favorite_rounded : Icons.favorite_border_rounded,
-                                color: isFav ? accent : AppTheme.textMuted(isLight),
+                                isFav
+                                    ? Icons.favorite_rounded
+                                    : Icons.favorite_border_rounded,
+                                color: isFav
+                                    ? accent
+                                    : AppTheme.textMuted(isLight),
                                 size: 20,
                               ),
                               onPressed: () => library.toggleFavorite(t),
                             ),
                             IconButton(
-                              constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
+                              constraints: const BoxConstraints(
+                                minWidth: 36,
+                                minHeight: 36,
+                              ),
                               padding: EdgeInsets.zero,
                               icon: isDownloading
-                                  ? SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2, color: accent))
+                                  ? SizedBox(
+                                      width: 18,
+                                      height: 18,
+                                      child: CircularProgressIndicator(
+                                        strokeWidth: 2,
+                                        color: accent,
+                                      ),
+                                    )
                                   : Icon(
-                                      isOffline ? Icons.check_circle_rounded : Icons.download_rounded,
-                                      color: isOffline ? const Color(0xFF10B981) : AppTheme.textMuted(isLight),
+                                      isOffline
+                                          ? Icons.check_circle_rounded
+                                          : Icons.download_rounded,
+                                      color: isOffline
+                                          ? const Color(0xFF10B981)
+                                          : AppTheme.textMuted(isLight),
                                       size: 20,
                                     ),
-                              onPressed: isOffline || isDownloading ? null : () => downloadSvc.downloadTrack(t),
+                              onPressed: isOffline || isDownloading
+                                  ? null
+                                  : () => downloadSvc.downloadTrack(t),
                             ),
                           ],
                         ),
@@ -2378,13 +3100,16 @@ class _HomeScreenState extends State<HomeScreen> {
     Color accent,
     bool isLight,
   ) {
-    final activeShelves = library.isOfflineFilter ? _buildOfflineShelves(library) : _ytmShelves;
+    final activeShelves = library.isOfflineFilter
+        ? _buildOfflineShelves(library)
+        : _ytmShelves;
     final items = <MapEntry<String, String>>[
       const MapEntry('speed_dial', 'Speed dial & Listen again'),
       const MapEntry('quick_picks', 'Quick picks (4-row columns)'),
       for (final s in activeShelves.where((s) => s.shelfKind != 'quick_picks'))
         MapEntry(s.effectiveId, s.title),
-      if (!library.isOfflineFilter) const MapEntry('mood_tiles', 'Moods & genres'),
+      if (!library.isOfflineFilter)
+        const MapEntry('mood_tiles', 'Moods & genres'),
       const MapEntry('yml', 'You may also like (list)'),
     ];
     final prefOrder = library.homeShelfOrder;
@@ -2401,7 +3126,9 @@ class _HomeScreenState extends State<HomeScreen> {
       context: context,
       isScrollControlled: true,
       backgroundColor: isLight ? Colors.white : const Color(0xFF141824),
-      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(22))),
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
+      ),
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setSheetState) => SafeArea(
           child: Padding(
@@ -2414,7 +3141,11 @@ class _HomeScreenState extends State<HomeScreen> {
                     Expanded(
                       child: Text(
                         'Home your way',
-                        style: TextStyle(color: AppTheme.textPrimary(isLight), fontSize: 18, fontWeight: FontWeight.w800),
+                        style: TextStyle(
+                          color: AppTheme.textPrimary(isLight),
+                          fontSize: 18,
+                          fontWeight: FontWeight.w800,
+                        ),
                       ),
                     ),
                     TextButton(
@@ -2427,9 +3158,17 @@ class _HomeScreenState extends State<HomeScreen> {
                       child: const Text('Reset'),
                     ),
                     ElevatedButton(
-                      style: ElevatedButton.styleFrom(backgroundColor: accent, foregroundColor: AppTheme.contrastInkFor(accent)),
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: accent,
+                        foregroundColor: AppTheme.contrastInkFor(accent),
+                      ),
                       onPressed: () {
-                        unawaited(library.saveHomeShelfPrefs(order: order, hidden: hidden));
+                        unawaited(
+                          library.saveHomeShelfPrefs(
+                            order: order,
+                            hidden: hidden,
+                          ),
+                        );
                         Navigator.pop(ctx);
                       },
                       child: const Text('Save'),
@@ -2450,7 +3189,9 @@ class _HomeScreenState extends State<HomeScreen> {
                         title: Text(
                           labelMap[key] ?? key,
                           style: TextStyle(
-                            color: isHidden ? AppTheme.textMuted(isLight) : AppTheme.textPrimary(isLight),
+                            color: isHidden
+                                ? AppTheme.textMuted(isLight)
+                                : AppTheme.textPrimary(isLight),
                             fontWeight: FontWeight.w600,
                           ),
                         ),
@@ -2458,27 +3199,41 @@ class _HomeScreenState extends State<HomeScreen> {
                           mainAxisSize: MainAxisSize.min,
                           children: [
                             IconButton(
-                              icon: const Icon(Icons.arrow_upward_rounded, size: 18),
+                              icon: const Icon(
+                                Icons.arrow_upward_rounded,
+                                size: 18,
+                              ),
                               onPressed: idx == 0
                                   ? null
                                   : () => setSheetState(() {
-                                        final tmp = order[idx - 1];
-                                        order[idx - 1] = order[idx];
-                                        order[idx] = tmp;
-                                      }),
+                                      final tmp = order[idx - 1];
+                                      order[idx - 1] = order[idx];
+                                      order[idx] = tmp;
+                                    }),
                             ),
                             IconButton(
-                              icon: const Icon(Icons.arrow_downward_rounded, size: 18),
+                              icon: const Icon(
+                                Icons.arrow_downward_rounded,
+                                size: 18,
+                              ),
                               onPressed: idx == order.length - 1
                                   ? null
                                   : () => setSheetState(() {
-                                        final tmp = order[idx + 1];
-                                        order[idx + 1] = order[idx];
-                                        order[idx] = tmp;
-                                      }),
+                                      final tmp = order[idx + 1];
+                                      order[idx + 1] = order[idx];
+                                      order[idx] = tmp;
+                                    }),
                             ),
                             IconButton(
-                              icon: Icon(isHidden ? Icons.visibility_off_rounded : Icons.visibility_rounded, size: 18, color: isHidden ? AppTheme.textMuted(isLight) : accent),
+                              icon: Icon(
+                                isHidden
+                                    ? Icons.visibility_off_rounded
+                                    : Icons.visibility_rounded,
+                                size: 18,
+                                color: isHidden
+                                    ? AppTheme.textMuted(isLight)
+                                    : accent,
+                              ),
                               onPressed: () => setSheetState(() {
                                 if (isHidden) {
                                   hidden.remove(key);
@@ -2512,8 +3267,10 @@ class _HomeScreenState extends State<HomeScreen> {
     required Color contrastInk,
     required double topPad,
   }) {
-    final heroHeight = math.max(368.0, MediaQuery.sizeOf(context).height * 0.44) + topPad;
-    final tagline = item?.tagline ??
+    final heroHeight =
+        math.max(368.0, MediaQuery.sizeOf(context).height * 0.44) + topPad;
+    final tagline =
+        item?.tagline ??
         (library.isOfflineFilter
             ? 'OFFLINE HI-FI · MUSIC/MY MUSIC'
             : 'YOUTUBE MUSIC · FEATURED');
@@ -2544,9 +3301,32 @@ class _HomeScreenState extends State<HomeScreen> {
             fit: StackFit.expand,
             children: [
               AnimatedSwitcher(
-                duration: const Duration(milliseconds: 420),
-                switchInCurve: Curves.easeOutCubic,
-                switchOutCurve: Curves.easeInCubic,
+                duration: const Duration(milliseconds: 360),
+                switchInCurve: Curves.easeOutQuart,
+                switchOutCurve: Curves.easeInQuart,
+                transitionBuilder: (child, animation) {
+                  final eased = CurvedAnimation(
+                    parent: animation,
+                    curve: Curves.easeOutQuart,
+                    reverseCurve: Curves.easeInQuart,
+                  );
+                  return FadeTransition(
+                    opacity: eased,
+                    child: SlideTransition(
+                      position: Tween<Offset>(
+                        begin: Offset(_heroDirection * 0.035, 0.012),
+                        end: Offset.zero,
+                      ).animate(eased),
+                      child: ScaleTransition(
+                        scale: Tween<double>(
+                          begin: 1.035,
+                          end: 1,
+                        ).animate(eased),
+                        child: RepaintBoundary(child: child),
+                      ),
+                    ),
+                  );
+                },
                 layoutBuilder: (currentChild, previousChildren) => Stack(
                   fit: StackFit.expand,
                   children: [...previousChildren, ?currentChild],
@@ -2563,7 +3343,10 @@ class _HomeScreenState extends State<HomeScreen> {
                         key: const ValueKey('hero_art_fallback'),
                         decoration: BoxDecoration(
                           gradient: LinearGradient(
-                            colors: [accent.withValues(alpha: 0.45), AppTheme.bg],
+                            colors: [
+                              accent.withValues(alpha: 0.45),
+                              AppTheme.bg,
+                            ],
                             begin: Alignment.topCenter,
                             end: Alignment.bottomCenter,
                           ),
@@ -2655,7 +3438,9 @@ class _HomeScreenState extends State<HomeScreen> {
                         decoration: BoxDecoration(
                           color: Colors.black.withValues(alpha: 0.42),
                           shape: BoxShape.circle,
-                          border: Border.all(color: Colors.white.withValues(alpha: 0.26)),
+                          border: Border.all(
+                            color: Colors.white.withValues(alpha: 0.26),
+                          ),
                         ),
                         child: Icon(
                           theme.isLightMode
@@ -2682,7 +3467,9 @@ class _HomeScreenState extends State<HomeScreen> {
                           decoration: BoxDecoration(
                             color: Colors.black.withValues(alpha: 0.42),
                             shape: BoxShape.circle,
-                            border: Border.all(color: Colors.white.withValues(alpha: 0.26)),
+                            border: Border.all(
+                              color: Colors.white.withValues(alpha: 0.26),
+                            ),
                           ),
                           child: const Icon(
                             Icons.settings_rounded,
@@ -2706,9 +3493,26 @@ class _HomeScreenState extends State<HomeScreen> {
                   mainAxisSize: MainAxisSize.min,
                   children: [
                     AnimatedSwitcher(
-                      duration: const Duration(milliseconds: 300),
-                      switchInCurve: Curves.easeOutCubic,
-                      switchOutCurve: Curves.easeInCubic,
+                      duration: const Duration(milliseconds: 260),
+                      switchInCurve: Curves.easeOutQuart,
+                      switchOutCurve: Curves.easeInQuart,
+                      transitionBuilder: (child, animation) {
+                        final eased = CurvedAnimation(
+                          parent: animation,
+                          curve: Curves.easeOutQuart,
+                          reverseCurve: Curves.easeInQuart,
+                        );
+                        return FadeTransition(
+                          opacity: eased,
+                          child: SlideTransition(
+                            position: Tween<Offset>(
+                              begin: Offset(_heroDirection * 0.035, 0),
+                              end: Offset.zero,
+                            ).animate(eased),
+                            child: child,
+                          ),
+                        );
+                      },
                       layoutBuilder: (currentChild, previousChildren) => Stack(
                         alignment: Alignment.centerLeft,
                         children: [...previousChildren, ?currentChild],
@@ -2743,7 +3547,8 @@ class _HomeScreenState extends State<HomeScreen> {
                           ),
                           const SizedBox(height: 3),
                           Text(
-                            item?.subtitle ?? 'Stream lossless audio or play offline songs',
+                            item?.subtitle ??
+                                'Stream lossless audio or play offline songs',
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: TextStyle(
@@ -2784,7 +3589,13 @@ class _HomeScreenState extends State<HomeScreen> {
                                       borderRadius: BorderRadius.circular(999),
                                       onTap: item == null
                                           ? null
-                                          : () => unawaited(_playHeroShowcaseItem(item, items, player)),
+                                          : () => unawaited(
+                                              _playHeroShowcaseItem(
+                                                item,
+                                                items,
+                                                player,
+                                              ),
+                                            ),
                                       child: Padding(
                                         padding: const EdgeInsets.symmetric(
                                           horizontal: 16,
@@ -2834,11 +3645,21 @@ class _HomeScreenState extends State<HomeScreen> {
                                     width: 36,
                                     height: 36,
                                     decoration: BoxDecoration(
-                                      color: Colors.white.withValues(alpha: 0.14),
+                                      color: Colors.white.withValues(
+                                        alpha: 0.14,
+                                      ),
                                       shape: BoxShape.circle,
-                                      border: Border.all(color: Colors.white.withValues(alpha: 0.24)),
+                                      border: Border.all(
+                                        color: Colors.white.withValues(
+                                          alpha: 0.24,
+                                        ),
+                                      ),
                                     ),
-                                    child: const Icon(Icons.chevron_right_rounded, color: Colors.white, size: 19),
+                                    child: const Icon(
+                                      Icons.chevron_right_rounded,
+                                      color: Colors.white,
+                                      size: 19,
+                                    ),
                                   ),
                                 ),
                               ],
@@ -2859,32 +3680,60 @@ class _HomeScreenState extends State<HomeScreen> {
                                     InkWell(
                                       key: const Key('hero_prev_button'),
                                       borderRadius: BorderRadius.circular(999),
-                                      onTap: () => _stepHeroShowcase(-1, items, theme, player),
+                                      onTap: () => _stepHeroShowcase(
+                                        -1,
+                                        items,
+                                        theme,
+                                        player,
+                                      ),
                                       child: Container(
                                         width: 26,
                                         height: 26,
                                         decoration: BoxDecoration(
-                                          color: Colors.black.withValues(alpha: 0.42),
+                                          color: Colors.black.withValues(
+                                            alpha: 0.42,
+                                          ),
                                           shape: BoxShape.circle,
-                                          border: Border.all(color: Colors.white.withValues(alpha: 0.22)),
+                                          border: Border.all(
+                                            color: Colors.white.withValues(
+                                              alpha: 0.22,
+                                            ),
+                                          ),
                                         ),
-                                        child: const Icon(Icons.chevron_left_rounded, color: Colors.white, size: 16),
+                                        child: const Icon(
+                                          Icons.chevron_left_rounded,
+                                          color: Colors.white,
+                                          size: 16,
+                                        ),
                                       ),
                                     ),
                                     const SizedBox(width: 5),
                                     for (var i = 0; i < items.length; i++)
                                       GestureDetector(
-                                        onTap: () => _selectHeroShowcaseIndex(i, items, theme, player),
+                                        onTap: () => _selectHeroShowcaseIndex(
+                                          i,
+                                          items,
+                                          theme,
+                                          player,
+                                        ),
                                         child: AnimatedContainer(
-                                          duration: const Duration(milliseconds: 240),
-                                          margin: const EdgeInsets.symmetric(horizontal: 1.5),
+                                          duration: const Duration(
+                                            milliseconds: 240,
+                                          ),
+                                          margin: const EdgeInsets.symmetric(
+                                            horizontal: 1.5,
+                                          ),
                                           width: i == _carouselIndex ? 12 : 4.5,
                                           height: 4.5,
                                           decoration: BoxDecoration(
                                             color: i == _carouselIndex
                                                 ? accent
-                                                : Colors.white.withValues(alpha: 0.36),
-                                            borderRadius: BorderRadius.circular(999),
+                                                : Colors.white.withValues(
+                                                    alpha: 0.36,
+                                                  ),
+                                            borderRadius: BorderRadius.circular(
+                                              999,
+                                            ),
                                           ),
                                         ),
                                       ),
@@ -2892,16 +3741,31 @@ class _HomeScreenState extends State<HomeScreen> {
                                     InkWell(
                                       key: const Key('hero_next_button'),
                                       borderRadius: BorderRadius.circular(999),
-                                      onTap: () => _stepHeroShowcase(1, items, theme, player),
+                                      onTap: () => _stepHeroShowcase(
+                                        1,
+                                        items,
+                                        theme,
+                                        player,
+                                      ),
                                       child: Container(
                                         width: 26,
                                         height: 26,
                                         decoration: BoxDecoration(
-                                          color: Colors.black.withValues(alpha: 0.42),
+                                          color: Colors.black.withValues(
+                                            alpha: 0.42,
+                                          ),
                                           shape: BoxShape.circle,
-                                          border: Border.all(color: Colors.white.withValues(alpha: 0.22)),
+                                          border: Border.all(
+                                            color: Colors.white.withValues(
+                                              alpha: 0.22,
+                                            ),
+                                          ),
                                         ),
-                                        child: const Icon(Icons.chevron_right_rounded, color: Colors.white, size: 16),
+                                        child: const Icon(
+                                          Icons.chevron_right_rounded,
+                                          color: Colors.white,
+                                          size: 16,
+                                        ),
                                       ),
                                     ),
                                   ],
@@ -2939,7 +3803,9 @@ class _HomeScreenState extends State<HomeScreen> {
           color: active ? accent : Colors.black.withValues(alpha: 0.36),
           borderRadius: BorderRadius.circular(999),
           border: Border.all(
-            color: active ? Colors.transparent : Colors.white.withValues(alpha: 0.22),
+            color: active
+                ? Colors.transparent
+                : Colors.white.withValues(alpha: 0.22),
           ),
         ),
         child: Text(
@@ -2961,8 +3827,8 @@ class _HomeScreenState extends State<HomeScreen> {
         color: green
             ? const Color(0xFF10B981).withValues(alpha: 0.14)
             : (isLight
-                ? const Color(0x0D0F172A)
-                : Colors.white.withValues(alpha: 0.08)),
+                  ? const Color(0x0D0F172A)
+                  : Colors.white.withValues(alpha: 0.08)),
         borderRadius: BorderRadius.circular(999),
         border: Border.all(
           color: green
@@ -3013,7 +3879,9 @@ class _DynamicIslandBarsState extends State<_DynamicIslandBars>
   @override
   Widget build(BuildContext context) {
     final isPlaying = context.select<PlayerProvider, bool>((p) => p.isPlaying);
-    final lowRes = context.select<LibraryProvider, bool>((l) => l.lowResourceMode);
+    final lowRes = context.select<LibraryProvider, bool>(
+      (l) => l.lowResourceMode,
+    );
     final animate = isPlaying && !lowRes;
     if (!animate && _ctrl.isAnimating) {
       _ctrl.stop();
