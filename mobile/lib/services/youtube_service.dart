@@ -9,6 +9,7 @@ import 'package:youtube_explode_dart/youtube_explode_dart.dart';
 
 import '../models/track.dart';
 import '../models/ytm_models.dart';
+import 'local_audio_proxy.dart';
 import 'network_quality_service.dart';
 import 'saavn_service.dart';
 import 'ytm_innertube_service.dart';
@@ -84,7 +85,37 @@ class YoutubeService {
   factory YoutubeService() => _instance;
   YoutubeService._internal() {
     _probeClient.connectionTimeout = const Duration(seconds: 4);
-    _probeClient.connectionFactory = _connectPreferringIpv4;
+    _probeClient.connectionFactory = LocalAudioProxy.connectMatchingUrlFamily;
+    _ipv4Client.connectionTimeout = const Duration(seconds: 4);
+    _ipv4Client.connectionFactory = (uri, proxyHost, proxyPort) =>
+        LocalAudioProxy.connectWithFamily(
+          uri,
+          proxyHost,
+          proxyPort,
+          preferredFamily: InternetAddressType.IPv4,
+          fallbackToOtherFamily: false,
+        );
+    _ipv6Client.connectionTimeout = const Duration(seconds: 4);
+    _ipv6Client.connectionFactory = (uri, proxyHost, proxyPort) =>
+        LocalAudioProxy.connectWithFamily(
+          uri,
+          proxyHost,
+          proxyPort,
+          preferredFamily: InternetAddressType.IPv6,
+          fallbackToOtherFamily: false,
+        );
+  }
+
+  /// Returns address-family order for Innertube player calls, keeping the
+  /// last working family first across network transitions.
+  @visibleForTesting
+  static List<InternetAddressType> playerClientFamilyOrder(
+    InternetAddressType? preferred,
+  ) {
+    if (preferred == InternetAddressType.IPv6) {
+      return const [InternetAddressType.IPv6, InternetAddressType.IPv4];
+    }
+    return const [InternetAddressType.IPv4, InternetAddressType.IPv6];
   }
 
   /// Stable identity for filtering the same song out of multiple recommendation
@@ -143,47 +174,6 @@ class YoutubeService {
     final current = now ?? DateTime.now();
     final expiresAt = DateTime.fromMillisecondsSinceEpoch(expSec * 1000);
     return !expiresAt.isAfter(current.add(margin));
-  }
-
-  static Future<ConnectionTask<Socket>> _connectPreferringIpv4(
-    Uri uri,
-    String? proxyHost,
-    int? proxyPort,
-  ) async {
-    final port = uri.port;
-    final targetHost = (proxyHost != null && proxyHost.isNotEmpty)
-        ? proxyHost
-        : uri.host;
-    final targetPort = (proxyHost != null && proxyHost.isNotEmpty)
-        ? (proxyPort ?? port)
-        : port;
-
-    InternetAddress? ipv4;
-    if (InternetAddress.tryParse(targetHost) == null &&
-        targetHost != 'localhost') {
-      try {
-        final addrs = await InternetAddress.lookup(
-          targetHost,
-          type: InternetAddressType.IPv4,
-        ).timeout(const Duration(seconds: 3));
-        if (addrs.isNotEmpty) ipv4 = addrs.first;
-      } catch (_) {}
-    }
-
-    if (uri.scheme == 'https' && (proxyHost == null || proxyHost.isEmpty)) {
-      Socket? raw;
-      final future = () async {
-        raw = await Socket.connect(
-          ipv4 ?? targetHost,
-          targetPort,
-          timeout: const Duration(seconds: 5),
-        );
-        return SecureSocket.secure(raw!, host: uri.host);
-      }();
-      return ConnectionTask.fromSocket(future, () => raw?.destroy());
-    }
-
-    return Socket.startConnect(ipv4 ?? targetHost, targetPort);
   }
 
   static final RegExp _fallbackModRe = RegExp(
@@ -250,6 +240,9 @@ class YoutubeService {
   final YtmInnertubeService _innertube = YtmInnertubeService();
   final http.Client _http = http.Client();
   final HttpClient _probeClient = HttpClient();
+  final HttpClient _ipv4Client = HttpClient();
+  final HttpClient _ipv6Client = HttpClient();
+  InternetAddressType? _preferredYtFamily;
   final Map<String, _CachedStreamList> _streamCache = {};
   final Map<String, _CachedFormatList> _formatCache = {};
   final Map<String, DateTime> _formatMissUntil = {};
@@ -261,6 +254,7 @@ class YoutubeService {
     final epoch = NetworkQualityService.instance.networkEpoch;
     if (epoch != _cachedNetworkEpoch) {
       _cachedNetworkEpoch = epoch;
+      _preferredYtFamily = null;
       _streamCache.clear();
       _formatCache.clear();
       _formatMissUntil.clear();
@@ -961,11 +955,11 @@ class YoutubeService {
 
   Future<({List<_DirectFormat> formats, bool hitBotBlock})>
   _fetchDirectInnertubeFormats(String cleanId) async {
-    Future<({List<_DirectFormat> formats, bool botBlocked})> runClient(
-      Map<String, dynamic> c,
-    ) async {
+    Future<({List<_DirectFormat> formats, bool botBlocked, bool networkError})>
+    runClient(Map<String, dynamic> c, {HttpClient? client}) async {
+      final httpClient = client ?? _probeClient;
       try {
-        final req = await _probeClient
+        final req = await httpClient
             .postUrl(
               Uri.parse(
                 'https://www.youtube.com/youtubei/v1/player?prettyPrint=false',
@@ -982,11 +976,19 @@ class YoutubeService {
         );
         final body = await utf8.decoder.bind(resp).join();
         if (resp.statusCode != 200) {
-          return (formats: const <_DirectFormat>[], botBlocked: false);
+          return (
+            formats: const <_DirectFormat>[],
+            botBlocked: false,
+            networkError: false,
+          );
         }
         final decoded = jsonDecode(body);
         if (decoded is! Map<String, dynamic>) {
-          return (formats: const <_DirectFormat>[], botBlocked: false);
+          return (
+            formats: const <_DirectFormat>[],
+            botBlocked: false,
+            networkError: false,
+          );
         }
         final playStatus =
             decoded['playabilityStatus']?['status']?.toString() ?? '';
@@ -996,11 +998,19 @@ class YoutubeService {
           final lower = reason.toLowerCase();
           final botBlocked =
               playStatus == 'LOGIN_REQUIRED' || lower.contains('bot');
-          return (formats: const <_DirectFormat>[], botBlocked: botBlocked);
+          return (
+            formats: const <_DirectFormat>[],
+            botBlocked: botBlocked,
+            networkError: false,
+          );
         }
         final sd = decoded['streamingData'] as Map<String, dynamic>?;
         if (sd == null) {
-          return (formats: const <_DirectFormat>[], botBlocked: false);
+          return (
+            formats: const <_DirectFormat>[],
+            botBlocked: false,
+            networkError: false,
+          );
         }
         final out = <_DirectFormat>[];
         for (final isMuxed in [true, false]) {
@@ -1031,15 +1041,20 @@ class YoutubeService {
             );
           }
         }
-        return (formats: out, botBlocked: false);
+        return (formats: out, botBlocked: false, networkError: false);
       } catch (e) {
         debugPrint('[YoutubeService] Direct player note ($cleanId): $e');
-        return (formats: const <_DirectFormat>[], botBlocked: false);
+        return (
+          formats: const <_DirectFormat>[],
+          botBlocked: false,
+          networkError: true,
+        );
       }
     }
 
-    // 1. Cookie-free ANDROID and IOS first: avoids the /watch fetch stall and
-    // watch-session cookies that trigger LOGIN_REQUIRED on music videos.
+    // 1. Cookie-free ANDROID and IOS across both IPv4 and IPv6: shared carrier
+    // NAT / WARP IPv4 ranges often hit LOGIN_REQUIRED while IPv6 returns OK
+    // (and vice versa on IPv6-flagged networks). Remember whichever family wins.
     final fastClients = <Map<String, dynamic>>[
       {
         'ua': androidClientUserAgent,
@@ -1089,22 +1104,37 @@ class YoutubeService {
     ];
 
     int botBlocks = 0;
-    for (final c in fastClients) {
-      final res = await runClient(c);
-      if (res.formats.isNotEmpty) {
-        return (formats: res.formats, hitBotBlock: false);
+    int reachableAttempts = 0;
+    for (final fam in playerClientFamilyOrder(_preferredYtFamily)) {
+      final famClient = fam == InternetAddressType.IPv6
+          ? _ipv6Client
+          : _ipv4Client;
+      for (final c in fastClients) {
+        final res = await runClient(c, client: famClient);
+        if (res.formats.isNotEmpty) {
+          _preferredYtFamily = fam;
+          return (formats: res.formats, hitBotBlock: false);
+        }
+        if (res.networkError) {
+          // Skip second client on an unreachable address family (e.g. IPv4-only Wi-Fi).
+          break;
+        }
+        reachableAttempts++;
+        if (res.botBlocked) botBlocks++;
       }
-      if (res.botBlocked) botBlocks++;
     }
 
-    // If both cookie-free clients returned LOGIN_REQUIRED/bot check, skip the
-    // watch-page retry so callers can fail over immediately to JioSaavn.
-    if (botBlocks >= fastClients.length) {
+    // If every reachable cookie-free client across IPv4 and IPv6 returned
+    // LOGIN_REQUIRED/bot check, fail over immediately to JioSaavn.
+    if (reachableAttempts > 0 && botBlocks >= reachableAttempts) {
       return (formats: const <_DirectFormat>[], hitBotBlock: true);
     }
 
     // 2. Fallback once to VISIONOS with watch-page session for non-bot misses.
     final session = await _ensureWatchSession(cleanId);
+    final visionClient = _preferredYtFamily == InternetAddressType.IPv6
+        ? _ipv6Client
+        : _probeClient;
     final visionRes = await runClient({
       'ua': safariClientUserAgent,
       'headers': <String, String>{
@@ -1144,7 +1174,7 @@ class YoutubeService {
         'contentCheckOk': true,
         'racyCheckOk': true,
       },
-    });
+    }, client: visionClient);
     if (visionRes.formats.isNotEmpty) {
       return (formats: visionRes.formats, hitBotBlock: false);
     }
@@ -2024,6 +2054,8 @@ class YoutubeService {
 
   void dispose() {
     _probeClient.close(force: true);
+    _ipv4Client.close(force: true);
+    _ipv6Client.close(force: true);
     _http.close();
     _yt.close();
   }

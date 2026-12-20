@@ -1045,4 +1045,38 @@ void main() {
       isFalse,
     );
   });
+
+  test('LocalAudioProxy.addressFamilyForSignedUrl and YoutubeService.playerClientFamilyOrder handle IPv4/IPv6 dual-stack URLs', () {
+    expect(
+      LocalAudioProxy.addressFamilyForSignedUrl(
+        'https://rr2---sn-foo.googlevideo.com/videoplayback?ip=2a09%3Abac1%3A4300%3Af8%3A%3A29e%3A5b&itag=140',
+      ),
+      InternetAddressType.IPv6,
+    );
+    expect(
+      LocalAudioProxy.addressFamilyForSignedUrl(
+        'https://rr2---sn-foo.googlevideo.com/videoplayback?ip=142.251.72.162&itag=140',
+      ),
+      InternetAddressType.IPv4,
+    );
+    expect(
+      LocalAudioProxy.addressFamilyForSignedUrl(
+        'https://www.youtube.com/youtubei/v1/player?prettyPrint=false',
+      ),
+      isNull,
+    );
+
+    expect(
+      YoutubeService.playerClientFamilyOrder(null),
+      [InternetAddressType.IPv4, InternetAddressType.IPv6],
+    );
+    expect(
+      YoutubeService.playerClientFamilyOrder(InternetAddressType.IPv4),
+      [InternetAddressType.IPv4, InternetAddressType.IPv6],
+    );
+    expect(
+      YoutubeService.playerClientFamilyOrder(InternetAddressType.IPv6),
+      [InternetAddressType.IPv6, InternetAddressType.IPv4],
+    );
+  });
 }

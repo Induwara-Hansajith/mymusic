@@ -13,7 +13,7 @@ class LocalAudioProxy {
   factory LocalAudioProxy() => _instance;
   LocalAudioProxy._internal() {
     _client.connectionTimeout = const Duration(seconds: 6);
-    _client.connectionFactory = connectPreferringIpv4;
+    _client.connectionFactory = connectMatchingUrlFamily;
   }
 
   static const int _chunkSize = 512 * 1024;
@@ -31,40 +31,150 @@ class LocalAudioProxy {
   final Map<String, _ProxyTarget> _targets = {};
   final Random _rng = Random();
 
-  static Future<ConnectionTask<Socket>> connectPreferringIpv4(
+  /// Returns the IP address family embedded in a signed `googlevideo.com` URL's
+  /// `ip=` query parameter (`IPv4`, `IPv6`, or `null` if absent).
+  static InternetAddressType? addressFamilyForSignedUrl(String url) {
+    final rawIp = Uri.tryParse(url)?.queryParameters['ip']?.trim() ?? '';
+    if (rawIp.isEmpty) return null;
+    if (rawIp.contains(':')) return InternetAddressType.IPv6;
+    if (RegExp(r'^\d{1,3}(?:\.\d{1,3}){3}$').hasMatch(rawIp)) {
+      return InternetAddressType.IPv4;
+    }
+    return null;
+  }
+
+  /// Connects using [preferredFamily] first (falling back to the alternate
+  /// family when [fallbackToOtherFamily] is true).
+  static Future<ConnectionTask<Socket>> connectWithFamily(
     Uri uri,
     String? proxyHost,
-    int? proxyPort,
-  ) async {
+    int? proxyPort, {
+    InternetAddressType? preferredFamily,
+    bool fallbackToOtherFamily = true,
+  }) async {
     final port = uri.port;
-    final targetHost = (proxyHost != null && proxyHost.isNotEmpty) ? proxyHost : uri.host;
-    final targetPort = (proxyHost != null && proxyHost.isNotEmpty) ? (proxyPort ?? port) : port;
+    final targetHost =
+        (proxyHost != null && proxyHost.isNotEmpty) ? proxyHost : uri.host;
+    final targetPort =
+        (proxyHost != null && proxyHost.isNotEmpty) ? (proxyPort ?? port) : port;
+    final isHttpsDirect =
+        uri.scheme == 'https' && (proxyHost == null || proxyHost.isEmpty);
+    final isLiteralOrLocal =
+        InternetAddress.tryParse(targetHost) != null || targetHost == 'localhost';
 
-    InternetAddress? ipv4;
-    if (InternetAddress.tryParse(targetHost) == null && targetHost != 'localhost') {
-      try {
-        final addrs = await InternetAddress.lookup(
-          targetHost,
-          type: InternetAddressType.IPv4,
-        ).timeout(const Duration(seconds: 3));
-        if (addrs.isNotEmpty) ipv4 = addrs.first;
-      } catch (_) {}
+    if (preferredFamily == null || isLiteralOrLocal) {
+      if (isHttpsDirect) {
+        Socket? raw;
+        final future = () async {
+          raw = await Socket.connect(
+            targetHost,
+            targetPort,
+            timeout: const Duration(seconds: 5),
+          );
+          return SecureSocket.secure(raw!, host: uri.host);
+        }();
+        return ConnectionTask.fromSocket(future, () => raw?.destroy());
+      }
+      return Socket.startConnect(targetHost, targetPort);
     }
 
-    if (uri.scheme == 'https' && (proxyHost == null || proxyHost.isEmpty)) {
+    final families = <InternetAddressType>[
+      preferredFamily,
+      if (fallbackToOtherFamily)
+        preferredFamily == InternetAddressType.IPv6
+            ? InternetAddressType.IPv4
+            : InternetAddressType.IPv6,
+    ];
+
+    Future<InternetAddress?> lookupFamily(InternetAddressType fam) async {
+      try {
+        final addrs = await InternetAddress.lookup(targetHost, type: fam)
+            .timeout(const Duration(seconds: 2));
+        if (addrs.isNotEmpty) return addrs.first;
+      } catch (_) {}
+      return null;
+    }
+
+    if (isHttpsDirect || fallbackToOtherFamily) {
       Socket? raw;
       final future = () async {
-        raw = await Socket.connect(
-          ipv4 ?? targetHost,
-          targetPort,
-          timeout: const Duration(seconds: 5),
-        );
-        return SecureSocket.secure(raw!, host: uri.host);
+        Object? lastErr;
+        for (final fam in families) {
+          final addr = await lookupFamily(fam);
+          if (addr == null) continue;
+          try {
+            raw = await Socket.connect(
+              addr,
+              targetPort,
+              timeout: const Duration(seconds: 5),
+            );
+            return isHttpsDirect
+                ? await SecureSocket.secure(raw!, host: uri.host)
+                : raw!;
+          } catch (e) {
+            raw?.destroy();
+            raw = null;
+            lastErr = e;
+          }
+        }
+        if (fallbackToOtherFamily) {
+          raw = await Socket.connect(
+            targetHost,
+            targetPort,
+            timeout: const Duration(seconds: 5),
+          );
+          return isHttpsDirect
+              ? await SecureSocket.secure(raw!, host: uri.host)
+              : raw!;
+        }
+        throw lastErr ??
+            SocketException(
+              'No reachable ${preferredFamily.name} address for $targetHost',
+            );
       }();
       return ConnectionTask.fromSocket(future, () => raw?.destroy());
     }
 
-    return Socket.startConnect(ipv4 ?? targetHost, targetPort);
+    final addr = await lookupFamily(preferredFamily);
+    if (addr == null) {
+      throw SocketException(
+        'No reachable ${preferredFamily.name} address for $targetHost',
+      );
+    }
+    return Socket.startConnect(addr, targetPort);
+  }
+
+  /// Matches the address family of a signed stream URL (`ip=`), falling back
+  /// to the other family if DNS or socket connect fails.
+  static Future<ConnectionTask<Socket>> connectMatchingUrlFamily(
+    Uri uri,
+    String? proxyHost,
+    int? proxyPort,
+  ) {
+    return connectWithFamily(
+      uri,
+      proxyHost,
+      proxyPort,
+      preferredFamily: addressFamilyForSignedUrl(uri.toString()),
+      fallbackToOtherFamily: true,
+    );
+  }
+
+  /// Backwards-compatible entry point used by pre-cache downloads; honors
+  /// signed IPv6 stream URLs instead of forcing IPv4 on them.
+  static Future<ConnectionTask<Socket>> connectPreferringIpv4(
+    Uri uri,
+    String? proxyHost,
+    int? proxyPort,
+  ) {
+    return connectWithFamily(
+      uri,
+      proxyHost,
+      proxyPort,
+      preferredFamily:
+          addressFamilyForSignedUrl(uri.toString()) ?? InternetAddressType.IPv4,
+      fallbackToOtherFamily: true,
+    );
   }
 
   static String _userAgentForUrl(String rawUrl) {
