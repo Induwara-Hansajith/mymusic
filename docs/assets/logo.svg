@@ -1,0 +1,136 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024" role="img" aria-label="My Music logo">
+  <defs>
+    <!-- Squircle dark obsidian surface -->
+    <radialGradient id="mm-bg" cx="50%" cy="38%" r="74%">
+      <stop offset="0%" stop-color="#221938" />
+      <stop offset="48%" stop-color="#110e1f" />
+      <stop offset="100%" stop-color="#07060d" />
+    </radialGradient>
+
+    <!-- Soft ambient neon halo behind the note mark -->
+    <radialGradient id="mm-halo-pink" cx="42%" cy="62%" r="36%">
+      <stop offset="0%" stop-color="#f2529c" stop-opacity="0.46" />
+      <stop offset="55%" stop-color="#9d5df5" stop-opacity="0.18" />
+      <stop offset="100%" stop-color="#000000" stop-opacity="0" />
+    </radialGradient>
+    <radialGradient id="mm-halo-cyan" cx="62%" cy="52%" r="34%">
+      <stop offset="0%" stop-color="#1cd8f3" stop-opacity="0.34" />
+      <stop offset="60%" stop-color="#6b4ce6" stop-opacity="0.10" />
+      <stop offset="100%" stop-color="#000000" stop-opacity="0" />
+    </radialGradient>
+
+    <!-- Crisp subtle glass edge border -->
+    <linearGradient id="mm-rim" x1="120" y1="60" x2="904" y2="964" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.34" />
+      <stop offset="32%" stop-color="#9d5df5" stop-opacity="0.28" />
+      <stop offset="70%" stop-color="#f2529c" stop-opacity="0.22" />
+      <stop offset="100%" stop-color="#1cd8f3" stop-opacity="0.40" />
+    </linearGradient>
+
+    <!-- Soft top glass reflection -->
+    <linearGradient id="mm-sheen" x1="512" y1="48" x2="512" y2="380" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.14" />
+      <stop offset="60%" stop-color="#ffffff" stop-opacity="0.03" />
+      <stop offset="100%" stop-color="#ffffff" stop-opacity="0" />
+    </linearGradient>
+    <linearGradient id="mm-arc-fade" x1="168" y1="188" x2="856" y2="188" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0" />
+      <stop offset="22%" stop-color="#ffffff" stop-opacity="0.16" />
+      <stop offset="50%" stop-color="#ffffff" stop-opacity="0.22" />
+      <stop offset="78%" stop-color="#ffffff" stop-opacity="0.16" />
+      <stop offset="100%" stop-color="#ffffff" stop-opacity="0" />
+    </linearGradient>
+
+    <!-- Brand mark gradients -->
+    <linearGradient id="mm-mark-left" x1="180" y1="740" x2="540" y2="280" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#9d5df5" />
+      <stop offset="55%" stop-color="#d946b8" />
+      <stop offset="100%" stop-color="#f2529c" />
+    </linearGradient>
+    <linearGradient id="mm-mark-right" x1="520" y1="700" x2="866" y2="300" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#f2529c" />
+      <stop offset="48%" stop-color="#5b9df8" />
+      <stop offset="100%" stop-color="#1cd8f3" />
+    </linearGradient>
+    <linearGradient id="mm-beam-top" x1="435" y1="350" x2="650" y2="290" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#c05cf7" />
+      <stop offset="45%" stop-color="#f2529c" />
+      <stop offset="100%" stop-color="#30c8f5" />
+    </linearGradient>
+    <linearGradient id="mm-beam-bottom" x1="435" y1="430" x2="650" y2="370" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#9d5df5" />
+      <stop offset="52%" stop-color="#c056e8" />
+      <stop offset="100%" stop-color="#1cd8f3" />
+    </linearGradient>
+    <linearGradient id="mm-head-l" x1="320" y1="740" x2="460" y2="600" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#e83f8f" />
+      <stop offset="55%" stop-color="#f46aa8" />
+      <stop offset="100%" stop-color="#ff99cc" />
+    </linearGradient>
+    <linearGradient id="mm-head-r" x1="520" y1="690" x2="660" y2="550" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#0ea5e9" />
+      <stop offset="55%" stop-color="#1cd8f3" />
+      <stop offset="100%" stop-color="#8ff3ff" />
+    </linearGradient>
+
+    <clipPath id="mm-squircle">
+      <rect x="44" y="44" width="936" height="936" rx="228" ry="228" />
+    </clipPath>
+
+    <filter id="mm-soft-glow" x="-30%" y="-30%" width="160%" height="160%">
+      <feGaussianBlur stdDeviation="20" result="blur" />
+      <feMerge>
+        <feMergeNode in="blur" />
+        <feMergeNode in="SourceGraphic" />
+      </feMerge>
+    </filter>
+  </defs>
+
+  <!-- Rounded squircle container -->
+  <g clip-path="url(#mm-squircle)">
+    <rect x="44" y="44" width="936" height="936" fill="url(#mm-bg)" />
+    <rect x="44" y="44" width="936" height="936" fill="url(#mm-halo-pink)" />
+    <rect x="44" y="44" width="936" height="936" fill="url(#mm-halo-cyan)" />
+    <!-- Subtle top glass dome reflection -->
+    <ellipse cx="512" cy="86" rx="520" ry="260" fill="url(#mm-sheen)" />
+    <!-- Subtle crisp inner top arc highlight -->
+    <path d="M168 188 Q512 96 856 188" fill="none" stroke="url(#mm-arc-fade)" stroke-width="4.5" stroke-linecap="round" />
+  </g>
+
+  <!-- Subtle outer rim stroke for razor-sharp edge on dark or light backgrounds -->
+  <rect x="46" y="46" width="932" height="932" rx="226" ry="226" fill="none" stroke="url(#mm-rim)" stroke-width="5" />
+
+  <!-- Centered My Music logo mark (double beamed note + symmetrical equalizer bars) -->
+  <g transform="translate(512 512) scale(0.96) translate(-523 -505)" stroke-linecap="round" stroke-linejoin="round" fill="none">
+    <!-- Subtle underglow layer -->
+    <g opacity="0.45" filter="url(#mm-soft-glow)">
+      <path d="M446 668V334" stroke="#c05cf7" stroke-width="56" />
+      <path d="M648 618V278" stroke="#1cd8f3" stroke-width="56" />
+      <path d="M446 346L648 292" stroke="#f2529c" stroke-width="56" />
+      <circle cx="392" cy="674" r="68" fill="#f2529c" />
+      <circle cx="594" cy="624" r="68" fill="#1cd8f3" />
+    </g>
+
+    <!-- Symmetrical flanking equalizer bars -->
+    <path d="M180 572V452" stroke="#9d5df5" stroke-width="46" />
+    <path d="M258 634V390" stroke="#b55ee8" stroke-width="46" />
+    <path d="M336 734V346" stroke="url(#mm-mark-left)" stroke-width="46" />
+    <path d="M710 734V346" stroke="url(#mm-mark-right)" stroke-width="46" />
+    <path d="M788 634V390" stroke="#2fb8f5" stroke-width="46" />
+    <path d="M866 572V452" stroke="#1cd8f3" stroke-width="46" />
+
+    <!-- Double note stems -->
+    <path d="M446 668V334" stroke="url(#mm-mark-left)" stroke-width="50" />
+    <path d="M648 618V278" stroke="#1cd8f3" stroke-width="50" />
+
+    <!-- Double slanted beams -->
+    <path d="M446 346L648 292" stroke="url(#mm-beam-top)" stroke-width="54" />
+    <path d="M446 426L648 372" stroke="url(#mm-beam-bottom)" stroke-width="54" />
+
+    <!-- Noteheads with subtle specular dots -->
+    <circle cx="392" cy="674" r="68" fill="url(#mm-head-l)" />
+    <circle cx="370" cy="650" r="17" fill="#ffffff" fill-opacity="0.46" />
+    <circle cx="594" cy="624" r="68" fill="url(#mm-head-r)" />
+    <circle cx="572" cy="600" r="17" fill="#ffffff" fill-opacity="0.46" />
+  </g>
+</svg>

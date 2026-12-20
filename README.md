@@ -17,17 +17,46 @@
   </p>
 
   <p>
+    <a href="#screenshots">Screenshots</a> &bull;
+    <a href="#brand-logo">Logo</a> &bull;
     <a href="#install-and-download">Downloads</a> &bull;
     <a href="#features">Features</a> &bull;
+    <a href="#references-and-credits">References</a> &bull;
     <a href="#architecture">Architecture</a> &bull;
     <a href="#certificates-and-verification">Certificates</a> &bull;
     <a href="mobile/README.md">Android App</a> &bull;
-    <a href="REFERENCES.md">References</a> &bull;
     <a href="CHANGELOG.md">Changelog</a>
   </p>
 </div>
 
 **My Music** is a cross-platform music player for Windows, Linux, and Android powered by YouTube Music, synced lyrics from LRCLIB, dual-deck AutoMix, 8D spatial audio DSP, adaptive Next 5/10 pre-caching, and Supabase cloud sync.
+
+## Brand logo
+
+<div align="center">
+  <a href="docs/assets/logo.svg">
+    <img src="docs/assets/logo.png" alt="My Music logo" width="160" height="160" />
+  </a>
+  <p>
+    <a href="docs/assets/logo.svg">Vector logo (<code>logo.svg</code>)</a> &bull;
+    <a href="docs/assets/logo.png">High-res PNG (<code>1024&times;1024</code>)</a> &bull;
+    <a href="docs/assets/banner.png">Repository banner (<code>1600&times;480</code>)</a>
+  </p>
+</div>
+
+## Screenshots
+
+Captured from the Desktop Electron app (`v1.5.0-beta.1`) using a clean signed-out profile with live public catalog data.
+
+| Home (adaptive Liquid Glass theme & hero banner) | New & Discover (mood chips & shelves) |
+| --- | --- |
+| <img src="docs/assets/screenshots/desktop-home.png" alt="My Music Desktop Home screen" width="100%" /> | <img src="docs/assets/screenshots/desktop-new.png" alt="My Music Desktop New and Discover screen" width="100%" /> |
+
+| Search (multi-type results & floating play bar) | Mstudio (8D Spatial Orbit, EQ & AutoMix) |
+| --- | --- |
+| <img src="docs/assets/screenshots/desktop-search.png" alt="My Music Desktop Search results screen" width="100%" /> | <img src="docs/assets/screenshots/desktop-mstudio.png" alt="My Music Desktop Mstudio 8D and AutoMix console" width="100%" /> |
+
+> Android screenshots from [`mobile/`](mobile/README.md) are not included yet because no physical Android device or emulator was attached when these captures were generated.
 
 ## Features
 
@@ -47,7 +76,7 @@
 ## Install and download
 
 - **Stable release (recommended for everyday use):** [GitHub Releases (`v1.4.1`)](https://github.com/Induwara-Hansajith/mymusic/releases/tag/v1.4.1) with cryptographic hashes in `SHA256SUMS.txt`.
-- **Beta pre-release (preview):** [v1.5.0-beta.1](https://github.com/Induwara-Hansajith/mymusic/releases/tag/v1.5.0-beta.1) (PieStream Liquid Glass shell, Floating Click-Through Game HUD, `Music / Offline` filter, offline Sinhala/Tamil/Hindi Romanizer, outline-free Indic lyrics, dynamic contrast ink theming, Apple-style Mobile dock + `New` tab, and single-fire 50% AutoMix handoff):
+- **Beta pre-release (preview):** [v1.5.0-beta.1](https://github.com/Induwara-Hansajith/mymusic/releases/tag/v1.5.0-beta.1) (Desktop Liquid Glass shell, Floating Click-Through Game HUD, `Music / Offline` filter, offline Sinhala/Tamil/Hindi Romanizer, outline-free Indic lyrics, dynamic contrast ink theming, Apple-style Mobile dock + `New` tab, and Mobile build `156` adding region-based suggestions, smooth randomized hero slideshow, **You may also like** long-press menu, **Play Next**/AutoMix skip fixes, Search play bar layering fix, dual-stack IPv4/IPv6 YouTube resolution, candidate proxying, and JioSaavn priority):
   - **Windows:** `My.Music.Setup.1.5.0-beta.1.exe` (auto-updates on the beta channel via `beta.yml`/`latest.yml`), `My.Music.Portable.1.5.0-beta.1.exe`, `My.Music-1.5.0-beta.1-win.zip`
   - **Linux:** `curl -fsSL https://github.com/Induwara-Hansajith/mymusic/releases/download/v1.5.0-beta.1/install.sh | bash -s -- --beta` (`My.Music.1.5.0-beta.1.tar.gz`, `My.Music.1.5.0-beta.1.deb`)
   - **Android:** [My.Music.Mobile.1.5.0-beta.1.full.apk](https://github.com/Induwara-Hansajith/mymusic/releases/download/v1.5.0-beta.1/My.Music.Mobile.1.5.0-beta.1.full.apk)
@@ -94,7 +123,24 @@ flowchart LR
   UI --> Sync["Supabase Auth and user_libraries RLS"]
 ```
 
-For full library versions, upstream endpoints, and protocol citations, read [REFERENCES.md](REFERENCES.md).
+For full library versions, upstream endpoints, DSP math, UI inspirations, and protocol citations, see [References and credits](#references-and-credits) below and [REFERENCES.md](REFERENCES.md).
+
+## References and credits
+
+My Music builds on open-source runtimes, public APIs, audio/network standards, and design inspirations from the following projects and services:
+
+| Category | Key references |
+| --- | --- |
+| **Core runtimes & playback** | [Electron](https://www.electronjs.org/docs/latest/), [Flutter](https://flutter.dev/), [just_audio](https://pub.dev/packages/just_audio) (with local `AndroidLoadControl` / `C.WAKE_MODE_NETWORK` override), [audio_service](https://pub.dev/packages/audio_service), [audio_session](https://pub.dev/packages/audio_session), [W3C Web Audio API](https://www.w3.org/TR/webaudio/) |
+| **Catalog, streams & lyrics** | [YouTube.js (`youtubei.js`)](https://github.com/LuanRT/YouTube.js), [yt-dlp](https://github.com/yt-dlp/yt-dlp), [youtube_explode_dart](https://pub.dev/packages/youtube_explode_dart), [LRCLIB](https://lrclib.net/docs), JioSaavn (`dart_des` FIPS 46-3 DES-ECB decryption), Google Suggest & Translate |
+| **Sync, presence & updates** | [Supabase](https://supabase.com/docs/guides/database/postgres/row-level-security) (`supabase_flutter`, Auth PKCE & PostgreSQL RLS), [@xhayper/discord-rpc](https://github.com/xhayper/discord-rpc), [electron-builder](https://www.electron.build/), [electron-updater](https://www.electron.build/auto-update), [GitHub Releases API](https://docs.github.com/en/rest/releases/releases) |
+| **Standards & networking** | HTTP `Range` resume ([RFC 9110 §14](https://www.rfc-editor.org/rfc/rfc9110#section-14)), OAuth 2.0 PKCE ([RFC 7636](https://datatracker.ietf.org/doc/html/rfc7636)), DNS-over-HTTPS via `1.1.1.1` / `8.8.8.8` ([RFC 8484](https://datatracker.ietf.org/doc/html/rfc8484)), SemVer 2.0.0 pre-release ordering, WCAG relative luminance contrast |
+| **Media & design assets** | [cached_network_image](https://pub.dev/packages/cached_network_image), [Unsplash](https://unsplash.com/) (optional preset wallpapers), [Hidara](https://github.com/Induwara-Hansajith/mymusic/blob/main/CHANGELOG.md)-inspired self-drawing startup splash & sonar pings, PieStream-inspired Liquid Glass shell, and Apple Music-style 3-tab mobile dock + `New` tab |
+| **Legacy Android (`android/`)** | Kotlin, Jetpack Compose, AndroidX Media3, Room, and NewPipe Extractor (`v1.1.8` archive) |
+
+See [REFERENCES.md](REFERENCES.md) for exact dependency versions, module mappings, DSP formulas, and endpoint details.
+
+> **Disclaimer:** My Music is an independent open-source project and is not affiliated with, endorsed by, or sponsored by YouTube, Google, Spotify, JioSaavn, Discord, Supabase, Apple, or Unsplash. All trademarks and media remain the property of their respective owners.
 
 ## Certificates and verification
 
@@ -158,7 +204,7 @@ npm run check
 # Live YouTube Music / stream / search / lyrics smoke test
 npm run smoke
 
-# Desktop unit test suites (18 files, 70 tests)
+# Desktop unit test suites (18 files, 71 tests; test-yt-dlp-path.mjs expects dist/linux-unpacked when checking packaged Linux paths)
 node --test test/test-auth-sync.mjs test/test-automix.mjs test/test-autoplay.mjs test/test-background-updater.mjs test/test-bandwidth-precache.mjs test/test-cover-quality.mjs test/test-discord-presence.mjs test/test-dynamic-lyrics.mjs test/test-loading-splash.mjs test/test-lyrics-styles.mjs test/test-playback-survival.mjs test/test-search-pagination.mjs test/test-smooth-bass.mjs test/test-sonara-engine.mjs test/test-top-artists.mjs test/test-track-change-lyrics.mjs test/test-updater-semver.mjs test/test-yt-dlp-path.mjs
 
 # Desktop downloader, CSV importer, and 10-band EQ checks
@@ -195,16 +241,16 @@ flutter build apk --release
 mymusic/
 ├── bin/                        # Bundled yt-dlp stream resolver binaries (Windows and Linux)
 ├── build/                      # App icons (icon.ico, icon.png) and git-ignored signing files
-├── docs/assets/                # Repository visual assets (banner.png)
-├── mobile/                     # Active Flutter Android app (v1.3.x releases)
+├── docs/assets/                # Brand assets (logo.svg, logo.png, banner.png) and desktop screenshots/
+├── mobile/                     # Active Flutter Android app (v1.4.1 stable, v1.5.0-beta.1+156)
 ├── android/                    # Earlier Kotlin / Jetpack Compose Android app (v1.1.8)
 ├── scripts/                    # Installers (install.sh), signing helpers, and packagers
 ├── sql/                        # Supabase user_libraries PostgreSQL schema and RLS policies
 ├── src/
-│   ├── main.js                 # Electron main process, loopback proxy, IPC handlers, auto-updaters
+│   ├── main.js                 # Electron main process, loopback proxy, Game HUD window, IPC, auto-updaters
 │   ├── preload.js              # Allowlisted contextBridge IPC channel and event gates
-│   ├── lib/                    # ytm.js, saavn.js, precache.js, downloader.js, importer.js, auth-sync.js, store.js
-│   └── renderer/               # App shell (CSP), styles, AutoMix, Cosmic Engine, Live DJ Studio 8D
+│   ├── lib/                    # ytm.js, saavn.js, precache.js, downloader.js, importer.js, auth-sync.js, autoplay.js, romanizer.js, discord-presence.js, semver.js, store.js
+│   └── renderer/               # App shell (CSP), HUD overlay, AutoMix, Dynamic Lyrics Studio v5, Cosmic Engine, Live DJ Studio 8D
 └── test/                       # Unit suites (test-*.mjs), live smoke test (smoke.mjs), E2E suite (e2e-live.mjs)
 ```
 
@@ -213,7 +259,8 @@ mymusic/
 | Document | Contents |
 | --- | --- |
 | [SECURITY.md](SECURITY.md) | Code-signing certificates, `SHA256SUMS.txt` verification, Electron CSP/IPC boundaries, and vulnerability reporting |
-| [REFERENCES.md](REFERENCES.md) | Complete catalog of npm/Flutter dependencies, upstream APIs, RFC standards, and DSP algorithms |
+| [REFERENCES.md](REFERENCES.md) | Complete catalog of npm/Flutter dependencies, upstream APIs, RFC standards, DSP algorithms, and UI inspirations |
+| [docs/assets/](docs/assets/) | Vector and PNG brand logo (`logo.svg`, `logo.png`), refreshed banner (`banner.png`), and desktop screenshots |
 | [CHANGELOG.md](CHANGELOG.md) | Release history from `v1.1.8` through `v1.5.0-beta.1` |
 | [CONTRIBUTING.md](CONTRIBUTING.md) | Setup steps, test commands, and dot-delimited release naming conventions |
 | [mobile/README.md](mobile/README.md) | Flutter Android architecture, notification visualizers, load control, and APK builds |
