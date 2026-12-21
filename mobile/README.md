@@ -1,6 +1,6 @@
 # My Music Mobile (Flutter Android)
 
-My Music Mobile is the active Android application for My Music (`com.induw.mymusic`), distributed alongside desktop releases (`v1.5.0`, build `157`) as `My.Music.Mobile.<version>.full.apk`. It requires Android 7.0 (API 24) or newer (`targetSdk 35`, `compileSdk 36`).
+My Music Mobile is the active Android application for My Music (`com.induw.mymusic`), distributed alongside desktop releases (`v1.5.1`, build `158`) as `My.Music.Mobile.<version>.full.apk`. It requires Android 7.0 (API 24) or newer (`targetSdk 35`, `compileSdk 36`).
 
 ## Features and audio architecture
 
@@ -30,8 +30,8 @@ mobile/
 │   ├── services/               # AudioPlayerService, LocalAudioProxy, AudioPreCacheService, NetworkQualityService, AuthSyncService, AppUpdateService
 │   └── ui/                     # Screens (Home, Search, Library, Equalizer, Settings, Wrapped) and widgets (NowPlayingSheet, MiniPlayer)
 ├── packages/just_audio/        # Local just_audio override for AndroidLoadControl support
-├── pubspec.yaml                # Flutter dependencies (current release 1.5.0+157)
-└── test/                       # Auth loopback, playback resolution/fixes, background survival, search overlay, animation, redesign, and widget tests (8 files, 78 cases)
+├── pubspec.yaml                # Flutter dependencies (current release 1.5.1+158)
+└── test/                       # Auth loopback, playback resolution/fixes, background survival, search overlay, animation, redesign, and widget tests (8 files, 80 cases)
 ```
 
 ## Development, testing, and release builds
@@ -45,7 +45,7 @@ flutter pub get
 # Static analysis (must exit with 0 errors and 0 warnings)
 flutter analyze --no-pub --no-fatal-infos lib test
 
-# Run all 78 unit and widget tests (8 files)
+# Run all 80 unit and widget tests (8 files)
 flutter test
 
 # Build signed release APK (output: build/app/outputs/flutter-apk/app-release.apk)

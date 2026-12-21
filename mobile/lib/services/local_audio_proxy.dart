@@ -533,48 +533,64 @@ class LocalAudioProxy {
 
     final sw = Stopwatch()..start();
     int servedBytes = 0;
-
     int cursor = start;
-    await for (final chunk in firstUp.timeout(const Duration(seconds: 15))) {
-      req.response.add(chunk);
-      servedBytes += chunk.length;
-      cursor += chunk.length;
-    }
-    await req.response.flush();
-    if (cursor <= firstSliceEnd) {
-      cursor = firstSliceEnd + 1;
+    bool clientDisconnected = false;
+
+    Future<bool> writeChunk(List<int> chunk) async {
+      try {
+        req.response.add(chunk);
+        servedBytes += chunk.length;
+        cursor += chunk.length;
+        return true;
+      } catch (_) {
+        clientDisconnected = true;
+        return false;
+      }
     }
 
+    Future<void> abortTruncated() async {
+      try {
+        final sock = await req.response.detachSocket(writeHeaders: false);
+        sock.destroy();
+      } catch (_) {
+        try {
+          await req.response.close();
+        } catch (_) {}
+      }
+    }
+
+    try {
+      await for (final chunk in firstUp.timeout(const Duration(seconds: 15))) {
+        if (!await writeChunk(chunk)) break;
+      }
+      if (!clientDisconnected) {
+        await req.response.flush();
+      }
+    } catch (_) {
+      // Resume from exact [cursor] below instead of skipping unread bytes.
+    }
+    if (clientDisconnected) return;
+
+    int stalledSlices = 0;
     while (cursor <= end) {
       final sliceEnd = (cursor + _chunkSize - 1).clamp(cursor, end);
       final up = await _openSliceWithRetry(target.url, cursor, sliceEnd);
       if (up == null) {
         // Destroy socket on unrecoverable mid-stream failure so client detects truncation instead of clean EOF.
-        try {
-          final sock = await req.response.detachSocket(writeHeaders: false);
-          sock.destroy();
-        } catch (_) {
-          try {
-            await req.response.close();
-          } catch (_) {}
-        }
+        await abortTruncated();
         return;
       }
       final sliceSw = Stopwatch()..start();
       int sliceBytes = 0;
       try {
         await for (final chunk in up.timeout(const Duration(seconds: 15))) {
-          req.response.add(chunk);
           sliceBytes += chunk.length;
-          servedBytes += chunk.length;
-          cursor += chunk.length;
+          if (!await writeChunk(chunk)) break;
         }
       } catch (_) {
-        if (sliceBytes == 0) {
-          cursor = sliceEnd + 1;
-        }
-        continue;
+        if (clientDisconnected) return;
       }
+      if (clientDisconnected) return;
       sliceSw.stop();
       if (sliceBytes >= 32 * 1024) {
         NetworkQualityService.instance.recordTransferSample(
@@ -582,8 +598,21 @@ class LocalAudioProxy {
           elapsed: sliceSw.elapsed,
         );
       }
-      await req.response.flush();
-      if (sliceBytes == 0) break;
+      try {
+        await req.response.flush();
+      } catch (_) {
+        return;
+      }
+      if (sliceBytes == 0) {
+        stalledSlices++;
+        if (stalledSlices >= 3) {
+          await abortTruncated();
+          return;
+        }
+        await Future<void>.delayed(Duration(milliseconds: 250 * stalledSlices));
+        continue;
+      }
+      stalledSlices = 0;
     }
     sw.stop();
     if (servedBytes >= 32 * 1024) {
@@ -592,7 +621,9 @@ class LocalAudioProxy {
         elapsed: sw.elapsed,
       );
     }
-    await req.response.close();
+    try {
+      await req.response.close();
+    } catch (_) {}
   }
 }
 

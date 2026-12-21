@@ -1,6 +1,6 @@
 # My Music — Android (Legacy Kotlin/Compose, v1.1.8)
 
-> Note: Active Android releases (`v1.5.0`, `My.Music.Mobile.<version>.full.apk`) are built from [`mobile/`](../mobile/README.md) using Flutter. This directory preserves the earlier `v1.1.8` native Kotlin and Jetpack Compose implementation.
+> Note: Active Android releases (`v1.5.1`, `My.Music.Mobile.<version>.full.apk`) are built from [`mobile/`](../mobile/README.md) using Flutter. This directory preserves the earlier `v1.1.8` native Kotlin and Jetpack Compose implementation.
 
 Native Kotlin / Jetpack Compose player with two distribution flavors:
 

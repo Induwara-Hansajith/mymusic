@@ -1310,7 +1310,7 @@ function getStreamHeaders(rawUrl) {
   };
 }
 
-function probeAudioUrl(rawUrl, timeoutMs = 4000, useRange = true) {
+function probeRangeStatus(rawUrl, rangeHeader, timeoutMs = 4000) {
   return new Promise((resolve) => {
     let settled = false;
     const done = (ok) => {
@@ -1324,7 +1324,7 @@ function probeAudioUrl(rawUrl, timeoutMs = 4000, useRange = true) {
       const mod = parsed.protocol === 'https:' ? https : http;
       const isYt = parsed.hostname.includes('googlevideo.com');
       const headers = {};
-      if (useRange) headers['Range'] = 'bytes=0-1023';
+      if (rangeHeader) headers['Range'] = rangeHeader;
       if (isYt) headers['User-Agent'] = uaForStreamUrl(rawUrl);
       const req = mod.request({
         hostname: parsed.hostname,
@@ -1350,6 +1350,43 @@ function probeAudioUrl(rawUrl, timeoutMs = 4000, useRange = true) {
       done(false);
     }
   });
+}
+
+function probeAudioUrl(rawUrl, timeoutMs = 4000, useRange = true) {
+  return probeRangeStatus(rawUrl, useRange ? 'bytes=0-1023' : null, timeoutMs);
+}
+
+function probePastInitialChunk(rawUrl, timeoutMs = 3500) {
+  try {
+    const parsed = new URL(rawUrl);
+    if (!parsed.hostname.includes('googlevideo.com')) return Promise.resolve(true);
+    const clen = Number(parsed.searchParams.get('clen') || '0');
+    if (clen > 0 && clen <= 1048576) return Promise.resolve(true);
+  } catch {
+    return Promise.resolve(false);
+  }
+  return probeRangeStatus(rawUrl, 'bytes=1048576-1049599', timeoutMs);
+}
+
+function mergeStreamCandidates({ ytUrls = [], ytFullRangeUrls = [], saavnUrls = [] } = {}) {
+  const fullSet = new Set(ytFullRangeUrls);
+  const ytHealthy = [];
+  const ytLimited = [];
+  for (const u of ytUrls) {
+    if (!u) continue;
+    if (fullSet.has(u)) ytHealthy.push(u);
+    else ytLimited.push(u);
+  }
+  const out = [];
+  const pushUnique = (u) => {
+    if (u && !out.includes(u)) out.push(u);
+  };
+  // Prefer verified JioSaavn CDN streams (uncapped 320 kbps), then YouTube URLs
+  // verified past the 1 MB anti-bot cutoff, then remaining YouTube fallbacks.
+  for (const u of saavnUrls) pushUnique(u);
+  for (const u of ytHealthy) pushUnique(u);
+  for (const u of ytLimited) pushUnique(u);
+  return out;
 }
 
 function spawnYtDlpOnce(videoId, extraArgs, fmt) {
@@ -1475,13 +1512,21 @@ async function stream(id, meta = {}) {
     ytErr = e;
   }
 
+  const ytFullRangeUrls = [];
+  if (ytUrls.length) {
+    const checks = await Promise.all(ytUrls.map(async (u) => ({ u, ok: await probePastInitialChunk(u, 3000) })));
+    for (const c of checks) {
+      if (c.ok) ytFullRangeUrls.push(c.u);
+    }
+  }
+
   const saavnCandidates = await saavnPromise;
   const verifiedSaavn = [];
   for (const u of saavnCandidates) {
     if (await probeAudioUrl(u, 3000)) verifiedSaavn.push(u);
   }
 
-  const merged = [...ytUrls, ...verifiedSaavn];
+  const merged = mergeStreamCandidates({ ytUrls, ytFullRangeUrls, saavnUrls: verifiedSaavn });
   if (!merged.length) {
     throw ytErr || new Error('No playable stream resolved');
   }
@@ -1820,4 +1865,4 @@ async function artistThumb(name, artistId) {
   return null;
 }
 
-module.exports = { search, searchMore, parseSearchResponse, finalize, suggestions, home, homeMore, homeRich, exploreFeed, browseEndpoint, homeSuggestions, album, artist, playlist, stream, invalidateStream, isStreamUrlExpiringSoon, lyrics, translate, romanize, radio, trackFromUpNextItem, artistThumb, getYtDlpPath, getYtdlpStrategies, getStreamHeaders };
+module.exports = { search, searchMore, parseSearchResponse, finalize, suggestions, home, homeMore, homeRich, exploreFeed, browseEndpoint, homeSuggestions, album, artist, playlist, stream, invalidateStream, isStreamUrlExpiringSoon, mergeStreamCandidates, lyrics, translate, romanize, radio, trackFromUpNextItem, artistThumb, getYtDlpPath, getYtdlpStrategies, getStreamHeaders };

@@ -1079,4 +1079,142 @@ void main() {
       [InternetAddressType.IPv6, InternetAddressType.IPv4],
     );
   });
+
+  test('LocalAudioProxy._serveBounded resumes from exact cursor when first slice truncates early', () async {
+    final full = List<int>.generate(600 * 1024, (i) => (i * 31) % 251);
+    final rawServer = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
+    final seenRanges = <String>[];
+    int requestNum = 0;
+
+    rawServer.listen((sock) async {
+      final buf = <int>[];
+      await for (final chunk in sock) {
+        buf.addAll(chunk);
+        final reqStr = String.fromCharCodes(buf);
+        if (!reqStr.contains('\r\n\r\n')) continue;
+        requestNum++;
+        final m = RegExp(r'Range:\s*bytes=(\d+)-(\d*)', caseSensitive: false).firstMatch(reqStr)!;
+        final start = int.parse(m.group(1)!);
+        final reqEnd = m.group(2)!.isEmpty ? full.length - 1 : math.min(full.length - 1, int.parse(m.group(2)!));
+        seenRanges.add('$start-$reqEnd');
+        final slice = full.sublist(start, reqEnd + 1);
+        // Drop the very first slice mid-way (after 100 KB) to simulate TCP truncation.
+        if (requestNum == 1 && slice.length > 100 * 1024) {
+          sock.add(
+            'HTTP/1.1 206 Partial Content\r\nContent-Type: audio/mp4\r\nContent-Range: bytes $start-$reqEnd/${full.length}\r\nContent-Length: ${slice.length}\r\nConnection: close\r\n\r\n'
+                .codeUnits,
+          );
+          sock.add(slice.sublist(0, 100 * 1024));
+          await sock.flush();
+          sock.destroy();
+          return;
+        }
+        sock.add(
+          'HTTP/1.1 206 Partial Content\r\nContent-Type: audio/mp4\r\nContent-Range: bytes $start-$reqEnd/${full.length}\r\nContent-Length: ${slice.length}\r\nConnection: close\r\n\r\n'
+              .codeUnits,
+        );
+        sock.add(slice);
+        await sock.flush();
+        await sock.close();
+        return;
+      }
+    });
+
+    final client = HttpClient();
+    try {
+      final pUrl = await LocalAudioProxy().registerBounded(
+        url: 'http://127.0.0.1:${rawServer.port}/short-first-slice',
+        totalBytes: full.length,
+        contentType: 'audio/mp4',
+      );
+      final req = await client.getUrl(Uri.parse(pUrl));
+      final res = await req.close();
+      final bytes = <int>[];
+      await for (final c in res) {
+        bytes.addAll(c);
+      }
+      expect(seenRanges.length, greaterThanOrEqualTo(2));
+      expect(seenRanges[1].startsWith('${100 * 1024}-'), isTrue);
+      expect(bytes.length, full.length);
+      expect(bytes, equals(full));
+    } finally {
+      client.close(force: true);
+      await rawServer.close();
+    }
+  });
+
+  test('YoutubeService.rankVerifiedStreamCandidates and AudioPlayerService recovery helpers prevent restart from 0:00', () {
+    expect(
+      YoutubeService.rankVerifiedStreamCandidates(
+        verified: const ['yt-1mb-cap', 'yt-full', 'yt-other-cap'],
+        fullRangeVerified: const {'yt-full'},
+      ),
+      ['yt-full', 'yt-1mb-cap', 'yt-other-cap'],
+    );
+
+    expect(
+      AudioPlayerService.resolveRecoveryPosition(
+        deckPosition: Duration.zero,
+        lastKnownPosition: const Duration(seconds: 74),
+        sameTrack: true,
+      ),
+      const Duration(seconds: 74),
+    );
+    expect(
+      AudioPlayerService.resolveRecoveryPosition(
+        deckPosition: Duration.zero,
+        lastKnownPosition: const Duration(seconds: 74),
+        sameTrack: false,
+      ),
+      Duration.zero,
+    );
+    expect(
+      AudioPlayerService.resolveRecoveryPosition(
+        deckPosition: const Duration(seconds: 81),
+        lastKnownPosition: const Duration(seconds: 74),
+        sameTrack: true,
+      ),
+      const Duration(seconds: 81),
+    );
+
+    expect(
+      AudioPlayerService.shouldRejectRecoveryReset(
+        isRecovery: true,
+        requestedPosition: const Duration(seconds: 65),
+        actualPosition: Duration.zero,
+      ),
+      isTrue,
+    );
+    expect(
+      AudioPlayerService.shouldRejectRecoveryReset(
+        isRecovery: true,
+        requestedPosition: const Duration(seconds: 65),
+        actualPosition: const Duration(seconds: 64),
+      ),
+      isFalse,
+    );
+    expect(
+      AudioPlayerService.shouldRejectRecoveryReset(
+        isRecovery: false,
+        requestedPosition: const Duration(seconds: 65),
+        actualPosition: Duration.zero,
+      ),
+      isFalse,
+    );
+
+    expect(
+      AudioPlayerService.shouldResetRecoveryCount(
+        currentPosition: const Duration(seconds: 72),
+        recoveryAnchorPosition: const Duration(seconds: 65),
+      ),
+      isFalse,
+    );
+    expect(
+      AudioPlayerService.shouldResetRecoveryCount(
+        currentPosition: const Duration(seconds: 82),
+        recoveryAnchorPosition: const Duration(seconds: 65),
+      ),
+      isTrue,
+    );
+  });
 }

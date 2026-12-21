@@ -75,6 +75,42 @@ class AudioPlayerService {
     return position.inSeconds > 3 && position.inSeconds < duration.inSeconds - 8;
   }
 
+  /// Preserves the last known mid-song timestamp if ExoPlayer transitioned to
+  /// idle (`Duration.zero`) before an error, stall, or EOF listener read it.
+  @visibleForTesting
+  static Duration resolveRecoveryPosition({
+    required Duration deckPosition,
+    required Duration lastKnownPosition,
+    required bool sameTrack,
+  }) {
+    if (deckPosition.inSeconds >= 3) return deckPosition;
+    if (sameTrack && lastKnownPosition.inSeconds >= 3) return lastKnownPosition;
+    return deckPosition;
+  }
+
+  /// Rejects a recovered candidate stream that ignored `initialPosition` and
+  /// snapped back to the beginning of the song.
+  @visibleForTesting
+  static bool shouldRejectRecoveryReset({
+    required bool isRecovery,
+    required Duration? requestedPosition,
+    required Duration actualPosition,
+  }) {
+    if (!isRecovery || requestedPosition == null) return false;
+    return requestedPosition.inSeconds >= 5 && actualPosition.inSeconds < 2;
+  }
+
+  /// Allows recovery retries to reset only after sustained forward progress
+  /// past the recovered point, avoiding infinite loops on a 1 MB cutoff.
+  @visibleForTesting
+  static bool shouldResetRecoveryCount({
+    required Duration currentPosition,
+    required Duration? recoveryAnchorPosition,
+  }) {
+    if (recoveryAnchorPosition == null) return false;
+    return (currentPosition - recoveryAnchorPosition).inSeconds >= 15;
+  }
+
   /// Never trigger a premature fade-out fallback while the active song is still
   /// playing cleanly and the standby deck has not finished buffering.
   @visibleForTesting
@@ -321,6 +357,9 @@ class AudioPlayerService {
   int _midTrackRecoveryCount = 0;
   String? _recoveringTrackId;
   bool _isRecoveringPlayback = false;
+  String? _lastKnownTrackId;
+  Duration _lastKnownTrackPosition = Duration.zero;
+  Duration? _recoveryAnchorPosition;
   bool _autoAdvancePending = false;
   bool _isAppForeground = true;
   Timer? _playbackHeartbeatTimer;
@@ -565,7 +604,12 @@ class AudioPlayerService {
                 return;
               }
               if (_player.processingState == ProcessingState.buffering) {
-                _recoverMidTrackPlayback(deck.position, reason: 'Hung mid-track buffer');
+                final resumePos = resolveRecoveryPosition(
+                  deckPosition: deck.position,
+                  lastKnownPosition: _lastKnownTrackPosition,
+                  sameTrack: _lastKnownTrackId == _currentTrack?.id,
+                );
+                _recoverMidTrackPlayback(resumePos, reason: 'Hung mid-track buffer');
               }
             });
           }
@@ -599,7 +643,11 @@ class AudioPlayerService {
         if (state.processingState == ProcessingState.completed && !_isMixing) {
           _bufferingStallWatch?.cancel();
           _bufferingStallWatch = null;
-          final pos = deck.position;
+          final pos = resolveRecoveryPosition(
+            deckPosition: deck.position,
+            lastKnownPosition: _lastKnownTrackPosition,
+            sameTrack: _lastKnownTrackId == _currentTrack?.id,
+          );
           final fallbackDur = (_currentTrack != null && _currentTrack!.durationSec > 0)
               ? Duration(seconds: _currentTrack!.durationSec)
               : null;
@@ -664,7 +712,11 @@ class AudioPlayerService {
           if (_usingDeckA != isDeckA) return;
           debugPrint('[AudioPlayerService] Playback event error: $e');
           if (_tryingPlaybackCandidates) return;
-          final pos = deck.position;
+          final pos = resolveRecoveryPosition(
+            deckPosition: deck.position,
+            lastKnownPosition: _lastKnownTrackPosition,
+            sameTrack: _lastKnownTrackId == _currentTrack?.id,
+          );
           if (_currentTrack != null &&
               pos.inSeconds >= 3 &&
               _midTrackRecoveryCount < 2) {
@@ -978,7 +1030,12 @@ class AudioPlayerService {
           DateTime.now().difference(_lastHeartbeatMovedAt).inMilliseconds;
       if (stalledForMs >= 12000 && _midTrackRecoveryCount < 2) {
         _lastHeartbeatMovedAt = DateTime.now();
-        unawaited(_recoverMidTrackPlayback(pos, reason: 'Frozen playback heartbeat'));
+        final resumePos = resolveRecoveryPosition(
+          deckPosition: pos,
+          lastKnownPosition: _lastKnownTrackPosition,
+          sameTrack: _lastKnownTrackId == _currentTrack?.id,
+        );
+        unawaited(_recoverMidTrackPlayback(resumePos, reason: 'Frozen playback heartbeat'));
       }
     });
   }
@@ -995,7 +1052,12 @@ class AudioPlayerService {
           _bufferingStallWatch == null &&
           !_tryingPlaybackCandidates &&
           !_isRecoveringPlayback) {
-        unawaited(_recoverMidTrackPlayback(_player.position, reason: 'Resumed stalled stream'));
+        final resumePos = resolveRecoveryPosition(
+          deckPosition: _player.position,
+          lastKnownPosition: _lastKnownTrackPosition,
+          sameTrack: _lastKnownTrackId == _currentTrack?.id,
+        );
+        unawaited(_recoverMidTrackPlayback(resumePos, reason: 'Resumed stalled stream'));
       }
     }
   }
@@ -1164,6 +1226,19 @@ class AudioPlayerService {
     if (pos != _lastHeartbeatPos) {
       _lastHeartbeatPos = pos;
       _lastHeartbeatMovedAt = DateTime.now();
+    }
+    if (_player.playing &&
+        _player.processingState == ProcessingState.ready &&
+        pos > Duration.zero) {
+      _lastKnownTrackId = track.id;
+      _lastKnownTrackPosition = pos;
+      if (shouldResetRecoveryCount(
+        currentPosition: pos,
+        recoveryAnchorPosition: _recoveryAnchorPosition,
+      )) {
+        _recoveryAnchorPosition = null;
+        _midTrackRecoveryCount = 0;
+      }
     }
     _syncNotificationLyricState(pos);
 
@@ -1506,7 +1581,7 @@ class AudioPlayerService {
         ? await (candidateUrls.isEmpty
             ? saavnFuture
             : saavnFuture.timeout(
-                const Duration(milliseconds: 900),
+                const Duration(milliseconds: 1400),
                 onTimeout: () => null,
               ))
         : (candidateUrls.isEmpty
@@ -2438,6 +2513,7 @@ class AudioPlayerService {
     int reqId,
     String debugLabel, {
     Duration? initialPosition,
+    bool isRecovery = false,
   }) async {
     if (reqId != _playRequestId) return false;
     try {
@@ -2455,8 +2531,6 @@ class AudioPlayerService {
           .timeout(const Duration(seconds: 12));
       if (reqId != _playRequestId) return false;
 
-      _pendingResumePosition = Duration.zero;
-      _pendingResumeDuration = Duration.zero;
       if (effectiveInitialPos != null &&
           (_player.position - effectiveInitialPos).abs() >
               const Duration(seconds: 2)) {
@@ -2464,6 +2538,21 @@ class AudioPlayerService {
           await _player.seek(effectiveInitialPos);
         } catch (_) {}
       }
+      if (shouldRejectRecoveryReset(
+        isRecovery: isRecovery,
+        requestedPosition: effectiveInitialPos,
+        actualPosition: _player.position,
+      )) {
+        debugPrint(
+          '[AudioPlayerService] Rejecting recovery candidate that reset to ${_player.position.inSeconds}s (wanted ${effectiveInitialPos?.inSeconds}s): $debugLabel',
+        );
+        try {
+          await _player.stop();
+        } catch (_) {}
+        return false;
+      }
+      _pendingResumePosition = Duration.zero;
+      _pendingResumeDuration = Duration.zero;
 
       if (_speed != 1.0 || !_pitchLock) {
         await _applySpeedAndPitch();
@@ -2510,6 +2599,7 @@ class AudioPlayerService {
     bool fadeIn,
     int reqId, {
     Duration? initialPosition,
+    bool isRecovery = false,
   }) async {
     if (reqId != _playRequestId) return false;
     final ok = await _startAudioSource(
@@ -2519,6 +2609,7 @@ class AudioPlayerService {
       reqId,
       streamUrl,
       initialPosition: initialPosition,
+      isRecovery: isRecovery,
     );
     if (ok && reqId == _playRequestId) {
       _scheduleQueuePreCache();
@@ -2539,9 +2630,15 @@ class AudioPlayerService {
     if (_midTrackRecoveryCount >= 2) return;
     _midTrackRecoveryCount++;
     _isRecoveringPlayback = true;
+    final effectivePos = resolveRecoveryPosition(
+      deckPosition: resumePos,
+      lastKnownPosition: _lastKnownTrackPosition,
+      sameTrack: _lastKnownTrackId == track.id,
+    );
+    _recoveryAnchorPosition = effectivePos;
     _syncNotificationState();
     debugPrint(
-      '[AudioPlayerService] $reason at ${resumePos.inSeconds}s for ${track.title} (attempt $_midTrackRecoveryCount)',
+      '[AudioPlayerService] $reason at ${effectivePos.inSeconds}s for ${track.title} (attempt $_midTrackRecoveryCount)',
     );
     NetworkQualityService.instance.recordBufferStall();
     _yt.invalidateStream(track.id);
@@ -2549,7 +2646,7 @@ class AudioPlayerService {
     await playTrack(
       track,
       index: _currentIndex,
-      initialPosition: resumePos > Duration.zero ? resumePos : null,
+      initialPosition: effectivePos > Duration.zero ? effectivePos : null,
       isAutoAdvance: true,
       isRecovery: true,
     );
@@ -2582,6 +2679,12 @@ class AudioPlayerService {
     if (!isRecovery) {
       _recoveringTrackId = track.id;
       _midTrackRecoveryCount = 0;
+      _recoveryAnchorPosition = null;
+      _lastKnownTrackId = track.id;
+      _lastKnownTrackPosition =
+          (initialPosition != null && initialPosition > Duration.zero)
+              ? initialPosition
+              : Duration.zero;
     }
     AudioPreCacheService.instance.cancelScheduled();
     _mixGeneration++;
@@ -2694,6 +2797,7 @@ class AudioPlayerService {
           fadeIn,
           reqId,
           initialPosition: initialPosition,
+          isRecovery: isRecovery,
         )) {
           return;
         }
@@ -2722,6 +2826,7 @@ class AudioPlayerService {
           fadeIn,
           reqId,
           initialPosition: initialPosition,
+          isRecovery: isRecovery,
         )) {
           return;
         }
@@ -2750,6 +2855,7 @@ class AudioPlayerService {
           fadeIn,
           reqId,
           initialPosition: initialPosition,
+          isRecovery: isRecovery,
         )) {
           return;
         }
@@ -2779,6 +2885,7 @@ class AudioPlayerService {
             fadeIn,
             reqId,
             initialPosition: initialPosition,
+            isRecovery: isRecovery,
           )) {
             return;
           }
@@ -2835,6 +2942,7 @@ class AudioPlayerService {
             fadeIn,
             reqId,
             initialPosition: initialPosition,
+            isRecovery: isRecovery,
           )) {
             return;
           }
@@ -2857,6 +2965,7 @@ class AudioPlayerService {
             fadeIn,
             reqId,
             initialPosition: initialPosition,
+            isRecovery: isRecovery,
           )) {
             return;
           }
@@ -3200,6 +3309,9 @@ class AudioPlayerService {
     _pausedByInterruption = false;
     _userManuallyPaused = false;
     _isRecoveringPlayback = false;
+    _recoveryAnchorPosition = null;
+    _lastKnownTrackId = null;
+    _lastKnownTrackPosition = Duration.zero;
     _autoAdvancePending = false;
     _bufferingStallWatch?.cancel();
     _bufferingStallWatch = null;

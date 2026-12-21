@@ -107,4 +107,29 @@ describe('Playback survival, stream URL expiry, and stale cache eviction', () =>
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
   });
+
+  it('orders JioSaavn streams ahead of YouTube and demotes 1 MB-limited YouTube URLs', () => {
+    const ordered = ytm.mergeStreamCandidates({
+      ytUrls: ['yt-limited', 'yt-full', 'saavn-320'],
+      ytFullRangeUrls: ['yt-full'],
+      saavnUrls: ['saavn-320', 'saavn-96'],
+    });
+    assert.deepEqual(ordered, ['saavn-320', 'saavn-96', 'yt-full', 'yt-limited']);
+
+    const ytOnly = ytm.mergeStreamCandidates({
+      ytUrls: ['yt-limited'],
+      ytFullRangeUrls: [],
+      saavnUrls: [],
+    });
+    assert.deepEqual(ytOnly, ['yt-limited']);
+  });
+
+  it('preserves playback timestamp across fallback URL switches and mid-track recovery', () => {
+    const appPath = path.resolve(path.dirname(new URL(import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1')), '../src/renderer/app.js');
+    const src = fs.readFileSync(appPath, 'utf8');
+    assert.match(src, /function startUrl\(i, resumeSec = 0\)/);
+    assert.match(src, /startUrl\(S\.curUrlIdx \+ 1, resumeSec > 1\.5 \? resumeSec : 0\)/);
+    assert.match(src, /el\.addEventListener\('loadedmetadata', onMeta\)/);
+    assert.match(src, /startUrl\(0, resumeSec\)/);
+  });
 });

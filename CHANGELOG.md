@@ -2,6 +2,25 @@
 
 All notable releases for My Music (Desktop for Windows and Linux, and Android via `mobile/`) follow semantic version tags in git.
 
+## [1.5.1] - 2026-12-21
+
+Patch release fixing mid-song cutoffs and unexpected restarts from `0:00` on both Desktop (Windows, Linux) and Android (mobile build `158`).
+
+### Fixed
+- **Desktop stream prioritization (`src/lib/ytm.js`):** Added `probeRangeStatus`, `probePastInitialChunk` (`bytes=1048576-1049599`), and `mergeStreamCandidates` so verified JioSaavn CDN streams lead (uncapped 320 kbps), YouTube URLs confirmed readable past the `1 MB` anti-bot cutoff come next, and `1 MB`-limited URLs sit last as fallback.
+- **Desktop mid-song resume & retry tracking (`src/renderer/app.js`):** Added `getResumeTimeSec` (tracking `_lastGoodTime` per track), updated `startUrl(i, resumeSec)` to wait for `loadedmetadata` before seeking and playing (canceling stale listeners on track/URL switches), passed `resumeSec` on both `error` fallback and `recoverMidTrackStream`, and reset retry counters only after `12 s` of forward progress.
+- **Mobile proxy short-slice & disconnect handling (`mobile/lib/services/local_audio_proxy.dart`):** Wrapped the first-slice read in `try/catch`, resumed from the exact byte `cursor` instead of skipping unread bytes, stopped retrying after client disconnect, and tore down the socket after `3` zero-byte stalls so the player recovers instead of playing corrupted audio or stalling silently.
+- **Mobile `1 MB` cutoff ranking (`mobile/lib/services/youtube_service.dart`):** Added a parallel `bytes=1048576-1049599` check and `rankVerifiedStreamCandidates` to put full-range YouTube URLs ahead of `1 MB`-limited ones without dropping YouTube-only tracks.
+- **Mobile recovery position guards (`mobile/lib/services/audio_player_service.dart`):** Added `resolveRecoveryPosition`, `shouldRejectRecoveryReset` (rejecting recovered candidates that snap back to `<2 s` when resuming past `5 s`), and `shouldResetRecoveryCount` (resetting only after `15 s` of progress), tracked `_lastKnownTrackPosition`, and extended the JioSaavn grace wait from `900 ms` to `1400 ms`.
+
+### Verified
+- Desktop: `npm run check`, `73/73` unit tests across `18` suites (including `5/5` in `test/test-playback-survival.mjs`), `node test/test-features.mjs`, and `npm run smoke` (`SMOKE PASS`).
+- Mobile (build `158`): `flutter analyze --no-pub --no-fatal-infos lib test` (`0` errors, `0` warnings, `6` pre-existing info notes) and `flutter test --no-pub -j 1` (`80/80` tests, including new short-slice resume, `1 MB` ranking, and recovery position guard checks in `mobile/test/playback_resolution_test.dart`).
+
+### Known notes
+- YouTube-only tracks missing from JioSaavn can still encounter intermittent HTTP `403` cutoffs after `~1 MB` on networks enforcing YouTube GVS PO Tokens; desktop and mobile now demote those URLs behind full-range streams and JioSaavn when available.
+- Live playback was not re-tested on a physical Android device or inside an Electron window during this release pass. Desktop `precache.js` still forces IPv4 (`family: 4`), the first-run intro modal still shows `1.1.9`, and **Mstudio** displays unstyled stacked `L` / `R` labels above the 8D radar.
+
 ## [1.5.0] - 2026-12-21
 
 Stable promotion of `v1.5.0-beta.1` (through mobile build `156`, bumped to `1.5.0+157`) for Windows, Linux, and Android.

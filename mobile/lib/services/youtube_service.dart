@@ -1292,6 +1292,25 @@ class YoutubeService {
     return const [];
   }
 
+  /// Orders verified YouTube candidates so streams confirmed readable past the
+  /// 1 MB anti-bot threshold come ahead of URLs that only passed byte 0..1023.
+  @visibleForTesting
+  static List<String> rankVerifiedStreamCandidates({
+    required List<String> verified,
+    required Set<String> fullRangeVerified,
+  }) {
+    final healthy = <String>[];
+    final limited = <String>[];
+    for (final u in verified) {
+      if (fullRangeVerified.contains(u)) {
+        healthy.add(u);
+      } else {
+        limited.add(u);
+      }
+    }
+    return [...healthy, ...limited];
+  }
+
   /// Resolves verified playable stream URLs for a YouTube video ID.
   /// Prioritizes streams according to target quality ('high' prefers muxed mp4
   /// max bitrate; 'low'/'medium' prioritize compact audio-only streams first).
@@ -1357,16 +1376,36 @@ class YoutubeService {
 
       if (ordered.isEmpty) return const [];
 
-      // Probe top candidates concurrently using a short byte-range GET so valid
-      // adaptive streams that reject un-ranged GETs are not falsely discarded.
+      // Probe top candidates concurrently using a short byte-range GET plus a
+      // 1 KB check past 1 MB so YouTube anti-bot cutoffs are demoted behind
+      // full-range streams before playback starts.
       final probeResults = await Future.wait(
         ordered.take(4).map((s) async {
-          final ok = await _probeStreamUrl(s.url);
-          return ok ? s.url : null;
+          final checkPast1Mb =
+              s.url.contains('googlevideo.com') &&
+              (s.totalBytes == 0 || s.totalBytes > 1048576);
+          final checks = await Future.wait([
+            _probeStreamUrl(s.url),
+            if (checkPast1Mb)
+              _probeStreamUrl(s.url, rangeHeader: 'bytes=1048576-1049599')
+            else
+              Future<bool>.value(true),
+          ]);
+          return (url: s.url, ok: checks[0], fullRange: checks[1]);
         }),
       );
 
-      final verified = probeResults.whereType<String>().toList();
+      final rawVerified = <String>[];
+      final fullRangeVerified = <String>{};
+      for (final r in probeResults) {
+        if (!r.ok) continue;
+        rawVerified.add(r.url);
+        if (r.fullRange) fullRangeVerified.add(r.url);
+      }
+      final verified = rankVerifiedStreamCandidates(
+        verified: rawVerified,
+        fullRangeVerified: fullRangeVerified,
+      );
       if (verified.isEmpty) return const [];
 
       _streamCache[cacheKey] = _CachedStreamList(
@@ -1476,7 +1515,10 @@ class YoutubeService {
     return list.isNotEmpty ? list.first : null;
   }
 
-  Future<bool> _probeStreamUrl(String url) async {
+  Future<bool> _probeStreamUrl(
+    String url, {
+    String rangeHeader = 'bytes=0-1023',
+  }) async {
     // Probe with a short byte-range GET because ANDROID/IOS adaptive streams
     // often return 403 on open GETs while serving 206 ranges cleanly via proxy.
     try {
@@ -1484,7 +1526,7 @@ class YoutubeService {
           .getUrl(Uri.parse(url))
           .timeout(const Duration(milliseconds: 3500));
       headersForStreamUrl(url).forEach(req.headers.set);
-      req.headers.set('Range', 'bytes=0-1023');
+      req.headers.set('Range', rangeHeader);
       final resp = await req.close().timeout(
         const Duration(milliseconds: 3500),
       );
