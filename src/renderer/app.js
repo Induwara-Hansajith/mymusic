@@ -4234,6 +4234,7 @@ async function playIndex(pos) {
   curAudio._lastGoodTrackId = t.id;
   curAudio._requestedResumeSec = 0;
   curAudio._recoverAnchorSec = null;
+  curAudio._resetRetriedForToken = 0;
   curAudio._errRetry = 0;
 
   setNowPlaying(t);
@@ -4285,11 +4286,21 @@ async function playIndex(pos) {
   }
 }
 
+function clearRecoverySeekState(el) {
+  if (!el) return;
+  el._requestedResumeSec = 0;
+  el._recoverAnchorSec = null;
+  el._resetRetriedForToken = 0;
+}
+
 function getResumeTimeSec(audioEl, track) {
   const cur = (audioEl && Number.isFinite(audioEl.currentTime)) ? audioEl.currentTime : 0;
   if (cur > 1.5) return cur;
   if (audioEl && track && audioEl._lastGoodTrackId === track.id && audioEl._lastGoodTime > 1.5) {
     return audioEl._lastGoodTime;
+  }
+  if (audioEl && audioEl._recoverAnchorSec > 1.5) {
+    return audioEl._recoverAnchorSec;
   }
   if (audioEl && audioEl._requestedResumeSec > 1.5) {
     return audioEl._requestedResumeSec;
@@ -4315,27 +4326,38 @@ function startUrl(i, resumeSec = 0) {
   S.curUrlIdx = i;
   el.volume = Math.min(1, Math.max(0, settings().volume ?? 0.8));
 
-  const seekAndPlay = () => {
-    if (el._loadToken !== loadToken) return;
-    if (targetSec > 1) {
-      try {
-        const dur = el.duration;
-        const maxSeek = (Number.isFinite(dur) && dur > 1) ? Math.max(0, dur - 0.5) : targetSec;
-        el.currentTime = Math.min(targetSec, maxSeek);
-      } catch {}
-    }
-    el._requestedResumeSec = 0;
-    el.play().catch(() => { /* error event handles fallback */ });
+  const applyResumeSeek = () => {
+    if (el._loadToken !== loadToken || targetSec <= 1) return;
+    try {
+      const dur = el.duration;
+      const maxSeek = (Number.isFinite(dur) && dur > 1) ? Math.max(0, dur - 0.5) : targetSec;
+      el.currentTime = Math.min(targetSec, maxSeek);
+    } catch {}
   };
 
   el.src = S.curUrls[i];
   if (targetSec > 1) {
+    const onCanPlay = () => {
+      el.removeEventListener('canplay', onCanPlay);
+      if (el._loadToken === loadToken && el._requestedResumeSec > 1 && el.currentTime < Math.max(1, targetSec - 3)) {
+        applyResumeSeek();
+      }
+    };
     const onMeta = () => {
       el.removeEventListener('loadedmetadata', onMeta);
-      el._pendingSeekCleanup = null;
-      seekAndPlay();
+      if (el._loadToken !== loadToken) return;
+      applyResumeSeek();
+      el.play().catch(() => { /* error event handles fallback */ });
+      if (el._requestedResumeSec > 1 && el.currentTime < Math.max(1, targetSec - 3)) {
+        el.addEventListener('canplay', onCanPlay);
+      } else {
+        el._pendingSeekCleanup = null;
+      }
     };
-    el._pendingSeekCleanup = () => el.removeEventListener('loadedmetadata', onMeta);
+    el._pendingSeekCleanup = () => {
+      el.removeEventListener('loadedmetadata', onMeta);
+      el.removeEventListener('canplay', onCanPlay);
+    };
     el.addEventListener('loadedmetadata', onMeta);
     try { el.load(); } catch {}
     return;
@@ -4383,6 +4405,7 @@ async function next(auto = false) {
       startAutoMix(S.oi, false);
       return;
     }
+    clearRecoverySeekState(curAudio);
     curAudio.currentTime = 0;
     curAudio.play().catch(() => {});
     return;
@@ -4429,7 +4452,7 @@ async function next(auto = false) {
 function prev() {
   cancelAutoMix();
   if (!S.order.length) return;
-  if (curAudio.currentTime > 3) { curAudio.currentTime = 0; return; }
+  if (curAudio.currentTime > 3) { clearRecoverySeekState(curAudio); curAudio.currentTime = 0; return; }
   let pos = S.oi - 1;
   if (pos < 0) pos = settings().repeat === 'all' ? S.order.length - 1 : 0;
   playIndex(pos);
@@ -4780,7 +4803,7 @@ function updateMediaMetadata(t) {
     pause: () => togglePlay(),
     previoustrack: () => prev(),
     nexttrack: () => next(),
-    seekto: (d) => { if (d && d.seekTime != null && audio.duration) audio.currentTime = d.seekTime; }
+    seekto: (d) => { if (d && d.seekTime != null && audio.duration) { clearRecoverySeekState(audio); audio.currentTime = d.seekTime; } }
   };
   for (const [k, fn] of Object.entries(h)) {
     try { navigator.mediaSession.setActionHandler(k, fn); } catch { /* unsupported */ }
@@ -7152,6 +7175,7 @@ function bindNowPlayingOverlayEvents() {
       $('#fs-t-cur').textContent = fmtDur((pct / 100) * (audio.duration || 0));
     });
     fsSeek.addEventListener('change', (e) => {
+      clearRecoverySeekState(audio);
       audio.currentTime = (parseFloat(e.target.value) / 100) * (audio.duration || 0);
       S.fsSeeking = false;
       syncPresence();
@@ -7697,6 +7721,9 @@ function bindDeckEvents(deckEl) {
 
   deckEl.addEventListener('seeked', () => {
     if (deckEl === curAudio) {
+      if (deckEl._requestedResumeSec > 1 && deckEl.currentTime >= Math.max(1, deckEl._requestedResumeSec - 3)) {
+        deckEl._requestedResumeSec = 0;
+      }
       highlightLyric(curAudio.currentTime);
       checkLyricsLoop();
     }
@@ -7707,6 +7734,31 @@ function bindDeckEvents(deckEl) {
     if (S.seeking) return;
     const d = deckEl.duration || 0;
     const ct = deckEl.currentTime || 0;
+    const activeAnchor = (deckEl._recoverAnchorSec != null && deckEl._recoverAnchorSec > 5)
+      ? deckEl._recoverAnchorSec
+      : ((deckEl._requestedResumeSec > 5) ? deckEl._requestedResumeSec : 0);
+    if (activeAnchor > 5 && ct < 2) {
+      // Never let a silent seek failure or 0:00 reset overwrite _lastGoodTime.
+      if (!deckEl.seeking && !deckEl.paused && !deckEl.ended) {
+        if (deckEl._resetRetriedForToken !== deckEl._loadToken) {
+          deckEl._resetRetriedForToken = deckEl._loadToken;
+          try {
+            const maxSeek = (Number.isFinite(d) && d > 1) ? Math.max(0, d - 0.5) : activeAnchor;
+            deckEl.currentTime = Math.min(activeAnchor, maxSeek);
+          } catch {}
+        } else if (ct >= 0.3) {
+          if (S.curUrls && S.curUrlIdx + 1 < S.curUrls.length) {
+            startUrl(S.curUrlIdx + 1, activeAnchor);
+          } else {
+            recoverMidTrackStream('Recovery reset to start');
+          }
+        }
+      }
+      return;
+    }
+    if (deckEl._requestedResumeSec > 1 && ct >= Math.max(1, deckEl._requestedResumeSec - 3)) {
+      deckEl._requestedResumeSec = 0;
+    }
     if (!deckEl.paused && !deckEl.ended && ct > 0) {
       const activeTrack = curTrack();
       if (activeTrack && activeTrack.id) {
@@ -7716,6 +7768,7 @@ function bindDeckEvents(deckEl) {
       if (deckEl._recoverAnchorSec != null && ct - deckEl._recoverAnchorSec >= 12) {
         deckEl._recoverAnchorSec = null;
         deckEl._errRetry = 0;
+        deckEl._resetRetriedForToken = 0;
       }
     }
     const pct = d ? (ct / d) * 100 : 0;
@@ -8946,6 +8999,7 @@ function bindShellEvents() {
   const seek = $('#seek');
   seek.addEventListener('input', (e) => { S.seeking = true; $('#t-cur').textContent = fmtDur((parseFloat(e.target.value) / 100) * (audio.duration || 0)); });
   seek.addEventListener('change', (e) => {
+    clearRecoverySeekState(audio);
     audio.currentTime = (parseFloat(e.target.value) / 100) * (audio.duration || 0);
     S.seeking = false;
     syncPresence();
@@ -9150,6 +9204,7 @@ function onClick(e) {
     const tTrack = curTrack();
     const offsetMs = (tTrack && S.store && S.store.lyricsOffsets && S.store.lyricsOffsets[tTrack.id]) || 0;
     if (!isNaN(t)) {
+      clearRecoverySeekState(audio);
       audio.currentTime = Math.max(0, t - (offsetMs / 1000));
       syncPresence();
       return;

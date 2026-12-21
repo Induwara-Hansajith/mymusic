@@ -295,7 +295,7 @@ class PreCacheStore {
             const parsed = new URL(urlStr);
             const lib = parsed.protocol === 'https:' ? https : http;
             const req = lib.get(parsed, {
-              family: 4,
+              family: /[?&]ip=\d+\.\d+\.\d+\.\d+/i.test(urlStr) ? 4 : 0,
               headers: {
                 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
                 ...headers,

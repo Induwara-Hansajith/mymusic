@@ -16,7 +16,7 @@
 #   mymusic --update
 #
 # Install from local archive:
-#   ./install.sh /path/to/My.Music.1.5.1.tar.gz
+#   ./install.sh /path/to/My.Music.1.5.2.tar.gz
 #
 # Uninstall:
 #   ./install.sh --uninstall
@@ -27,8 +27,8 @@ set -e
 REPO="Induwara-Hansajith/mymusic"
 APP_NAME="mymusic"
 APP_DISPLAY_NAME="My Music"
-FALLBACK_VERSION="1.5.1"
-BETA_FALLBACK_VERSION="1.5.1"
+FALLBACK_VERSION="1.5.2"
+BETA_FALLBACK_VERSION="1.5.2"
 
 # Terminal formatting
 if [ -t 1 ]; then

@@ -1217,4 +1217,86 @@ void main() {
       isTrue,
     );
   });
+
+  test('YoutubeService.pastCutoffRangeHeader probes past 1.5 MB / 2 MB and shortens limited cache TTL', () {
+    expect(
+      YoutubeService.pastCutoffRangeHeader('https://aac.saavncdn.com/foo/bar_320.mp4'),
+      isNull,
+    );
+    expect(
+      YoutubeService.pastCutoffRangeHeader(
+        'https://rr1---sn.googlevideo.com/videoplayback?itag=140&clen=800000',
+      ),
+      isNull,
+    );
+    expect(
+      YoutubeService.pastCutoffRangeHeader(
+        'https://rr1---sn.googlevideo.com/videoplayback?itag=140&clen=1666892',
+      ),
+      'bytes=1500000-1501023',
+    );
+    expect(
+      YoutubeService.pastCutoffRangeHeader(
+        'https://rr1---sn.googlevideo.com/videoplayback?itag=140&clen=4146321',
+      ),
+      'bytes=2097152-2098175',
+    );
+    expect(
+      YoutubeService.pastCutoffRangeHeader(
+        'https://rr1---sn.googlevideo.com/videoplayback?itag=140',
+        knownTotalBytes: 2868185,
+      ),
+      'bytes=2097152-2098175',
+    );
+    expect(
+      YoutubeService.pastCutoffRangeHeader(
+        'https://rr1---sn.googlevideo.com/videoplayback?itag=140',
+      ),
+      'bytes=1500000-1501023',
+    );
+    expect(
+      YoutubeService.streamCacheTtl(hasFullRangeCandidate: true),
+      const Duration(hours: 4, minutes: 30),
+    );
+    expect(
+      YoutubeService.streamCacheTtl(hasFullRangeCandidate: false),
+      const Duration(minutes: 2),
+    );
+    expect(
+      YoutubeService.shouldTryVisionOsFallback(
+        alreadyVisionOs: false,
+        hasOver1MbFormat: true,
+        hasVerifiedOver1MbCandidate: false,
+        hasAnyFullRangeCandidate: true,
+      ),
+      isTrue,
+    );
+    expect(
+      YoutubeService.shouldTryVisionOsFallback(
+        alreadyVisionOs: false,
+        hasOver1MbFormat: true,
+        hasVerifiedOver1MbCandidate: true,
+        hasAnyFullRangeCandidate: true,
+      ),
+      isFalse,
+    );
+    expect(
+      YoutubeService.shouldTryVisionOsFallback(
+        alreadyVisionOs: true,
+        hasOver1MbFormat: true,
+        hasVerifiedOver1MbCandidate: false,
+        hasAnyFullRangeCandidate: false,
+      ),
+      isFalse,
+    );
+    expect(
+      YoutubeService.shouldTryVisionOsFallback(
+        alreadyVisionOs: false,
+        hasOver1MbFormat: false,
+        hasVerifiedOver1MbCandidate: false,
+        hasAnyFullRangeCandidate: true,
+      ),
+      isFalse,
+    );
+  });
 }

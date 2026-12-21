@@ -1310,7 +1310,7 @@ function getStreamHeaders(rawUrl) {
   };
 }
 
-function probeRangeStatus(rawUrl, rangeHeader, timeoutMs = 4000) {
+function probeRangeStatus(rawUrl, rangeHeader, timeoutMs = 4000, redirectsLeft = 3) {
   return new Promise((resolve) => {
     let settled = false;
     const done = (ok) => {
@@ -1335,7 +1335,18 @@ function probeRangeStatus(rawUrl, rangeHeader, timeoutMs = 4000) {
         headers,
         timeout: timeoutMs,
       }, (res) => {
-        if (res.statusCode === 200 || res.statusCode === 206) {
+        const code = res.statusCode || 0;
+        if ([301, 302, 303, 307, 308].includes(code) && res.headers.location && redirectsLeft > 0) {
+          res.resume();
+          try {
+            const nextUrl = new URL(res.headers.location, rawUrl).toString();
+            probeRangeStatus(nextUrl, rangeHeader, timeoutMs, redirectsLeft - 1).then(done);
+          } catch {
+            done(false);
+          }
+          return;
+        }
+        if (code === 200 || code === 206) {
           req.destroy();
           done(true);
         } else {
@@ -1356,16 +1367,29 @@ function probeAudioUrl(rawUrl, timeoutMs = 4000, useRange = true) {
   return probeRangeStatus(rawUrl, useRange ? 'bytes=0-1023' : null, timeoutMs);
 }
 
-function probePastInitialChunk(rawUrl, timeoutMs = 3500) {
+function pastCutoffRangeHeader(rawUrl) {
   try {
     const parsed = new URL(rawUrl);
-    if (!parsed.hostname.includes('googlevideo.com')) return Promise.resolve(true);
+    if (!parsed.hostname.includes('googlevideo.com')) return null;
     const clen = Number(parsed.searchParams.get('clen') || '0');
-    if (clen > 0 && clen <= 1048576) return Promise.resolve(true);
+    if (clen > 2100000) return 'bytes=2097152-2098175';
+    if (clen > 1502000 || clen <= 0) return 'bytes=1500000-1501023';
+    if (clen > 1050000) return `bytes=${clen - 1024}-${clen - 1}`;
+    return null;
+  } catch {
+    return 'bytes=1500000-1501023';
+  }
+}
+
+function probePastInitialChunk(rawUrl, timeoutMs = 4000) {
+  try {
+    new URL(rawUrl);
   } catch {
     return Promise.resolve(false);
   }
-  return probeRangeStatus(rawUrl, 'bytes=1048576-1049599', timeoutMs);
+  const range = pastCutoffRangeHeader(rawUrl);
+  if (!range) return Promise.resolve(true);
+  return probeRangeStatus(rawUrl, range, timeoutMs);
 }
 
 function mergeStreamCandidates({ ytUrls = [], ytFullRangeUrls = [], saavnUrls = [] } = {}) {
@@ -1438,23 +1462,70 @@ function getYtdlpStrategies(quality = 'high') {
   ];
 }
 
+async function verifyYtDlpCandidates(lines) {
+  const fullRangeUrls = [];
+  const cappedFallback = [];
+  for (const u of (lines || []).slice(0, 3)) {
+    const needsPastProbe = pastCutoffRangeHeader(u) !== null;
+    const [initialOk, fullOk] = await Promise.all([
+      probeAudioUrl(u, 4500, true),
+      needsPastProbe ? probePastInitialChunk(u, 4000) : Promise.resolve(true),
+    ]);
+    if (needsPastProbe && fullOk) {
+      fullRangeUrls.push(u);
+    } else if (!needsPastProbe && initialOk) {
+      fullRangeUrls.push(u);
+    } else if (initialOk) {
+      cappedFallback.push(u);
+    }
+  }
+  return { fullRangeUrls, cappedFallback };
+}
+
 async function ytdlpUrl(videoId, quality = 'high') {
   // Prefer IPv4 (-4) first with active yt-dlp clients (visionos / android_vr / tv_simply),
-  // then verify actual HTTP 200/206 reachability before returning URLs to Electron.
+  // then verify actual HTTP 200/206 reachability past YouTube's ~1 MB anti-bot cutoff.
   const strategies = getYtdlpStrategies(quality);
   let lastErr = new Error('yt-dlp failed');
+  const cappedFallback = [];
+  const pushUnique = (arr, u) => { if (u && !arr.includes(u)) arr.push(u); };
+
   for (const [args, fmt] of strategies) {
     try {
       const lines = await spawnYtDlpOnce(videoId, args, fmt);
-      const verified = [];
-      for (const u of lines.slice(0, 3)) {
-        if (await probeAudioUrl(u, 4000, true)) verified.push(u);
+      const checked = await verifyYtDlpCandidates(lines);
+      if (checked.fullRangeUrls.length) {
+        return { urls: checked.fullRangeUrls, fullRangeUrls: checked.fullRangeUrls };
       }
-      if (verified.length) return verified;
-      lastErr = new Error('Resolved URL returned 403/unplayable');
+      for (const u of checked.cappedFallback) pushUnique(cappedFallback, u);
+      if (checked.cappedFallback.length) {
+        lastErr = new Error('Resolved URL capped past 1 MB');
+      } else {
+        lastErr = new Error('Resolved URL returned 403/unplayable');
+      }
     } catch (e) {
       lastErr = e;
     }
+  }
+
+  // YouTube intermittently issues capped/403 tokens even on visionos; retry cleanly up to twice
+  // before falling back to a short-lived capped URL.
+  if (cappedFallback.length) {
+    const retryFmt = strategies[0][1];
+    for (let attempt = 0; attempt < 2; attempt++) {
+      await new Promise((r) => setTimeout(r, 350));
+      try {
+        const lines = await spawnYtDlpOnce(videoId, ['--extractor-args', 'youtube:player_client=visionos'], retryFmt);
+        const checked = await verifyYtDlpCandidates(lines);
+        if (checked.fullRangeUrls.length) {
+          return { urls: checked.fullRangeUrls, fullRangeUrls: checked.fullRangeUrls };
+        }
+        for (const u of checked.cappedFallback) pushUnique(cappedFallback, u);
+      } catch (e) {
+        lastErr = e;
+      }
+    }
+    return { urls: cappedFallback, fullRangeUrls: [] };
   }
   throw lastErr;
 }
@@ -1494,7 +1565,10 @@ async function stream(id, meta = {}) {
 
   const cached = streamCache.get(cacheKey);
   if (cached && cached.expires > Date.now() && cached.urls && cached.urls.length && cached.urls.every((u) => !isStreamUrlExpiringSoon(u))) {
-    const stillOk = await probeAudioUrl(cached.urls[0], 2500);
+    const firstUrl = cached.urls[0];
+    const stillOk = pastCutoffRangeHeader(firstUrl) !== null
+      ? await probePastInitialChunk(firstUrl, 2500)
+      : await probeAudioUrl(firstUrl, 2500);
     if (stillOk) return { urls: cached.urls, quality: cleanQuality };
     streamCache.delete(cacheKey);
   }
@@ -1505,19 +1579,14 @@ async function stream(id, meta = {}) {
     : Promise.resolve([]);
 
   let ytUrls = [];
+  let ytFullRangeUrls = [];
   let ytErr = null;
   try {
-    ytUrls = await ytdlpUrl(id, cleanQuality);
+    const ytRes = await ytdlpUrl(id, cleanQuality);
+    ytUrls = ytRes.urls || [];
+    ytFullRangeUrls = ytRes.fullRangeUrls || [];
   } catch (e) {
     ytErr = e;
-  }
-
-  const ytFullRangeUrls = [];
-  if (ytUrls.length) {
-    const checks = await Promise.all(ytUrls.map(async (u) => ({ u, ok: await probePastInitialChunk(u, 3000) })));
-    for (const c of checks) {
-      if (c.ok) ytFullRangeUrls.push(c.u);
-    }
   }
 
   const saavnCandidates = await saavnPromise;
@@ -1531,7 +1600,8 @@ async function stream(id, meta = {}) {
     throw ytErr || new Error('No playable stream resolved');
   }
 
-  streamCache.set(cacheKey, { urls: merged, expires: Date.now() + 4.5 * 3600 * 1000 });
+  const cacheTtlMs = (!verifiedSaavn.length && !ytFullRangeUrls.length) ? 2 * 60 * 1000 : 4.5 * 3600 * 1000;
+  streamCache.set(cacheKey, { urls: merged, expires: Date.now() + cacheTtlMs });
   pruneCache(streamCache, 60);
   return { urls: merged, quality: cleanQuality };
 }
@@ -1865,4 +1935,4 @@ async function artistThumb(name, artistId) {
   return null;
 }
 
-module.exports = { search, searchMore, parseSearchResponse, finalize, suggestions, home, homeMore, homeRich, exploreFeed, browseEndpoint, homeSuggestions, album, artist, playlist, stream, invalidateStream, isStreamUrlExpiringSoon, mergeStreamCandidates, lyrics, translate, romanize, radio, trackFromUpNextItem, artistThumb, getYtDlpPath, getYtdlpStrategies, getStreamHeaders };
+module.exports = { search, searchMore, parseSearchResponse, finalize, suggestions, home, homeMore, homeRich, exploreFeed, browseEndpoint, homeSuggestions, album, artist, playlist, stream, invalidateStream, isStreamUrlExpiringSoon, mergeStreamCandidates, pastCutoffRangeHeader, probePastInitialChunk, probeRangeStatus, lyrics, translate, romanize, radio, trackFromUpNextItem, artistThumb, getYtDlpPath, getYtdlpStrategies, getStreamHeaders };

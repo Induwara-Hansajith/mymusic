@@ -2,6 +2,25 @@
 
 All notable releases for My Music (Desktop for Windows and Linux, and Android via `mobile/`) follow semantic version tags in git.
 
+## [1.5.2] - 2026-12-21
+
+Patch release fixing the remaining Android and intermittent Desktop mid-song cutoffs and restarts from `0:00` (mobile build `159`).
+
+### Fixed
+- **Mobile past-cutoff probing & `VISIONOS` fallback (`mobile/lib/services/youtube_service.dart`):** Replaced the `1 MB` probe (`bytes=1048576-1049599`) that falsely passed on capped `ANDROID`/`IOS` YouTube streams dying at `1,048,574` bytes with `pastCutoffRangeHeader` (`bytes=2097152-2098175` or `bytes=1500000-1501023`). Added `_fetchVisionOsDirectFormats` (watch-page session on the active IPv4/IPv6 client matching `VISITOR_DATA`/`visitorData` and `STS`/`signatureTimestamp`, cleared on network change) and `shouldTryVisionOsFallback` so `VISIONOS` runs whenever no `>1 MB` stream passes probing, even when a tiny `itag=139` passes. Merged `VISIONOS` formats into `_formatCache` for `LocalAudioProxy.registerBounded` and shortened `_streamCache` TTL from `4.5 h` to `2 min` when every candidate is capped.
+- **Desktop past-cutoff probing & `visionos` retries (`src/lib/ytm.js`):** Added `pastCutoffRangeHeader` (`2 MB` / `1.5 MB` / `clen - 1024`), `301-308` redirect following in `probeRangeStatus`, `verifyYtDlpCandidates` inside `ytdlpUrl` with up to `2` fresh `visionos` retries, past-cutoff cache validation, and a `2 min` TTL if every candidate is capped.
+- **Desktop loopback proxy integrity (`src/main.js`):** Prevented splicing HTTP `403`/non-`206` error bodies (or restarted `200` / mismatched `Content-Range` offsets) into already-started audio responses by destroying the socket cleanly on invalid resumes and post-header upstream errors/timeouts, and cleaned up `close`/`error` listeners on each hop.
+- **Desktop IPv6-safe pre-caching (`src/lib/precache.js`):** Switched from hardcoded `family: 4` to `family: /[?&]ip=\d+\.\d+\.\d+\.\d+/i.test(urlStr) ? 4 : 0` so IPv6-bound `googlevideo.com` streams pre-cache instead of failing immediately.
+- **Desktop recovery seek guard (`src/renderer/app.js`):** Kept `_requestedResumeSec` until `seeked`/`timeupdate` confirms playback reached the resume timestamp, retried seeking once on `canplay` and once in `timeupdate`, blocked `<2 s` overwrites of `_lastGoodTime`, fell back to the next URL/recovery if stuck at `0:00`, and called `clearRecoverySeekState` on manual seeks/restarts.
+
+### Verified
+- Desktop: `npm run check`, `78/78` unit tests across `18` suites (including `10/10` in `test/test-playback-survival.mjs`), `node test/test-features.mjs`, and `npm run smoke` (`SMOKE PASS`).
+- Mobile (build `159`): `flutter analyze --no-pub --no-fatal-infos lib test` (`0` errors, `0` warnings, `6` pre-existing info notes) and `flutter test --no-pub -j 1` (`81/81` tests, including new past-cutoff and `VISIONOS` fallback checks in `mobile/test/playback_resolution_test.dart`).
+
+### Known notes
+- Live playback was not re-tested on a physical Android phone, a Linux host, or inside an interactive Electron window during this release pass.
+- Desktop's first-run intro premiere modal still displays `1.1.9`, and **Mstudio** displays unstyled stacked `L` / `R` labels above the 8D radar.
+
 ## [1.5.1] - 2026-12-21
 
 Patch release fixing mid-song cutoffs and unexpected restarts from `0:00` on both Desktop (Windows, Linux) and Android (mobile build `158`).

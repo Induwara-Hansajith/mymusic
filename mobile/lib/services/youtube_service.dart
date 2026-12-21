@@ -255,6 +255,7 @@ class YoutubeService {
     if (epoch != _cachedNetworkEpoch) {
       _cachedNetworkEpoch = epoch;
       _preferredYtFamily = null;
+      _watchSession = null;
       _streamCache.clear();
       _formatCache.clear();
       _formatMissUntil.clear();
@@ -906,10 +907,13 @@ class YoutubeService {
       return _watchSession;
     }
     try {
-      final req = await _probeClient
+      final watchClient = _preferredYtFamily == InternetAddressType.IPv6
+          ? _ipv6Client
+          : _probeClient;
+      final req = await watchClient
           .getUrl(
             Uri.parse(
-              'https://www.youtube.com/watch?v=$cleanId&bpctr=9999999999&has_verified=1',
+              'https://www.youtube.com/watch?v=$cleanId&hl=en&bpctr=9999999999&has_verified=1',
             ),
           )
           .timeout(const Duration(seconds: 5));
@@ -936,9 +940,14 @@ class YoutubeService {
           .map((e) => '${e.key}=${e.value}')
           .join('; ');
       final vd =
+          RegExp(r'"VISITOR_DATA"\s*:\s*"([^"]+)"').firstMatch(body)?.group(1) ??
           RegExp(r'"visitorData"\s*:\s*"([^"]+)"').firstMatch(body)?.group(1) ??
           '';
-      final stsStr = RegExp(r'"STS"\s*:\s*(\d+)').firstMatch(body)?.group(1);
+      final stsStr =
+          RegExp(r'"STS"\s*:\s*(\d+)').firstMatch(body)?.group(1) ??
+          RegExp(r'"signatureTimestamp"\s*:\s*(\d+)')
+              .firstMatch(body)
+              ?.group(1);
       final session = _WatchSession(
         cookieHeader: cookieHeader,
         visitorData: vd,
@@ -953,104 +962,171 @@ class YoutubeService {
     }
   }
 
-  Future<({List<_DirectFormat> formats, bool hitBotBlock})>
-  _fetchDirectInnertubeFormats(String cleanId) async {
-    Future<({List<_DirectFormat> formats, bool botBlocked, bool networkError})>
-    runClient(Map<String, dynamic> c, {HttpClient? client}) async {
-      final httpClient = client ?? _probeClient;
-      try {
-        final req = await httpClient
-            .postUrl(
-              Uri.parse(
-                'https://www.youtube.com/youtubei/v1/player?prettyPrint=false',
-              ),
-            )
-            .timeout(const Duration(milliseconds: 3500));
-        req.headers.set('Content-Type', 'application/json');
-        req.headers.set('User-Agent', c['ua'] as String);
-        final extraHeaders = c['headers'] as Map<String, String>;
-        extraHeaders.forEach(req.headers.set);
-        req.add(utf8.encode(jsonEncode(c['payload'])));
-        final resp = await req.close().timeout(
-          const Duration(milliseconds: 3500),
-        );
-        final body = await utf8.decoder.bind(resp).join();
-        if (resp.statusCode != 200) {
-          return (
-            formats: const <_DirectFormat>[],
-            botBlocked: false,
-            networkError: false,
-          );
-        }
-        final decoded = jsonDecode(body);
-        if (decoded is! Map<String, dynamic>) {
-          return (
-            formats: const <_DirectFormat>[],
-            botBlocked: false,
-            networkError: false,
-          );
-        }
-        final playStatus =
-            decoded['playabilityStatus']?['status']?.toString() ?? '';
-        if (playStatus != 'OK') {
-          final reason =
-              decoded['playabilityStatus']?['reason']?.toString() ?? '';
-          final lower = reason.toLowerCase();
-          final botBlocked =
-              playStatus == 'LOGIN_REQUIRED' || lower.contains('bot');
-          return (
-            formats: const <_DirectFormat>[],
-            botBlocked: botBlocked,
-            networkError: false,
-          );
-        }
-        final sd = decoded['streamingData'] as Map<String, dynamic>?;
-        if (sd == null) {
-          return (
-            formats: const <_DirectFormat>[],
-            botBlocked: false,
-            networkError: false,
-          );
-        }
-        final out = <_DirectFormat>[];
-        for (final isMuxed in [true, false]) {
-          final rawList =
-              (isMuxed ? sd['formats'] : sd['adaptiveFormats']) as List? ?? [];
-          for (final f in rawList.whereType<Map>()) {
-            final rawUrl = f['url']?.toString() ?? '';
-            if (rawUrl.isEmpty) continue;
-            final mime = (f['mimeType']?.toString() ?? '').toLowerCase();
-            if (!isMuxed && !mime.contains('audio/')) continue;
-            final isMp4 = mime.contains('mp4');
-            final itag = (f['itag'] as num?)?.toInt() ?? 0;
-            final bitrate = (f['bitrate'] as num?)?.toInt() ?? 0;
-            final totalBytes =
-                int.tryParse(f['contentLength']?.toString() ?? '') ?? 0;
-            out.add(
-              _DirectFormat(
-                url: rawUrl,
-                itag: itag,
-                isMuxed: isMuxed,
-                isMp4: isMp4,
-                contentType: mime.split(';').first.trim().isNotEmpty
-                    ? mime.split(';').first.trim()
-                    : (isMp4 ? 'audio/mp4' : 'audio/webm'),
-                bitrate: bitrate,
-                totalBytes: totalBytes,
-              ),
-            );
-          }
-        }
-        return (formats: out, botBlocked: false, networkError: false);
-      } catch (e) {
-        debugPrint('[YoutubeService] Direct player note ($cleanId): $e');
+  Future<({List<_DirectFormat> formats, bool botBlocked, bool networkError})>
+  _runInnertubePlayerClient(
+    Map<String, dynamic> c,
+    String cleanId, {
+    HttpClient? client,
+  }) async {
+    final httpClient = client ?? _probeClient;
+    try {
+      final req = await httpClient
+          .postUrl(
+            Uri.parse(
+              'https://www.youtube.com/youtubei/v1/player?prettyPrint=false',
+            ),
+          )
+          .timeout(const Duration(milliseconds: 3500));
+      req.headers.set('Content-Type', 'application/json');
+      req.headers.set('User-Agent', c['ua'] as String);
+      final extraHeaders = c['headers'] as Map<String, String>;
+      extraHeaders.forEach(req.headers.set);
+      req.add(utf8.encode(jsonEncode(c['payload'])));
+      final resp = await req.close().timeout(
+        const Duration(milliseconds: 3500),
+      );
+      final body = await utf8.decoder.bind(resp).join();
+      if (resp.statusCode != 200) {
         return (
           formats: const <_DirectFormat>[],
           botBlocked: false,
-          networkError: true,
+          networkError: false,
         );
       }
+      final decoded = jsonDecode(body);
+      if (decoded is! Map<String, dynamic>) {
+        return (
+          formats: const <_DirectFormat>[],
+          botBlocked: false,
+          networkError: false,
+        );
+      }
+      final playStatus =
+          decoded['playabilityStatus']?['status']?.toString() ?? '';
+      if (playStatus != 'OK') {
+        final reason =
+            decoded['playabilityStatus']?['reason']?.toString() ?? '';
+        final lower = reason.toLowerCase();
+        final botBlocked =
+            playStatus == 'LOGIN_REQUIRED' || lower.contains('bot');
+        return (
+          formats: const <_DirectFormat>[],
+          botBlocked: botBlocked,
+          networkError: false,
+        );
+      }
+      final sd = decoded['streamingData'] as Map<String, dynamic>?;
+      if (sd == null) {
+        return (
+          formats: const <_DirectFormat>[],
+          botBlocked: false,
+          networkError: false,
+        );
+      }
+      final out = <_DirectFormat>[];
+      for (final isMuxed in [true, false]) {
+        final rawList =
+            (isMuxed ? sd['formats'] : sd['adaptiveFormats']) as List? ?? [];
+        for (final f in rawList.whereType<Map>()) {
+          final rawUrl = f['url']?.toString() ?? '';
+          if (rawUrl.isEmpty) continue;
+          final mime = (f['mimeType']?.toString() ?? '').toLowerCase();
+          if (!isMuxed && !mime.contains('audio/')) continue;
+          final isMp4 = mime.contains('mp4');
+          final itag = (f['itag'] as num?)?.toInt() ?? 0;
+          final bitrate = (f['bitrate'] as num?)?.toInt() ?? 0;
+          final totalBytes =
+              int.tryParse(f['contentLength']?.toString() ?? '') ?? 0;
+          out.add(
+            _DirectFormat(
+              url: rawUrl,
+              itag: itag,
+              isMuxed: isMuxed,
+              isMp4: isMp4,
+              contentType: mime.split(';').first.trim().isNotEmpty
+                  ? mime.split(';').first.trim()
+                  : (isMp4 ? 'audio/mp4' : 'audio/webm'),
+              bitrate: bitrate,
+              totalBytes: totalBytes,
+            ),
+          );
+        }
+      }
+      return (formats: out, botBlocked: false, networkError: false);
+    } catch (e) {
+      debugPrint('[YoutubeService] Direct player note ($cleanId): $e');
+      return (
+        formats: const <_DirectFormat>[],
+        botBlocked: false,
+        networkError: true,
+      );
     }
+  }
+
+  Future<({List<_DirectFormat> formats, bool botBlocked})>
+  _fetchVisionOsDirectFormats(String cleanId) async {
+    final session = await _ensureWatchSession(cleanId);
+    final payload = {
+      'ua': safariClientUserAgent,
+      'headers': <String, String>{
+        'X-Youtube-Client-Name': '101',
+        'X-Youtube-Client-Version': '1.02',
+        'Origin': 'https://www.youtube.com',
+        if (session != null && session.visitorData.isNotEmpty)
+          'X-Goog-Visitor-Id': session.visitorData,
+        if (session != null && session.cookieHeader.isNotEmpty)
+          'Cookie': session.cookieHeader,
+      },
+      'payload': {
+        'context': {
+          'client': {
+            'clientName': 'VISIONOS',
+            'clientVersion': '1.02',
+            'deviceMake': 'Apple',
+            'deviceModel': 'RealityDevice17,1',
+            'userAgent': safariClientUserAgent,
+            'osName': 'visionOS',
+            'osVersion': '26.5.23O471',
+            'hl': 'en',
+            'timeZone': 'UTC',
+            'utcOffsetMinutes': 0,
+            if (session != null && session.visitorData.isNotEmpty)
+              'visitorData': session.visitorData,
+          },
+        },
+        'videoId': cleanId,
+        if (session?.sts != null)
+          'playbackContext': {
+            'contentPlaybackContext': {
+              'html5Preference': 'HTML5_PREF_WANTS',
+              'signatureTimestamp': session!.sts,
+            },
+          },
+        'contentCheckOk': true,
+        'racyCheckOk': true,
+      },
+    };
+    var sawBotBlock = false;
+    for (final fam in playerClientFamilyOrder(_preferredYtFamily)) {
+      final famClient = fam == InternetAddressType.IPv6
+          ? _ipv6Client
+          : _ipv4Client;
+      final res = await _runInnertubePlayerClient(
+        payload,
+        cleanId,
+        client: famClient,
+      );
+      if (res.formats.isNotEmpty) {
+        _preferredYtFamily = fam;
+        return (formats: res.formats, botBlocked: false);
+      }
+      if (res.botBlocked) sawBotBlock = true;
+    }
+    return (formats: const <_DirectFormat>[], botBlocked: sawBotBlock);
+  }
+
+  Future<({List<_DirectFormat> formats, bool hitBotBlock})>
+  _fetchDirectInnertubeFormats(String cleanId) async {
 
     // 1. Cookie-free ANDROID and IOS across both IPv4 and IPv6: shared carrier
     // NAT / WARP IPv4 ranges often hit LOGIN_REQUIRED while IPv6 returns OK
@@ -1110,7 +1186,11 @@ class YoutubeService {
           ? _ipv6Client
           : _ipv4Client;
       for (final c in fastClients) {
-        final res = await runClient(c, client: famClient);
+        final res = await _runInnertubePlayerClient(
+          c,
+          cleanId,
+          client: famClient,
+        );
         if (res.formats.isNotEmpty) {
           _preferredYtFamily = fam;
           return (formats: res.formats, hitBotBlock: false);
@@ -1131,50 +1211,7 @@ class YoutubeService {
     }
 
     // 2. Fallback once to VISIONOS with watch-page session for non-bot misses.
-    final session = await _ensureWatchSession(cleanId);
-    final visionClient = _preferredYtFamily == InternetAddressType.IPv6
-        ? _ipv6Client
-        : _probeClient;
-    final visionRes = await runClient({
-      'ua': safariClientUserAgent,
-      'headers': <String, String>{
-        'X-Youtube-Client-Name': '101',
-        'X-Youtube-Client-Version': '1.02',
-        'Origin': 'https://www.youtube.com',
-        if (session != null && session.visitorData.isNotEmpty)
-          'X-Goog-Visitor-Id': session.visitorData,
-        if (session != null && session.cookieHeader.isNotEmpty)
-          'Cookie': session.cookieHeader,
-      },
-      'payload': {
-        'context': {
-          'client': {
-            'clientName': 'VISIONOS',
-            'clientVersion': '1.02',
-            'deviceMake': 'Apple',
-            'deviceModel': 'RealityDevice17,1',
-            'userAgent': safariClientUserAgent,
-            'osName': 'visionOS',
-            'osVersion': '26.5.23O471',
-            'hl': 'en',
-            'timeZone': 'UTC',
-            'utcOffsetMinutes': 0,
-            if (session != null && session.visitorData.isNotEmpty)
-              'visitorData': session.visitorData,
-          },
-        },
-        'videoId': cleanId,
-        if (session?.sts != null)
-          'playbackContext': {
-            'contentPlaybackContext': {
-              'html5Preference': 'HTML5_PREF_WANTS',
-              'signatureTimestamp': session!.sts,
-            },
-          },
-        'contentCheckOk': true,
-        'racyCheckOk': true,
-      },
-    }, client: visionClient);
+    final visionRes = await _fetchVisionOsDirectFormats(cleanId);
     if (visionRes.formats.isNotEmpty) {
       return (formats: visionRes.formats, hitBotBlock: false);
     }
@@ -1292,6 +1329,24 @@ class YoutubeService {
     return const [];
   }
 
+  /// Chooses a byte-range probe well past YouTube's ~1 MB non-PoToken cutoff.
+  /// `bytes=1048576-1049599` can still return 206 on capped ANDROID/IOS streams,
+  /// whereas 1.5 MB / 2 MB offsets reliably return 403.
+  @visibleForTesting
+  static String? pastCutoffRangeHeader(
+    String url, {
+    int knownTotalBytes = 0,
+  }) {
+    if (!url.contains('googlevideo.com')) return null;
+    final clen = knownTotalBytes > 0
+        ? knownTotalBytes
+        : (int.tryParse(Uri.tryParse(url)?.queryParameters['clen'] ?? '') ?? 0);
+    if (clen > 0 && clen <= 1048576) return null;
+    if (clen > 2100000) return 'bytes=2097152-2098175';
+    if (clen > 1505000 || clen == 0) return 'bytes=1500000-1501023';
+    return 'bytes=1048576-1049599';
+  }
+
   /// Orders verified YouTube candidates so streams confirmed readable past the
   /// 1 MB anti-bot threshold come ahead of URLs that only passed byte 0..1023.
   @visibleForTesting
@@ -1309,6 +1364,103 @@ class YoutubeService {
       }
     }
     return [...healthy, ...limited];
+  }
+
+  /// Returns a shorter stream-cache TTL when every verified URL is capped at
+  /// ~1 MB so retries can obtain a healthy full-range session sooner.
+  @visibleForTesting
+  static Duration streamCacheTtl({required bool hasFullRangeCandidate}) {
+    return hasFullRangeCandidate
+        ? const Duration(hours: 4, minutes: 30)
+        : const Duration(minutes: 2);
+  }
+
+  List<_DirectFormat> _orderFormatsForQuality(
+    List<_DirectFormat> formats,
+    String cleanQuality,
+  ) {
+    final mp4Muxed = sortFormatsForQuality<_DirectFormat>(
+      formats.where((f) => f.isMuxed && f.isMp4),
+      (f) => f.bitrate,
+      quality: cleanQuality,
+    );
+    final mp4Audio = sortFormatsForQuality<_DirectFormat>(
+      formats.where((f) => !f.isMuxed && f.isMp4),
+      (f) => f.bitrate,
+      quality: cleanQuality,
+    );
+    final otherMuxed = sortFormatsForQuality<_DirectFormat>(
+      formats.where((f) => f.isMuxed && !f.isMp4),
+      (f) => f.bitrate,
+      quality: cleanQuality,
+    );
+    final otherAudio = sortFormatsForQuality<_DirectFormat>(
+      formats.where((f) => !f.isMuxed && !f.isMp4),
+      (f) => f.bitrate,
+      quality: cleanQuality,
+    );
+    return prioritizeDirectStreamsForQuality<_DirectFormat>(
+      mp4Muxed: mp4Muxed,
+      mp4Audio: mp4Audio,
+      otherMuxed: otherMuxed,
+      otherAudio: otherAudio,
+      quality: cleanQuality,
+    );
+  }
+
+  /// Returns true when [ordered] has a stream > 1 MB whose `1.5 MB`/`2 MB`
+  /// probe passed, or when every candidate is <= 1 MB and passed probing.
+  @visibleForTesting
+  static bool shouldTryVisionOsFallback({
+    required bool alreadyVisionOs,
+    required bool hasOver1MbFormat,
+    required bool hasVerifiedOver1MbCandidate,
+    required bool hasAnyFullRangeCandidate,
+  }) {
+    if (alreadyVisionOs) return false;
+    if (hasOver1MbFormat) return !hasVerifiedOver1MbCandidate;
+    return !hasAnyFullRangeCandidate;
+  }
+
+  Future<({List<String> verified, Set<String> fullRange, Set<String> fullRangeOver1Mb})>
+  _probeOrderedFormats(List<_DirectFormat> ordered) async {
+    final probeResults = await Future.wait(
+      ordered.take(4).map((s) async {
+        final cutoffRange = pastCutoffRangeHeader(
+          s.url,
+          knownTotalBytes: s.totalBytes,
+        );
+        final checks = await Future.wait([
+          _probeStreamUrl(s.url),
+          if (cutoffRange != null)
+            _probeStreamUrl(s.url, rangeHeader: cutoffRange)
+          else
+            Future<bool>.value(true),
+        ]);
+        return (
+          url: s.url,
+          ok: checks[0],
+          fullRange: checks[1],
+          checkedOver1Mb: cutoffRange != null,
+        );
+      }),
+    );
+    final verified = <String>[];
+    final fullRange = <String>{};
+    final fullRangeOver1Mb = <String>{};
+    for (final r in probeResults) {
+      if (!r.ok) continue;
+      verified.add(r.url);
+      if (r.fullRange) {
+        fullRange.add(r.url);
+        if (r.checkedOver1Mb) fullRangeOver1Mb.add(r.url);
+      }
+    }
+    return (
+      verified: verified,
+      fullRange: fullRange,
+      fullRangeOver1Mb: fullRangeOver1Mb,
+    );
   }
 
   /// Resolves verified playable stream URLs for a YouTube video ID.
@@ -1342,75 +1494,77 @@ class YoutubeService {
       final formats = await _resolveAllFormats(cleanId);
       if (formats.isEmpty) return const [];
 
-      final mp4Muxed = sortFormatsForQuality<_DirectFormat>(
-        formats.where((f) => f.isMuxed && f.isMp4),
-        (f) => f.bitrate,
-        quality: cleanQuality,
-      );
-
-      final mp4Audio = sortFormatsForQuality<_DirectFormat>(
-        formats.where((f) => !f.isMuxed && f.isMp4),
-        (f) => f.bitrate,
-        quality: cleanQuality,
-      );
-
-      final otherMuxed = sortFormatsForQuality<_DirectFormat>(
-        formats.where((f) => f.isMuxed && !f.isMp4),
-        (f) => f.bitrate,
-        quality: cleanQuality,
-      );
-
-      final otherAudio = sortFormatsForQuality<_DirectFormat>(
-        formats.where((f) => !f.isMuxed && !f.isMp4),
-        (f) => f.bitrate,
-        quality: cleanQuality,
-      );
-
-      final ordered = prioritizeDirectStreamsForQuality<_DirectFormat>(
-        mp4Muxed: mp4Muxed,
-        mp4Audio: mp4Audio,
-        otherMuxed: otherMuxed,
-        otherAudio: otherAudio,
-        quality: cleanQuality,
-      );
-
+      final ordered = _orderFormatsForQuality(formats, cleanQuality);
       if (ordered.isEmpty) return const [];
 
-      // Probe top candidates concurrently using a short byte-range GET plus a
-      // 1 KB check past 1 MB so YouTube anti-bot cutoffs are demoted behind
-      // full-range streams before playback starts.
-      final probeResults = await Future.wait(
-        ordered.take(4).map((s) async {
-          final checkPast1Mb =
-              s.url.contains('googlevideo.com') &&
-              (s.totalBytes == 0 || s.totalBytes > 1048576);
-          final checks = await Future.wait([
-            _probeStreamUrl(s.url),
-            if (checkPast1Mb)
-              _probeStreamUrl(s.url, rangeHeader: 'bytes=1048576-1049599')
-            else
-              Future<bool>.value(true),
-          ]);
-          return (url: s.url, ok: checks[0], fullRange: checks[1]);
-        }),
-      );
+      // Probe top candidates with a start check plus a 1.5 MB / 2 MB check so
+      // ANDROID/IOS streams capped around 1 MB are detected reliably.
+      final initialProbe = await _probeOrderedFormats(ordered);
+      final rawVerified = <String>[...initialProbe.verified];
+      final fullRangeVerified = <String>{...initialProbe.fullRange};
+      final over1MbFullRange = <String>{...initialProbe.fullRangeOver1Mb};
 
-      final rawVerified = <String>[];
-      final fullRangeVerified = <String>{};
-      for (final r in probeResults) {
-        if (!r.ok) continue;
-        rawVerified.add(r.url);
-        if (r.fullRange) fullRangeVerified.add(r.url);
-      }
-      final verified = rankVerifiedStreamCandidates(
-        verified: rawVerified,
-        fullRangeVerified: fullRangeVerified,
+      final alreadyVisionOs = ordered.any(
+        (f) => RegExp(r'[?&]c=VISIONOS(?:&|$)', caseSensitive: false)
+            .hasMatch(f.url),
       );
+      final hasOver1MbFormat = ordered.take(4).any(
+        (f) => pastCutoffRangeHeader(f.url, knownTotalBytes: f.totalBytes) != null,
+      );
+      // Do not let a <=1 MB low-bitrate stream (e.g. itag=139) mask a 1 MB cutoff
+      // on larger streams; still try VISIONOS when no >1 MB stream passed.
+      if (shouldTryVisionOsFallback(
+        alreadyVisionOs: alreadyVisionOs,
+        hasOver1MbFormat: hasOver1MbFormat,
+        hasVerifiedOver1MbCandidate: over1MbFullRange.isNotEmpty,
+        hasAnyFullRangeCandidate: fullRangeVerified.isNotEmpty,
+      )) {
+        final visionRes = await _fetchVisionOsDirectFormats(cleanId);
+        if (visionRes.formats.isNotEmpty) {
+          final visionOrdered = _orderFormatsForQuality(
+            visionRes.formats,
+            cleanQuality,
+          );
+          final visionProbe = await _probeOrderedFormats(visionOrdered);
+          if (visionProbe.verified.isNotEmpty) {
+            // Merge VISIONOS formats into _formatCache so lookupCachedFormatMeta
+            // finds exact totalBytes/contentType for LocalAudioProxy.registerBounded.
+            final existing = _formatCache[cleanId]?.formats ?? formats;
+            _formatCache[cleanId] = _CachedFormatList(
+              formats: [...visionRes.formats, ...existing],
+              expiresAt: DateTime.now().add(const Duration(hours: 4)),
+            );
+            for (final u in visionProbe.verified) {
+              if (!rawVerified.contains(u)) rawVerified.add(u);
+            }
+            fullRangeVerified.addAll(visionProbe.fullRange);
+            over1MbFullRange.addAll(visionProbe.fullRangeOver1Mb);
+          }
+        }
+      }
+
+      // Rank >1 MB full-range verified URLs first, then remaining fullRange
+      // (<=1 MB), then limited URLs so a tiny itag=139 never beats a verified 140.
+      final rankedOver1Mb = rankVerifiedStreamCandidates(
+        verified: rawVerified,
+        fullRangeVerified: over1MbFullRange,
+      );
+      final verified = hasOver1MbFormat
+          ? rankedOver1Mb
+          : rankVerifiedStreamCandidates(
+              verified: rawVerified,
+              fullRangeVerified: fullRangeVerified,
+            );
       if (verified.isEmpty) return const [];
 
+      final cacheHealthy = hasOver1MbFormat
+          ? over1MbFullRange.isNotEmpty
+          : fullRangeVerified.isNotEmpty;
       _streamCache[cacheKey] = _CachedStreamList(
         urls: verified,
-        expiresAt: DateTime.now().add(const Duration(hours: 4, minutes: 30)),
+        expiresAt: DateTime.now().add(
+          streamCacheTtl(hasFullRangeCandidate: cacheHealthy),
+        ),
       );
       _pruneCache();
       return verified;

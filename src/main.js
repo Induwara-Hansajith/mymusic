@@ -803,7 +803,33 @@ function forwardProxyRequest(req, res, targetUrl, redirectsLeft = 4, boundedAtte
     : 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36';
 
   let responseEnded = false;
-  const upstreamReq = mod.request({
+  let chunkIdleTimer = null;
+  const clearChunkIdle = () => {
+    if (chunkIdleTimer) {
+      clearTimeout(chunkIdleTimer);
+      chunkIdleTimer = null;
+    }
+  };
+  let upstreamReq = null;
+  const onResClose = () => {
+    clearChunkIdle();
+    if (!responseEnded && !res.writableEnded && upstreamReq) {
+      try { upstreamReq.destroy(); } catch {}
+    }
+  };
+  const onResError = () => {
+    clearChunkIdle();
+    if (upstreamReq) {
+      try { upstreamReq.destroy(); } catch {}
+    }
+  };
+  const cleanupResListeners = () => {
+    clearChunkIdle();
+    res.removeListener('close', onResClose);
+    res.removeListener('error', onResError);
+  };
+
+  upstreamReq = mod.request({
     hostname: parsed.hostname,
     port: parsed.port || (parsed.protocol === 'https:' ? 443 : 80),
     path: parsed.pathname + parsed.search,
@@ -815,6 +841,7 @@ function forwardProxyRequest(req, res, targetUrl, redirectsLeft = 4, boundedAtte
     const code = upRes.statusCode || 502;
     if ([301, 302, 303, 307, 308].includes(code) && upRes.headers.location && redirectsLeft > 0) {
       responseEnded = true;
+      cleanupResListeners();
       upRes.resume();
       const nextUrl = new URL(upRes.headers.location, targetUrl).toString();
       forwardProxyRequest(req, res, nextUrl, redirectsLeft - 1, boundedAttempted, overrideRange, resumedCount);
@@ -823,6 +850,7 @@ function forwardProxyRequest(req, res, targetUrl, redirectsLeft = 4, boundedAtte
     // If YouTube returns 403 on an open/unbounded GET for adaptive audio, retry with a bounded range header
     if (isYt && code === 403 && !boundedAttempted && (!activeRange || /^bytes=\d+-$/.test(activeRange))) {
       responseEnded = true;
+      cleanupResListeners();
       upRes.resume();
       const m = String(activeRange || '').match(/^bytes=(\d+)-$/);
       const start = m ? parseInt(m[1], 10) : 0;
@@ -843,6 +871,20 @@ function forwardProxyRequest(req, res, targetUrl, redirectsLeft = 4, boundedAtte
       }
     }
 
+    // Never splice an error body (403/416/5xx) or a restarted 200 / mismatched Range offset
+    // into an already-started audio response; abort the socket cleanly so recovery fires.
+    if (res.headersSent) {
+      const validResumeStatus = code === 206 || (code === 200 && rangeStart === 0 && (!reqRangeMatch || parseInt(reqRangeMatch[1], 10) === 0));
+      const offsetMismatch = code === 206 && crMatch && reqRangeMatch && (parseInt(crMatch[1], 10) !== parseInt(reqRangeMatch[1], 10));
+      if (!validResumeStatus || offsetMismatch) {
+        responseEnded = true;
+        cleanupResListeners();
+        upRes.resume();
+        try { if (!res.destroyed) res.destroy(); } catch {}
+        return;
+      }
+    }
+
     if (!res.headersSent) {
       const outHeaders = {
         'Access-Control-Allow-Origin': '*',
@@ -860,6 +902,7 @@ function forwardProxyRequest(req, res, targetUrl, redirectsLeft = 4, boundedAtte
 
     if (req.method === 'HEAD') {
       responseEnded = true;
+      cleanupResListeners();
       upRes.resume();
       res.end();
       return;
@@ -868,18 +911,11 @@ function forwardProxyRequest(req, res, targetUrl, redirectsLeft = 4, boundedAtte
     const streamStartedAt = Date.now();
     let streamedBytes = 0;
     let finishedCleanly = false;
-    let chunkIdleTimer = null;
     const armChunkIdle = () => {
       if (chunkIdleTimer) clearTimeout(chunkIdleTimer);
       chunkIdleTimer = setTimeout(() => {
         try { upRes.destroy(new Error('Upstream audio stream stalled')); } catch {}
       }, 15000);
-    };
-    const clearChunkIdle = () => {
-      if (chunkIdleTimer) {
-        clearTimeout(chunkIdleTimer);
-        chunkIdleTimer = null;
-      }
     };
     armChunkIdle();
 
@@ -894,7 +930,7 @@ function forwardProxyRequest(req, res, targetUrl, redirectsLeft = 4, boundedAtte
     const handleStreamStop = (cleanEnd) => {
       if (finishedCleanly) return;
       finishedCleanly = true;
-      clearChunkIdle();
+      cleanupResListeners();
       recordTransferSample(streamedBytes, Date.now() - streamStartedAt);
 
       const needMoreBytes = expectedResponseBytes > 0 && streamedBytes < expectedResponseBytes;
@@ -931,25 +967,27 @@ function forwardProxyRequest(req, res, targetUrl, redirectsLeft = 4, boundedAtte
     upRes.on('error', () => handleStreamStop(false));
   });
 
-  res.on('close', () => {
-    if (!responseEnded && !res.writableEnded) {
-      try { upstreamReq.destroy(); } catch {}
-    }
-  });
-  res.on('error', () => {
-    try { upstreamReq.destroy(); } catch {}
-  });
+  res.on('close', onResClose);
+  res.on('error', onResError);
   upstreamReq.on('timeout', () => {
+    responseEnded = true;
+    cleanupResListeners();
     try { upstreamReq.destroy(); } catch {}
     if (!res.headersSent) {
       res.writeHead(504);
       res.end();
+    } else if (!res.destroyed) {
+      try { res.destroy(); } catch {}
     }
   });
   upstreamReq.on('error', () => {
+    responseEnded = true;
+    cleanupResListeners();
     if (!res.headersSent) {
       res.writeHead(502);
       res.end();
+    } else if (!res.destroyed) {
+      try { res.destroy(); } catch {}
     }
   });
   upstreamReq.end();
